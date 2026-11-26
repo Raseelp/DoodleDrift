@@ -1349,7 +1349,7 @@ func _free_spot(at: Vector2, out: float, size: Vector2, idx: int) -> Vector2:
 		for sm in g.seams:  # never written across a page edge
 			if absf(rect.get_center().y - float(sm["y"])) < rect.size.y * 0.5 + 45.0:
 				clash = true
-		for rr in rects:
+		for rr in rects + g.street.taken:  # nor over the street's side roads and buildings
 			if (rr[0] as Rect2).grow(12.0).intersects(rect):
 				clash = true
 				break

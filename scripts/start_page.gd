@@ -103,6 +103,17 @@ func layout(game: Node) -> void:
 
 ## The places the road must not run through (world rects): the gear and the settings writing.
 ## It may pass close by or around them.
+## Where the "hold / drift left" and "hold / drift right" hints are, with the paper above them: the street
+## leaves these empty so the hints read cleanly.
+func hint_rects() -> Array:
+	var hw: float = 75.0 * float(g.road_k)  # (asked before the road exists: its starting half-width)
+	var out: Array = []
+	for side in [-1.0, 1.0]:
+		var x: float = side * (hw + 92.0)
+		out.append(Rect2(x - 150.0, -420.0, 300.0, 400.0))
+	return out
+
+
 func keep_clear() -> Array:
 	return [Rect2(gear - Vector2.ONE * (GEAR_R + 30.0), Vector2.ONE * (GEAR_R + 30.0) * 2.0), _panel_rect()]
 
@@ -1096,7 +1107,9 @@ func _draw_hint(n: Node2D) -> void:
 		if fade <= 0.0:
 			continue
 		var letters := 99 if done else int(smoothstep(0.0, 0.4, u) * 5.0)
-		_write(n, font, "hold", Vector2(x, y), 45, side * 0.04, sd, fade, letters)
+		# "hold" is the thing to do: bigger and gone over twice so it reads first; the arrow, then which way, smaller and lighter
+		_write(n, font, "hold", Vector2(x, y), 50, side * 0.04, sd, fade, letters)
+		_write(n, font, "hold", Vector2(x + 1.2, y + 0.6), 50, side * 0.04, sd, fade * 0.45, letters)
 		var ar := 1.0 if done else smoothstep(0.4, 0.55, u)
 		if ar > 0.0:
 			var a0 := Vector2(x - side * 30.0, y + 26.0)
@@ -1107,7 +1120,7 @@ func _draw_hint(n: Node2D) -> void:
 				_stroke(n, [a1 + Vector2(-side * 12.0, -9.0), a1, a1 + Vector2(-side * 12.0, 9.0)], 2.6, Color(PENCIL, PENCIL.a * fade), sd + 3)
 		var lab := 1.0 if done else smoothstep(0.55, 0.65, u)
 		if lab > 0.0:
-			_write(n, font, "drift " + ("left" if side < 0 else "right"), Vector2(x, y + 66.0), 25, side * 0.04, sd + 4, fade * lab)
+			_write(n, font, "drift " + ("left" if side < 0 else "right"), Vector2(x, y + 66.0), 25, side * 0.04, sd + 4, fade * lab * 0.6)
 
 
 ## The settings, written on the paper to the right of the page, beside the gear: ticks, choices you tap

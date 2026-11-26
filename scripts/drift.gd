@@ -16,6 +16,7 @@ const Prop = preload("res://scripts/prop.gd")
 const Radio = preload("res://scripts/radio.gd")
 const Scribbles = preload("res://scripts/scribbles.gd")
 const Inks = preload("res://scripts/inks.gd")
+const Street = preload("res://scripts/street.gd")
 const TyreFx = preload("res://scripts/tyre_fx.gd")
 const StartPage = preload("res://scripts/start_page.gd")
 const PauseNote = preload("res://scripts/pause_note.gd")
@@ -179,6 +180,7 @@ var next_page := 2500.0
 var next_decor := 600.0
 var page_no := 0
 var scrib: Scribbles  # notes, doodles, abandoned roads, sticky notes (scribbles.gd)
+var street: Street  # districts and the street around the road (street.gd)
 var inks: Inks  # what the pens mean: red edges, highlighter, dots, crayon, ink (inks.gd)
 var seams: Array = []  # page edges ahead: {y, x0, x1, holes, hit, len}
 var jolt_t := -9.0
@@ -316,6 +318,7 @@ func _ready() -> void:
 		start_page = StartPage.new()
 		start_page.layout(self)
 		no_road = start_page.keep_clear()
+		street.keep_clear = no_road + start_page.hint_rects()  # (the road itself may pass the hints)
 	road.append(Vector2.ZERO)
 	widths.append(150.0 * road_k)
 	lens.append(0.0)
@@ -353,6 +356,11 @@ func _build(paper_tex: Texture2D) -> void:
 	world.add_child(paper)
 	page_under = Node2D.new()
 	world.add_child(page_under)
+	var street_layer := Node2D.new()  # kerbs, lines and the rest of the street: under the road's pencil edges
+	world.add_child(street_layer)
+	street = Street.new()
+	add_child(street)
+	street.setup(self, street_layer)
 	road_layer = Node2D.new()
 	world.add_child(road_layer)
 	page_over = Node2D.new()
@@ -544,7 +552,11 @@ const PHRASES := [
 
 
 func _grow_road() -> void:
+	var grown := 0
 	while lens[lens.size() - 1] < _progress_len() + 2200.0:
+		if grown >= 1 and clock > 0.1 and Street.spread:
+			break  # one piece a frame while driving (it's laid far ahead), so a frame never does several
+		grown += 1
 		if phrase_left <= 0:
 			phase = (phase + 1) % PHRASES.size()
 			var ph: Dictionary = PHRASES[phase]
@@ -585,6 +597,7 @@ func _grow_road() -> void:
 		phrase_left -= 1
 		_chunk(start)
 		_page_things(start)
+		street.on_block(start)
 		scrib.on_block(start)
 		inks.on_block(start, corners.slice(c0))
 		_place_things(start)
@@ -605,6 +618,8 @@ func _pick_block() -> String:
 
 
 func _block_weight(kind: String, base: float, d: float) -> float:
+	if street != null:
+		base *= street.block_mul(kind)  # the district shapes the road
 	if kind == "decreasing":
 		return base * smoothstep(0.5, 0.9, d)  # late in a run only, and rare
 	if kind == "hairpin" and flow:
@@ -690,6 +705,11 @@ func _try_block(kind: String, attempt: int) -> bool:
 					ok = false
 					break
 			if not ok:
+				break
+	if ok and street != null:  # never over a side road
+		for i in range(keep, road.size(), 3):
+			if street.blocks(road[i], widths[i] * 0.5):
+				ok = false
 				break
 	if not ok:
 		road.resize(keep)
@@ -868,7 +888,8 @@ func _page_things(from: int) -> void:
 				under.add_child(h)
 				xs.append(x)
 			x += 46.0 * rng.randf_range(0.9, 1.12)
-		inks.new_page(lens[lens.size() - 1])  # from the next stretch: it is drawn in the new pen from its first point, so ink and rule match
+		inks.new_page(lens[lens.size() - 1])
+		street.new_page(lens[lens.size() - 1])  # districts change at page edges too  # from the next stretch: it is drawn in the new pen from its first point, so ink and rule match
 		seams.append({"y": y + 15.0, "x0": mid.x - 2200.0, "x1": mid.x + 2200.0, "holes": xs, "hit": false, "len": L + 2600.0})
 		var num := DrawNode.new()
 		var txt: String = String(["p. %d", "%d", "pg %d", "- %d -"][rng.randi() % 4]) % page_no
@@ -1071,6 +1092,7 @@ func _track() -> void:
 			corners.pop_front()
 		scrib.prune(behind)
 		inks.prune(behind)
+		street.prune(behind)
 		while not seams.is_empty() and float(seams[0]["len"]) < behind:
 			seams.pop_front()
 		while not page_bits.is_empty() and float(page_bits[0]["len"]) < behind:

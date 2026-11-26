@@ -8,6 +8,11 @@ var current: Node
 
 
 func _ready() -> void:
+	if FileAccess.file_exists("user://bench.cfg"):  # dev: a benchmark run (scripts/bench.gd); only with that file
+		var b: Node = load("res://scripts/bench.gd").new()
+		b.main = self
+		add_child(b)
+		return
 	show_home()
 
 
