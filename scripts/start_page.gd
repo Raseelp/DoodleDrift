@@ -731,7 +731,7 @@ static func _segments(lines: Array) -> PackedVector2Array:
 
 ## One careless pencil person, feet at (0, 0), about 19 tall, facing right (+x). Each line wobbles and
 ## overshoots a little; nothing is quite closed.
-func _doodle(kind: String, rng: RandomNumberGenerator) -> Array:
+static func _doodle(kind: String, rng: RandomNumberGenerator) -> Array:
 	var out: Array = []
 	var k := 0.72 if kind == "kid" else rng.randf_range(0.9, 1.08)
 	var j := func(pts: Array) -> PackedVector2Array:  # the hand's wobble
@@ -1152,7 +1152,6 @@ func _panel(n: Node2D) -> void:
 		["cycle", "handling (applies when you close)", "handling", "HANDLING", "flow"],
 		["cycle", "music track", "music", "MUSIC_CHOICES", "shuffle"],
 		["slider", "hold before drift (classic)", "hold"],
-		["toggle", "a hit ends the run", "crash", bool(cfg.get_value("dev", "crash", true))],
 	]
 	for i in rows.size():
 		var r: Array = rows[i]

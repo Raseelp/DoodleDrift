@@ -14,3 +14,6 @@ tools_tmp/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# review screenshots (kept locally, not part of the game)
+preview/

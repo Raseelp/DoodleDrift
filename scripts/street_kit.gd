@@ -80,6 +80,106 @@ static func shadow(jobs: Array, foot: PackedVector2Array, h: float) -> void:
 		hatch(jobs, part, 5.0, -0.9, Color(PENCIL, 0.12), 1.0)
 
 
+# ---------------------------------------------------------------- depth
+
+## Height on paper: a raised thing's top is drawn shifted by LIFT per unit of height (up and a little to the
+## right, as if the page were seen slightly from below-left), with the walls you'd see between the ground and
+## the top. Faces turned from the sun are shaded darker. The shadow stays on the ground (shadow()).
+const LIFT := Vector2(0.16, -0.42)
+const WALL := Color(0.93, 0.92, 0.89, 0.97)
+
+
+## A block standing on `foot`, `h` high: its visible walls (shaded, with `style` on them: "windows",
+## "glass" (a curtain wall), "brick", "plain", "doors" (roller doors)), and returns the roof's outline, lifted,
+## for the caller to draw on.
+static func block(jobs: Array, foot: PackedVector2Array, h: float, r: RandomNumberGenerator, style := "windows") -> PackedVector2Array:
+	var lift := LIFT * h
+	var roof := PackedVector2Array()
+	for p in foot:
+		roof.append(p + lift)
+	var view := -LIFT.normalized()
+	var n := foot.size()
+	for k in n:
+		var a := foot[k]
+		var b := foot[(k + 1) % n]
+		var e := b - a
+		var len := e.length()
+		if len < 1.0:
+			continue
+		var nv := e.orthogonal() / len
+		if Geometry2D.is_point_in_polygon((a + b) * 0.5 + nv * 2.0, foot):
+			nv = -nv  # outward
+		if nv.dot(view) < 0.05:
+			continue  # a wall facing away: hidden behind the block
+		var wall := PackedVector2Array([a, b, b + lift, a + lift])
+		var shade := clampf(0.5 - nv.dot(SUN.normalized()) * 0.6, 0.0, 1.0)  # turned from the sun: darker
+		jobs.append(["fill", wall, Color(WALL.lerp(Color(0.72, 0.72, 0.74), 0.15 + 0.3 * shade), 0.97)])
+		hatch(jobs, wall, 7.0 - shade * 2.0, e.angle() + 1.1, Color(PENCIL, 0.05 + 0.07 * shade), 0.8)
+		var floors := int(h / 9.0)
+		var u := e / len
+		match style:
+			"windows", "glass":  # floors, each a dashed row of windows
+				var segs := PackedVector2Array()
+				var step := 6.0 if style == "glass" else 9.0
+				var fl := int(h / (5.0 if style == "glass" else 9.0))
+				for f in range(1, fl + 1):
+					var t := (f - 0.45) / maxf(1.0, fl)
+					var x := 3.0
+					while x + 3.0 < len - 2.0:
+						segs.append(a + u * x + lift * t)
+						segs.append(a + u * (x + (step - 2.5)) + lift * t)
+						x += step
+				if segs.size() > 1:
+					jobs.append(["multi_c", segs, 1.9 if style == "windows" else 1.4, Color(0.25, 0.3, 0.4, 0.55 if style == "windows" else 0.45)])
+				if style == "glass":  # mullions
+					var ms := PackedVector2Array()
+					var x := 12.0
+					while x < len - 4.0:
+						ms.append(a + u * x)
+						ms.append(a + u * x + lift)
+						x += 12.0
+					jobs.append(["multi_c", ms, 0.7, Color(PENCIL, 0.4)])
+			"brick":  # courses of bricks, staggered
+				var segs := PackedVector2Array()
+				for f in range(1, int(h / 3.0)):
+					var t := f * 3.0 / h
+					var off := 0.0 if f % 2 == 0 else 3.0
+					var x := off
+					while x + 4.0 < len:
+						segs.append(a + u * x + lift * t)
+						segs.append(a + u * (x + 4.0) + lift * t)
+						x += 6.0
+				jobs.append(["multi_c", segs, 0.6, Color(0.55, 0.3, 0.24, 0.3)])
+			"decks":  # an open parking deck on each level: a slab edge, the dark gap above it, cars glimpsed
+				var segs := PackedVector2Array()
+				var levels := int(h / 8.0)
+				for f in range(0, levels + 1):
+					var t := f * 8.0 / h
+					segs.append(a + lift * t)
+					segs.append(b + lift * t)
+				jobs.append(["multi_c", segs, 1.2, Color(PENCIL, 0.55)])
+				for f in levels:
+					var t0 := (f * 8.0 + 2.0) / h
+					var t1 := (f * 8.0 + 6.0) / h
+					var gap := PackedVector2Array([a + lift * t0, b + lift * t0, b + lift * t1, a + lift * t1])
+					jobs.append(["fill", gap, Color(0.3, 0.3, 0.34, 0.35)])
+			"doors":  # roller doors along the bottom
+				var x := 8.0
+				while x + 16.0 < len - 6.0:
+					var d := PackedVector2Array([a + u * x, a + u * (x + 16.0), a + u * (x + 16.0) + lift * minf(0.7, 14.0 / h), a + u * x + lift * minf(0.7, 14.0 / h)])
+					jobs.append(["fill", d, Color(0.62, 0.62, 0.66, 0.6)])
+					hatch(jobs, d, 2.0, e.angle(), Color(PENCIL, 0.35), 0.7)
+					x += r.randf_range(24.0, 34.0)
+		hand(jobs, wall, r, 1.1, 0.6)
+	return roof
+
+
+static func lifted(f: Dictionary, h: float) -> Dictionary:
+	var g := f.duplicate()
+	g["o"] = Vector2(f["o"]) + LIFT * h
+	return g
+
+
 # ---------------------------------------------------------------- a plot's frame
 
 ## Local frame of a plot: origin at its front start, x along the street, y away from it.
@@ -113,7 +213,7 @@ static func building(jobs: Array, f: Dictionary, r: RandomNumberGenerator, shop:
 	var y1 := y0 + d * r.randf_range(0.55, 0.92)
 	if x1 - x0 < 30.0 or y1 - y0 < 30.0:
 		return
-	var h := r.randf_range(18.0, 58.0)
+	var h := r.randf_range(22.0, 64.0)
 	var shape: String = ["rect", "rect", "L", "notch", "annex"][r.randi() % 5]
 	var parts: Array = []  # [footprint, height]
 	match shape:
@@ -140,14 +240,19 @@ static func building(jobs: Array, f: Dictionary, r: RandomNumberGenerator, shop:
 	for pt in parts:
 		shadow(jobs, pt[0], float(pt[1]))
 	var pitched: bool = shape == "rect" and r.randf() < 0.3
-	for k in parts.size():
+	var order := range(parts.size())
+	order.sort_custom(func(i, j): return float(parts[i][1]) < float(parts[j][1]))  # the lower part first
+	var style: String = ["windows", "windows", "glass", "brick"][r.randi() % 4]
+	for k in order:
 		var foot: PackedVector2Array = parts[k][0]
-		fill(jobs, foot, Color(0.98, 0.975, 0.96, 0.92))  # the roof hides the paper's lines under it
+		var ph: float = parts[k][1]
+		var roof := block(jobs, foot, ph, r, style)
+		fill(jobs, roof, Color(0.98, 0.975, 0.96, 0.96))  # the roof hides what's under it
 		if pitched and k == 0:
-			_pitched(jobs, f, x0, y0, x1, y1, r)
+			_pitched(jobs, lifted(f, ph), x0, y0, x1, y1, r)
 		else:
-			_flat(jobs, foot, r, k == 0)
-		hand(jobs, foot, r, 1.7, 0.85)
+			_flat(jobs, roof, r, k == 0)
+		hand(jobs, roof, r, 1.7, 0.85)
 	if shop:
 		_awning(jobs, f, x0, x1, y0, r)
 
@@ -310,7 +415,7 @@ static func _awning(jobs: Array, f: Dictionary, x0: float, x1: float, y0: float,
 static func car_park(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
 	var w: float = f["w"]
 	var d: float = f["d"] * r.randf_range(0.75, 0.95)
-	var gate := r.randf_range(0.2, 0.6) * w
+	var gate := clampf(r.randf_range(0.2, 0.6) * w, 14.0, w - 52.0)  # (on a narrow plot the edge never doubles back)
 	var edge := PackedVector2Array([at(f, gate + 34.0, 4), at(f, w - 4, 4), at(f, w - 4, d), at(f, 4, d), at(f, 4, 4), at(f, gate, 4)])
 	jobs.append(["poly_c", edge, 1.4, Color(PENCIL, 0.7)])
 	var bay := 26.0
@@ -404,23 +509,75 @@ static func petrol(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void
 
 # ---------------------------------------------------------------- furniture
 
-## A tree from above: a scribbled round canopy (bumpy, gone over twice), its shadow, a dot for the trunk.
-static func tree(jobs: Array, c: Vector2, rad: float, r: RandomNumberGenerator) -> void:
-	jobs.append(["disc", c + SUN * rad * 0.6, rad * 0.9, Color(0.12, 0.12, 0.16, 0.07)])
-	var green := Color(0.36, 0.56, 0.32)
-	var outline := PackedVector2Array()
-	var bumps := r.randi_range(7, 11)
-	var seed := r.randf() * TAU
-	for k in bumps * 4 + 1:
-		var t := float(k) / (bumps * 4) * TAU
-		var rr := rad * (0.86 + 0.14 * absf(sin(t * bumps * 0.5 + seed)))
-		outline.append(c + Vector2(cos(t), sin(t)) * rr)
-	fill(jobs, outline, Color(green, 0.18))
-	jobs.append(["poly_c", outline, 1.2, Color(PENCIL, 0.6)])
-	var inner := PackedVector2Array()
-	for k in outline.size():
-		inner.append(c + (outline[k] - c) * 0.6 + Vector2(r.randf_range(-1, 1), r.randf_range(-1, 1)))
-	jobs.append(["poly_c", inner, 0.8, Color(PENCIL, 0.25)])
+## A tree from above, one of several kinds: a broadleaf (a bumpy round canopy gone over twice), a conifer (a
+## spiky star with its branches drawn out from the middle), a bushy clump (a few overlapping rounds), a palm
+## (fronds from the crown) or a tree in blossom; each its own green, with its shadow and the trunk's dot.
+static func tree(jobs: Array, c: Vector2, rad: float, r: RandomNumberGenerator, kind := -1) -> void:
+	if kind < 0:
+		kind = [0, 0, 1, 1, 2, 3, 4][r.randi() % 7]
+	var greens := [Color(0.36, 0.56, 0.32), Color(0.28, 0.48, 0.3), Color(0.45, 0.6, 0.3), Color(0.3, 0.52, 0.4)]
+	var green: Color = greens[r.randi() % greens.size()]
+	jobs.append(["disc", c + SUN * rad * 0.7, rad * 0.9, Color(0.12, 0.12, 0.16, 0.08)])
+	match kind:
+		1:  # conifer
+			var star := PackedVector2Array()
+			var spikes := r.randi_range(9, 13)
+			for k in spikes * 2:
+				var t := float(k) / (spikes * 2) * TAU
+				star.append(c + Vector2(cos(t), sin(t)) * rad * (1.0 if k % 2 == 0 else 0.62) * r.randf_range(0.92, 1.05))
+			fill(jobs, star, Color(green.darkened(0.15), 0.26))
+			star.append(star[0])
+			jobs.append(["poly_c", star, 1.1, Color(PENCIL, 0.6)])
+			var br := PackedVector2Array()
+			for k in spikes:
+				var t := float(k) / spikes * TAU + 0.2
+				br.append(c)
+				br.append(c + Vector2(cos(t), sin(t)) * rad * 0.8)
+			jobs.append(["multi_c", br, 0.7, Color(PENCIL, 0.3)])
+		2:  # a bushy clump
+			for k in r.randi_range(3, 5):
+				var o := c + Vector2.from_angle(r.randf() * TAU) * rad * r.randf_range(0.2, 0.5)
+				var rr := rad * r.randf_range(0.45, 0.7)
+				var ring := PackedVector2Array()
+				for j in 17:
+					var t := float(j) / 16.0 * TAU
+					ring.append(o + Vector2(cos(t), sin(t)) * rr * (0.88 + 0.12 * absf(sin(t * 3.0 + k))))
+				fill(jobs, ring, Color(green, 0.16))
+				jobs.append(["poly_c", ring, 1.0, Color(PENCIL, 0.5)])
+		3:  # palm
+			for k in r.randi_range(6, 8):
+				var t := float(k) / 7.0 * TAU + r.randf_range(-0.2, 0.2)
+				var tip := c + Vector2.from_angle(t) * rad * 1.1
+				var mid := c + Vector2.from_angle(t + 0.25) * rad * 0.6
+				var frond := PackedVector2Array([c, mid, tip])
+				jobs.append(["poly_c", frond, 1.4, Color(green, 0.7)])
+				var ribs := PackedVector2Array()
+				for j in 4:
+					var q := c.lerp(tip, 0.3 + j * 0.17)
+					var sd := (tip - c).orthogonal().normalized() * rad * 0.22
+					ribs.append(q)
+					ribs.append(q + sd)
+					ribs.append(q)
+					ribs.append(q - sd)
+				jobs.append(["multi_c", ribs, 0.7, Color(green, 0.5)])
+		_:  # broadleaf (4: in blossom)
+			var outline := PackedVector2Array()
+			var bumps := r.randi_range(7, 11)
+			var seed := r.randf() * TAU
+			for k in bumps * 4 + 1:
+				var t := float(k) / (bumps * 4) * TAU
+				var rr := rad * (0.86 + 0.14 * absf(sin(t * bumps * 0.5 + seed)))
+				outline.append(c + Vector2(cos(t), sin(t)) * rr)
+			fill(jobs, outline, Color(green, 0.18))
+			jobs.append(["poly_c", outline, 1.2, Color(PENCIL, 0.6)])
+			var inner := PackedVector2Array()
+			for k in outline.size():
+				inner.append(c + (outline[k] - c) * 0.6 + Vector2(r.randf_range(-1, 1), r.randf_range(-1, 1)))
+			jobs.append(["poly_c", inner, 0.8, Color(PENCIL, 0.25)])
+			if kind == 4:
+				var tint := [Color(0.92, 0.6, 0.72), Color(0.95, 0.85, 0.5), Color(0.9, 0.5, 0.4)][r.randi() % 3] as Color
+				for k in 14:
+					jobs.append(["disc", c + Vector2.from_angle(r.randf() * TAU) * rad * sqrt(r.randf()) * 0.85, r.randf_range(1.2, 2.2), Color(tint, 0.8)])
 	jobs.append(["disc", c, 1.8, Color(PENCIL, 0.6)])
 
 

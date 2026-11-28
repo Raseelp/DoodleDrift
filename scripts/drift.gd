@@ -2,8 +2,7 @@ extends Node2D
 ## Doodle Drift (prototype). A toy car drifts down an endless hand-drawn road on a sheet of paper, seen from
 ## above. There is no ordinary steering: hold the left or right half of the screen and, after a short hold
 ## (dev setting), the car flicks into a drift that way; let go and the tyres grip and it straightens. Hard
-## drifts scuff and then rip the paper. Stay between the lines for combos, brush past obstacles for near
-## misses, pick up coins. A pencil or an eraser ends the run.
+## drifts scuff and then rip the paper. Stay between the lines for combos and pick up confetti.
 ##
 ## Drawing is split so little is redrawn each frame: each stretch of road, and each finished skid or tear,
 ## is drawn once into its own node; only the marks still being made, the car and the words redraw.
@@ -12,17 +11,14 @@ signal home_requested
 signal again_requested
 
 const DrawNode = preload("res://scripts/draw_node.gd")
-const Prop = preload("res://scripts/prop.gd")
 const Radio = preload("res://scripts/radio.gd")
 const Scribbles = preload("res://scripts/scribbles.gd")
 const Inks = preload("res://scripts/inks.gd")
 const Street = preload("res://scripts/street.gd")
+const Spectators = preload("res://scripts/spectators.gd")
 const TyreFx = preload("res://scripts/tyre_fx.gd")
 const StartPage = preload("res://scripts/start_page.gd")
 const PauseNote = preload("res://scripts/pause_note.gd")
-const PROP_NAMES := {"pencil_blue": "pencil", "pencil_white": "pencil", "set_square": "set square"}
-## Desk objects that lie across or beside the road, and how often each turns up.
-const PROP_WEIGHTS := {"pencil": 2.0, "pencil_blue": 1.5, "pencil_white": 1.5, "ruler": 1.5, "scissors": 1.2, "set_square": 1.0, "sharpener": 1.2, "eraser": 1.5, "clip": 1.0}
 
 ## Cars: a sheet of 64 baked headings (8 x 8, first picture facing right, then clockwise).
 const CARS := {
@@ -174,13 +170,14 @@ var fallbacks := 0  # blocks that could not fit (for tuning)
 var style := 0  # how the edges are drawn: pencil, ballpoint, marker, crayon, dashed
 var piece_w := 1.0  # the width this piece wants, against the normal width
 var page_under: Node2D  # show-through and page edges, under the road ink
-var page_over: Node2D  # coffee, creases, staples, over it
+var page_over: Node2D  # creases, staples, over it
 var page_bits: Array = []  # {node, len}
 var next_page := 2500.0
 var next_decor := 600.0
 var page_no := 0
 var scrib: Scribbles  # notes, doodles, abandoned roads, sticky notes (scribbles.gd)
 var street: Street  # districts and the street around the road (street.gd)
+var crowd: Spectators  # people watching at corners and walking downtown (spectators.gd)
 var inks: Inks  # what the pens mean: red edges, highlighter, dots, crayon, ink (inks.gd)
 var seams: Array = []  # page edges ahead: {y, x0, x1, holes, hit, len}
 var jolt_t := -9.0
@@ -198,19 +195,11 @@ var live_tear := [null, null]  # {pts, w, seed}
 var still_marks: Array = []
 var mark_bucket: Node2D
 var bucket_fns: Array = []  # {node, p}
-var obstacles: Array = []  # drawn bits that don't block: {kind, p, a}
-var props: Array = []  # desk objects with physics (prop.gd)
-var prop_info := {}  # sizes from res://props/props.json
-var prop_tex := {}
-var crash_on_hit := true  # dev: hitting an object ends the run, or just bumps
-var bump_t := -9.0
-var car_body: AnimatableBody2D
 var world: Node2D  # everything on the paper (the 3D cameras film it; the screen hides it then)
 var cam_rot := 0.0
 var cam_goal_zoom := 1.0
 var cam_goal_pos := Vector2.ZERO
 var car_model := ""
-var prop_layer: Node2D
 var coins: Array = []  # {p, got}
 var flakes: Array = []  # torn paper bits flying
 var fx: TyreFx  # smoke and rubber while sliding, graphite and eraser crumbs while tearing (tyre_fx.gd)
@@ -228,7 +217,7 @@ var score := 0.0
 var mult := 1
 ## Points (2026-11-26, after Absolute Drift, Forza and real drift judging): only drifting scores.
 ## A chain runs while the car drifts past CHAIN_DEG: points per second from the slide's angle (40% just
-## above it, full from 65, nothing past 90), more along the edge of the line, plus clips and near misses.
+## above it, full from 65, nothing past 90), more along the edge of the line, plus clips.
 ## The chain gathers them before the combo (as Forza does); the combo multiplies the whole chain when it
 ## is stamped. A switch of sides raises the combo (up to x9) once the meter
 ## (side_pts) has SWITCH_PTS in it. A short grace (longer while swapping) carries the chain over a dip;
@@ -265,7 +254,7 @@ var paper_at := Vector2(INF, INF)
 var road_layer: Node2D
 var marks_layer: Node2D
 var live: Node2D  # marks still being drawn
-var things: Node2D  # obstacles and coins
+var things: Node2D  # confetti on the road
 var top: Node2D  # car, flakes, words
 var hud: Node2D
 var ui: CanvasLayer
@@ -302,8 +291,6 @@ func _ready() -> void:
 	hold_delay = float(cfg.get_value("dev", "hold", DEFAULT_HOLD))
 	flow = String(cfg.get_value("dev", "handling", "flow")) != "classic"
 	road_k = FLOW_ROAD if flow else 1.0
-	crash_on_hit = bool(cfg.get_value("dev", "crash", true))
-	prop_info = JSON.parse_string(FileAccess.get_file_as_string("res://props/props.json"))
 	var car: Dictionary = CARS.get(String(cfg.get_value("dev", "car", "evo")), CARS["evo"])
 	var pap: Dictionary = PAPERS.get(String(cfg.get_value("dev", "paper", "white")), PAPERS["white"])
 	car_tex = load(car["sheet"])
@@ -363,6 +350,9 @@ func _build(paper_tex: Texture2D) -> void:
 	street.setup(self, street_layer)
 	road_layer = Node2D.new()
 	world.add_child(road_layer)
+	crowd = Spectators.new()  # over the road's edges, under the car
+	world.add_child(crowd)
+	crowd.setup(self)
 	page_over = Node2D.new()
 	world.add_child(page_over)
 	scrib = Scribbles.new()
@@ -381,18 +371,6 @@ func _build(paper_tex: Texture2D) -> void:
 	things = DrawNode.new()
 	things.draw_fn = _draw_things
 	world.add_child(things)
-	prop_layer = Node2D.new()
-	world.add_child(prop_layer)
-	car_body = AnimatableBody2D.new()
-	car_body.sync_to_physics = false  # moved by hand each physics frame; on, it kept snapping back to the start
-	var cs := CollisionShape2D.new()
-	var cap := CapsuleShape2D.new()
-	cap.radius = CAR_R
-	cap.height = CAR_LEN * 0.95
-	cs.shape = cap
-	cs.rotation = PI * 0.5
-	car_body.add_child(cs)
-	world.add_child(car_body)
 	top = DrawNode.new()
 	top.draw_fn = _draw_top
 	top.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -551,7 +529,11 @@ const PHRASES := [
 ]
 
 
+var dbg := {"grow": 0, "grow_us": 0, "marks_us": 0}  # benchmark counters (scripts/bench.gd reads them)
+
+
 func _grow_road() -> void:
+	var t0 := Time.get_ticks_usec()
 	var grown := 0
 	while lens[lens.size() - 1] < _progress_len() + 2200.0:
 		if grown >= 1 and clock > 0.1 and Street.spread:
@@ -598,9 +580,12 @@ func _grow_road() -> void:
 		_chunk(start)
 		_page_things(start)
 		street.on_block(start)
+		crowd.on_block(start)
 		scrib.on_block(start)
 		inks.on_block(start, corners.slice(c0))
 		_place_things(start)
+		dbg["grow"] += 1
+	dbg["grow_us"] += Time.get_ticks_usec() - t0
 
 
 func _pick_block() -> String:
@@ -695,11 +680,24 @@ func _try_block(kind: String, attempt: int) -> bool:
 	if ok:
 		var lo := maxi(0, keep - 700)
 		var near_len := lens[keep - 1] - 500.0
+		# only the older points that could be near the new piece at all (its box, grown by the widest gap)
+		var nb := Rect2(road[keep], Vector2.ZERO)
+		var wmax := 0.0
+		for i in range(keep, road.size(), 2):
+			nb = nb.expand(road[i])
+			wmax = maxf(wmax, widths[i])
+		for j in range(lo, keep, 3):
+			wmax = maxf(wmax, widths[j])
+		nb = nb.grow(wmax * 1.95)  # the largest gap two points can need
+		var cand: Array[int] = []
+		for j in range(lo, keep, 3):
+			if lens[j] > near_len:
+				break
+			if nb.has_point(road[j]):
+				cand.append(j)
 		for i in range(keep, road.size(), 2):
 			var p := road[i]
-			for j in range(lo, keep, 3):
-				if lens[j] > near_len:
-					break
+			for j in cand:
 				var gap := (widths[j] + widths[i]) * 0.95
 				if p.distance_squared_to(road[j]) < gap * gap:
 					ok = false
@@ -851,7 +849,7 @@ static func _tex(tex_name: String) -> Texture2D:
 
 
 ## The notebook itself, along the run: where one page ends and the next starts (torn binding edge, punched
-## holes, the page number), coffee rings from a mug, fold creases, a stray staple, and writing from the other
+## holes, the page number), fold creases, a stray staple, and writing from the other
 ## side of the page showing through.
 func _page_things(from: int) -> void:
 	var L := lens[lens.size() - 1]
@@ -905,17 +903,9 @@ func _page_things(from: int) -> void:
 		var i := rng.randi_range(from, road.size() - 1)
 		var c := road[i]
 		var nn := Vector2.from_angle(_dir_at(i) + PI * 0.5) * (1.0 if rng.randf() < 0.5 else -1.0)
-		var roll := rng.randf()
+		var roll := rng.randf_range(0.4, 1.0)  # (coffee rings were the first 0.4: removed 2026-11-27)
 		var node: Node2D
-		if roll < 0.4:  # a mug was put down here: usually beside the road, sometimes on it
-			var s := Sprite2D.new()
-			s.texture = _tex("coffee_%d" % (rng.randi() % 3))
-			s.rotation = rng.randf() * TAU
-			s.scale = Vector2.ONE * rng.randf_range(0.55, 0.75)
-			s.position = c + nn * (widths[i] * 0.5 + rng.randf_range(-40.0, 160.0))
-			page_over.add_child(s)
-			node = s
-		elif roll < 0.62:  # the page was folded once: a crease right across it
+		if roll < 0.62:  # the page was folded once: a crease right across it
 			var a := rng.randf_range(-0.5, 0.5)
 			var d := Vector2.from_angle(a)
 			node = Node2D.new()
@@ -963,39 +953,12 @@ static func hand_font() -> Font:
 	return page_tex["font"]
 
 
-## Obstacles and coins along the newest piece, more of them as the road goes on (and in tense stretches).
+## Confetti along the newest piece.
 func _place_things(from: int) -> void:
 	var depth := lens[lens.size() - 1]
 	if depth < 700.0 or road.size() - from < 4:
 		return
 	things_dirty = true
-	var chance := clampf(0.3 + depth / 12000.0, 0.3, 0.8) * (1.4 if phase == 2 else 0.8 if phase == 0 or phase == 3 else 1.0)
-	if rng.randf() < chance:
-		var i := rng.randi_range(from + 2, road.size() - 2)
-		var c := road[i]
-		var nrm := Vector2.from_angle(_dir_at(i) + PI * 0.5)
-		var half := widths[i] * 0.5
-		var kind: String = _pick_prop()
-		var side := 1.0 if rng.randf() < 0.5 else -1.0
-		match kind:
-			"clip":
-				obstacles.append({"kind": "clip", "p": c + nrm * side * rng.randf_range(0.0, 0.8) * half, "a": rng.randf() * TAU})
-			"ring":
-				obstacles.append({"kind": "ring", "p": c + nrm * rng.randf_range(-1.2, 1.2) * half, "a": 0.0})
-			_:
-				var info: Dictionary = prop_info[kind]
-				var length := float(info["len"])
-				var at: Vector2
-				var ang: float
-				if length > 120.0:  # long things lie in from the edge, leaving room to drift past
-					var into := rng.randf_range(0.25, 0.5) * half
-					var tip := c + nrm * side * (half - into)
-					ang = (nrm * -side).angle() + rng.randf_range(-0.35, 0.35)
-					at = tip - Vector2.from_angle(ang) * length * 0.5
-				else:
-					at = c + nrm * side * rng.randf_range(0.15, 0.6) * half
-					ang = rng.randf() * TAU
-				_spawn_prop(kind, at, ang)
 	if rng.randf() < 0.55:
 		var i0 := rng.randi_range(from, maxi(from, road.size() - 22))
 		var off := rng.randf_range(-0.3, 0.3)
@@ -1004,54 +967,6 @@ func _place_things(from: int) -> void:
 			# hole-punch confetti, scattered a little: never quite in a neat row
 			var jit := Vector2(rng.randf_range(-7, 7), rng.randf_range(-7, 7))
 			coins.append({"p": road[i] + Vector2.from_angle(_dir_at(i) + PI * 0.5) * off * widths[i] + jit, "got": false, "v": rng.randi() % 6, "a": rng.randf() * TAU, "f": 0})
-
-
-func _pick_prop() -> String:
-	var total := 0.0
-	for k in PROP_WEIGHTS:
-		total += PROP_WEIGHTS[k]
-	var r := rng.randf() * total
-	for k in PROP_WEIGHTS:
-		r -= PROP_WEIGHTS[k]
-		if r <= 0.0:
-			return k
-	return "pencil"
-
-
-func _spawn_prop(kind: String, at: Vector2, ang: float) -> void:
-	for o in props:  # never dropped on top of another
-		if (o as Node2D).position.distance_to(at) < 140.0:
-			return
-	if not prop_tex.has(kind):
-		prop_tex[kind] = load("res://props/%s.png" % kind)
-	var o := Prop.new()
-	o.position = at
-	o.rotation = ang
-	o.set_meta("kind", kind)
-	o.setup(prop_info[kind], prop_tex[kind], car_body)
-	o.hit_car.connect(_on_prop_hit)
-	prop_layer.add_child(o)
-	props.append(o)
-
-
-## The car ran into a desk object: the run ends (or, with the dev switch off, it just bumps and slows).
-func _on_prop_hit(o: Node) -> void:
-	if state != "play":
-		return
-	var name: String = PROP_NAMES.get(o.get_meta("kind"), o.get_meta("kind"))
-	if crash_on_hit:
-		_crash("Hit the %s" % name)
-	elif clock - bump_t > 0.4:
-		bump_t = clock
-		speed *= 0.55
-		_bank_chain()  # a broken chain still counts
-		_play("bump", 0.0)
-		_word("BUMP", pos + Vector2(0, -50), Color(0.75, 0.2, 0.2))
-
-
-func _physics_process(_delta: float) -> void:
-	car_body.position = pos
-	car_body.rotation = heading
 
 
 func _dir_at(i: int) -> float:
@@ -1099,14 +1014,6 @@ func _track() -> void:
 			(page_bits.pop_front()["node"] as Node).queue_free()
 		while not chunks.is_empty() and float(chunks[0]["end_len"]) < behind:
 			(chunks.pop_front()["node"] as Node).queue_free()
-		obstacles = obstacles.filter(func(o): return Vector2(o["p"]).distance_to(pos) < 1500.0)
-		var near_props: Array = []
-		for o in props:
-			if (o as Node2D).position.distance_to(pos) < 1500.0:
-				near_props.append(o)
-			else:
-				(o as Node).queue_free()
-		props = near_props
 		coins = coins.filter(func(c): return not c["got"] and Vector2(c["p"]).distance_to(pos) < 1500.0)
 		things_dirty = true
 		var keep: Array = []
@@ -1140,13 +1047,13 @@ func _process(delta: float) -> void:
 			_grow_road()
 			_marks()
 			_score(delta)
-			_hits()
 		"crashed", "summary":
 			spin *= exp(-2.0 * delta)
 			heading += spin * delta
 			speed = move_toward(speed, 0.0, 300.0 * delta)
 			pos += Vector2.from_angle(vdir) * speed * delta
 	_effects(delta)
+	crowd.update(delta)
 	if start_page != null and start_page.mode == "gone":
 		start_page.after(delta)  # the drone heads back to the pit
 	fx.step(delta)
@@ -1303,8 +1210,6 @@ func apply_dev(key: String, value: Variant) -> void:
 			if not car_len_px.has(car["sheet"]):
 				car_len_px[car["sheet"]] = _painted_width(car_tex.get_image(), car_px)
 			car_scale = CAR_LEN / maxf(8.0, float(car_len_px[car["sheet"]]))
-		"crash":
-			crash_on_hit = bool(value)
 		"hold":
 			hold_delay = float(value)
 		"music":
@@ -1725,22 +1630,6 @@ func _clips() -> void:
 			_stamp_points(pts, mult, "PERFECT" if perfect else "CLIP")
 
 
-## Near misses: brushing past a desk object without touching it. (Touching is caught by the physics.)
-func _hits() -> void:
-	for o in props:
-		if o.near or (o as Node2D).position.distance_squared_to(pos) > 250.0 * 250.0:
-			continue
-		var d: float = o.gap_to(pos)
-		if d < CAR_R + 16.0 and d > CAR_R + 2.0:
-			o.near = true
-			if chain_on:
-				side_pts += 150.0
-				chain_pts += 150.0  # brushing past in a drift: into the chain
-			else:
-				_stamp_points(150, 1, "NEAR MISS")
-			_word("NEAR MISS", pos + Vector2(0, -50), Color(0.2, 0.4, 0.75))
-
-
 ## The chain is over: it's banked, stamped in red ink and counted into the total.
 func _bank_chain() -> void:
 	flights.clear()
@@ -1827,7 +1716,6 @@ func _intro(delta: float) -> void:
 
 func _follow(delta: float) -> void:
 	cam_rot = 0.0
-	Prop.view_rot = 0.0
 	if state == "home":
 		# the start page (or its settings), eased; from the drive out on, the follow below eases on from it
 		cam_goal_pos = start_page.cam_pos
@@ -1989,8 +1877,6 @@ func _quad(n: Node2D, a: Vector2, b: Vector2, c: Vector2, d: Vector2, col: Color
 
 
 func _draw_things(n: Node2D) -> void:
-	for o in obstacles:
-		_draw_obstacle(n, o)
 	for c in coins:
 		if not c["got"]:
 			_draw_chad(n, c["p"], int(c["v"]), 0, float(c["a"]), 1.0, 1.0, 1.0)
@@ -2052,21 +1938,6 @@ func _draw_top(n: Node2D) -> void:
 		n.draw_set_transform(w["p"], cam_rot)  # upright on screen whichever way the camera has turned
 		n.draw_string(font, Vector2(-tw * 0.5, -30.0 * age), w["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(w["col"], a))
 	n.draw_set_transform(Vector2.ZERO)
-
-
-func _draw_obstacle(n: Node2D, o: Dictionary) -> void:
-	var p: Vector2 = o["p"]
-	var a := float(o["a"])
-	match String(o["kind"]):
-		"clip":
-			n.draw_set_transform(p, a, Vector2.ONE)
-			var pts := PackedVector2Array([Vector2(-20, -5), Vector2(14, -5), Vector2(18, 0), Vector2(14, 5), Vector2(-14, 5), Vector2(-17, 2), Vector2(-14, -1), Vector2(10, -1)])
-			n.draw_polyline(pts, Color(0, 0, 0, 0.15), 3.0, true)
-			n.draw_polyline(pts, Color("a9b0b8"), 1.8, true)
-			n.draw_set_transform(Vector2.ZERO)
-		"ring":
-			n.draw_arc(p, 34.0, 0.0, TAU, 48, Color(0.55, 0.36, 0.2, 0.16), 6.0, true)
-			n.draw_arc(p, 31.0, 0.3, 5.5, 40, Color(0.5, 0.32, 0.18, 0.12), 2.0, true)
 
 
 func _draw_hud(n: Node2D) -> void:
