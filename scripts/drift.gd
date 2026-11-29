@@ -832,11 +832,24 @@ func _heads_into_no_road() -> bool:
 ## river, a building). Every piece starts with a straight run, so from there nothing could follow: the
 ## road curled round in fallback pieces, and once ran through a canyon.
 func _heads_into_built() -> bool:
+	return not _has_way_out()
+
+
+## Whether the road's end has a way on: straight ahead or turning up to about 29 degrees either way, clear
+## of buildings, booked ground and other road for 600 px. A piece leaving the road in a pocket (between a
+## side road and buildings, say) is refused: from there nothing could follow and it curled round in circles.
+func _has_way_out() -> bool:
 	var end := road[road.size() - 1]
-	var d := Vector2.from_angle(road_dir)
 	var hw := widths[widths.size() - 1] * 0.5
-	for t in [150.0, 300.0, 450.0]:
-		if street.blocks(end + d * t, hw):
+	for da in [0.0, 0.5, -0.5]:  # (no sharper: every piece starts with a straight run, it can't turn harder at once)
+		var d := Vector2.from_angle(road_dir + da)
+		var clear := true
+		for t in [150.0, 300.0, 450.0, 600.0]:
+			var p: Vector2 = end + d * float(t)
+			if street.blocks(p, hw) or not street._clear(p, 1e9, 50.0):
+				clear = false
+				break
+		if clear:
 			return true
 	return false
 

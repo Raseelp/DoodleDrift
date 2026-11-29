@@ -1333,6 +1333,12 @@ func _free_spot(at: Vector2, out: float, size: Vector2, idx: int) -> Vector2:
 				best = d
 				i = k
 	i = clampi(i, 0, g.road.size() - 1)
+	# in the docks (and just after them) never on the sea's side: the sea is laid after the notes, and a
+	# note's rubbed paper showed as a white hole in the water
+	var li: float = g.lens[i]
+	for dl in [0.0, -700.0]:
+		if g.street.district_at(li + dl) == "docks" and out == g.street.sea_side(li + dl):
+			return Vector2.INF
 	var nrm := Vector2.from_angle(g._dir_at(i) + PI * 0.5) * out
 	var full := size + Vector2(24, 42)  # the area a piece really covers (drawn from its top-left)
 	var reach := absf(nrm.x) * full.x * 0.5 + absf(nrm.y) * full.y * 0.5  # its half-depth away from the road

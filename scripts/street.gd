@@ -174,8 +174,18 @@ func new_page(at: float) -> void:
 ## Whether a road point `p` (half-width `half`) would run over a side road; the generator rejects such pieces.
 func blocks(p: Vector2, half: float) -> bool:
 	for so in solid:
-		if (so["box"] as Rect2).has_point(p) and Geometry2D.is_point_in_polygon(p, so["grown"]):
+		# by the real outline (the road's half width and a little more off it), not a 125-130 grown blob: that
+		# blob reached over the road beside a landmark, so the road's own end sat inside it, every next piece
+		# counted as running over a building, and the fallback went round in circles
+		if not (so["box"] as Rect2).has_point(p):
+			continue
+		var raw: PackedVector2Array = so.get("poly", so["grown"])
+		if Geometry2D.is_point_in_polygon(p, raw):
 			return true
+		var lim := half + 30.0
+		for z in raw.size():
+			if p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p, raw[z], raw[(z + 1) % raw.size()])) < lim * lim:
+				return true
 	for s in sides:
 		var pts: PackedVector2Array = s["pts"]
 		var lim := half + float(s["w"]) * 0.5 + 8.0
@@ -673,10 +683,13 @@ func _dress_tasks(piece: Dictionary, la: float, lb: float, d: String) -> void:
 			_details(jobs, a, b, cfg))
 	if d == "docks":  # one side of the page is the sea, the whole way through the docks
 		tasks.append(func(): _sea(la, lb, 0.0))
-	else:  # just after the docks the coast curves away, so the sea doesn't stop in a straight line
-		var ch := _chapter_start(la)
-		if _chapter_before(la) == "docks" and la - ch < BAY:
-			tasks.append(func(): _sea(la, lb, -1.0))
+	# where the docks end, or the sea moves to the other side at a page edge, the old side's water carries
+	# on one piece more and ends rounded (it was cut square there: a straight edge in the water)
+	var ch0 := _chapter_start(la)
+	if _chapter_before(la) == "docks" and la - ch0 < 60.0:
+		var old_side := sea_side(ch0 - 1.0)
+		if d != "docks" or sea_side(la) != old_side:
+			tasks.append(func(): _sea(la, lb, -1.0, old_side))
 	tasks.append(func(): _landmark(la, lb, d))  # (before the plots: the big things get the ground beside the road)
 	if not cfg["plots"].is_empty():
 		for side: float in [-1.0, 1.0]:
@@ -793,9 +806,12 @@ func _side_road(jobs: Array, i: int, side: float, cfg: Dictionary, gaps: Diction
 	var centre := PackedVector2Array()
 	for k in 16:
 		centre.append(mouth + nv * (20.0 + (length - 20.0) * k / 15.0))
+	var ahead: Vector2 = road[road.size() - 1] + Vector2.from_angle(g.road_dir) * 450.0
 	for q in centre:
 		if not _clear(q, (q - road[i]).length(), w * 0.5 + 40.0):
 			return false
+		if q.distance_to(ahead) < 550.0 + w * 0.5:
+			return false  # (across the ground the road still has to go: it boxed the road in and it circled)
 		for pl in plots:  # never into the water, a building or anything else already there
 			if (pl["box"] as Rect2).grow(w).has_point(q) and Geometry2D.is_point_in_polygon(q, pl["poly"]):
 				return false
@@ -996,6 +1012,7 @@ func _raised(jobs: Array, la: float, lb: float, d: String) -> void:
 			var v := along.orthogonal().rotated(rng.randf_range(-0.45, 0.45))
 			# the river's course: from the bridge out both ways, winding round anything in its way, until it is
 			# well out of sight (a river doesn't stop in a field); no river if it can't get that far
+			river_ci = i  # (the river's own crossing: only the road right there may be near it)
 			var path := _river_path(c, v, half + 310.0)
 			if not path.is_empty():
 				# the road over the gorge (out to where the gorge is well behind), as 16 points for the bridge
@@ -1074,7 +1091,17 @@ func _river_path(c: Vector2, v: Vector2, near: float) -> PackedVector2Array:
 	return out
 
 
+var river_ci := -1  # the road index where the river being laid out crosses
+
+
 func _river_ok(q: Vector2, c: Vector2, near: float) -> bool:
+	if q.distance_to(c) <= near:  # near its own crossing: clear of every OTHER stretch of road (a loop's other
+		# leg came this close and the river ran under the bridge where the track crosses itself)
+		var road: PackedVector2Array = g.road
+		var win := int((near + 400.0) / g.STEP)
+		for k in range(0, road.size(), 2):
+			if absi(k - river_ci) > win and q.distance_to(road[k]) < float(g.widths[k]) * 0.5 + 340.0:
+				return false
 	if q.distance_to(c) > near and not _clear(q, 1e9, 340.0):  # (past its booked ground: 250 + 130 grown)
 		return false
 	if _kept(q):
@@ -1132,7 +1159,7 @@ func _book(band: PackedVector2Array, l: float, kind: String) -> void:
 	var gbox := Rect2(grown[0], Vector2.ZERO)
 	for q in grown:
 		gbox = gbox.expand(q)
-	solid.append({"grown": grown, "box": gbox, "len": l})
+	solid.append({"grown": grown, "poly": band, "box": gbox, "len": l})
 	taken.append([box, l])
 
 
@@ -1216,7 +1243,22 @@ func _plots(jobs: Array, a: int, b: int, side: float, cfg: Dictionary, gaps: Arr
 
 ## Whether a plot's rectangle is free: clear of the road elsewhere, of plots already laid (they may share
 ## an edge, as terraced buildings do, but not cross), of side roads and of the start page's keep-clear areas.
+## Whether a big thing (a landmark, the railway) keeps out of the ground just ahead of the road's end, where
+## the road still has to go: landmarks there walled it in and it circled in fallbacks.
+func _ahead_free(poly: PackedVector2Array) -> bool:
+	var road: PackedVector2Array = g.road
+	var c: Vector2 = road[road.size() - 1] + Vector2.from_angle(g.road_dir) * 450.0
+	if Geometry2D.is_point_in_polygon(c, poly):
+		return false
+	for z in poly.size():
+		if c.distance_to(Geometry2D.get_closest_point_to_segment(c, poly[z], poly[(z + 1) % poly.size()])) < 550.0:
+			return false
+	return true
+
+
 func _lot_free(poly: PackedVector2Array, i0: int, i1: int) -> bool:
+	if not _ahead_free(poly):
+		return false  # (every plot keeps out of the road's way on: a ring of them walled it in and it circled)
 	var road: PackedVector2Array = g.road
 	for q: Vector2 in [poly[2], poly[3], (poly[0] + poly[1] + poly[2] + poly[3]) * 0.25, (poly[2] + poly[3]) * 0.5]:
 		if not _clear(q, minf(q.distance_to(road[i0]), q.distance_to(road[i1])), 20.0):
@@ -1395,7 +1437,7 @@ func _solid(poly: PackedVector2Array, l: float) -> void:
 	var box := Rect2(grown[0][0], Vector2.ZERO)
 	for q in grown[0]:
 		box = box.expand(q)
-	solid.append({"grown": grown[0], "box": box, "len": l})
+	solid.append({"grown": grown[0], "poly": poly, "box": box, "len": l})
 
 
 ## A landmark for road lengths la..lb, if one is due: picked from the district's list, placed square to the
@@ -1442,7 +1484,7 @@ func _landmark_try(tries: Array, n: int, kind: String, size: Vector2, la: float,
 		var q := poly[0].lerp(poly[1], f / 8.0)
 		if not _clear(q, near, 6.0):
 			front_ok = false
-	if not front_ok or not _lot_free(poly, i, i):
+	if not front_ok or not _lot_free(poly, i, i) or not _ahead_free(poly):
 		_more.append(again)
 		return
 	var l: float = g.lens[i]
@@ -1498,7 +1540,7 @@ func _ease_run(run: PackedVector2Array) -> PackedVector2Array:
 
 
 func _railway(i: int, side: float, la: float, lb: float) -> bool:
-	var a := _at(la - 400.0)
+	var a := _at(la - 1600.0)  # (a piece alone is ~65 points: too short for a line that needs 30 and room to run on)
 	var b := _at(lb + 400.0)
 	var road: PackedVector2Array = g.road
 	var lj: Array = []
@@ -1507,7 +1549,11 @@ func _railway(i: int, side: float, la: float, lb: float) -> bool:
 	for k in range(a, b + 1, 2):
 		var off: float = g.widths[k] * 0.5 + 200.0  # (close enough to see the trains and the station from the road)
 		var q: Vector2 = road[k] + _nrm(k) * side * off
-		var ok := _clear(q, off, 40.0) and not _kept(q)
+		var ok := _clear(q, off, 40.0) and not _kept(q) and q.distance_to(road[road.size() - 1] + Vector2.from_angle(g.road_dir) * 300.0) > 380.0
+		# only beside a gently turning road: on a tight bend the line, 200 out, and the station's loops further
+		# out still, folded over themselves and the trains went with them
+		if ok and absf(wrapf(g._dir_at(mini(k + 20, road.size() - 1)) - g._dir_at(maxi(k - 20, 0)), -PI, PI)) > 0.7:  # (radius under ~460)
+			ok = false
 		for sr in sides:  # no level crossings: the line keeps off the side roads
 			if ok and (sr["box"] as Rect2).grow(float(sr["w"]) * 0.5 + TRACK_CLEAR).has_point(q):
 				ok = false
@@ -1666,14 +1712,15 @@ func sea_side(l: float) -> float:
 ## centre line, so curves stay smooth and bends never fold it), keeping only the side the sea is on. At
 ## the ends of the docks its rounded ends close it off, so the sea curves in and out by itself. Ships,
 ## cranes, piers and boats follow as a step of their own; it all goes in its own picture; plots keep off it.
-func _sea(la: float, lb: float, fade: float) -> void:
-	if fade < 0.0:
-		return  # (the sea closes itself off: nothing to add after the docks)
+func _sea(la: float, lb: float, fade: float, side_override := 0.0) -> void:
+	# fade < 0: the first piece after the docks. The docks' last piece couldn't know it was the last (a
+	# district is only known when the road reaches its page edge), so it was cut square; this piece's
+	# water carries on from there and ends rounded, so the coast curves away instead of stopping on a line
 	var a := _at(la)
 	var b := _at(lb)
 	if b - a < 4:
 		return
-	var side := sea_side((la + lb) * 0.5)
+	var side := side_override if side_override != 0.0 else sea_side((la + lb) * 0.5)
 	var road: PackedVector2Array = g.road
 	var n := road.size()
 	var hw := 0.0
@@ -1683,7 +1730,23 @@ func _sea(la: float, lb: float, fade: float) -> void:
 	var own := PackedVector2Array()
 	for k in range(maxi(0, a - 2), mini(n, b + 3), 2):
 		own.append(road[k])
-	var outer := Geometry2D.offset_polyline(own, front + SEA_FAR)
+	# (round: the default is square ends and corners, so where the docks begin the water stopped on a line)
+	var outer := Geometry2D.offset_polyline(own, front + SEA_FAR, Geometry2D.JOIN_ROUND, Geometry2D.END_ROUND)
+	if fade < 0.0:  # closing off: the water narrows along this piece to the waterfront at its end (the coast
+		# curving in), and never reaches past it (where the road may go next)
+		var taper := PackedVector2Array()
+		var back := PackedVector2Array()
+		for q in own.size():
+			var k := clampi(a + (b - a) * q / maxi(1, own.size() - 1), 0, n - 1)
+			var t := float(q) / maxf(1.0, own.size() - 1.0)
+			var nv := _nrm(k) * side
+			taper.append(own[q] + nv * (front + 8.0 + SEA_FAR * (1.0 - smoothstep(0.0, 1.0, t))))
+			back.append(own[q] + nv * (front - 4.0))
+		back.reverse()
+		taper.append_array(back)
+		if Geometry2D.is_polygon_clockwise(taper):
+			taper.reverse()  # (the outline the cuts below expect: not a hole)
+		outer = [taper] if not Geometry2D.triangulate_polygon(taper).is_empty() else []
 	var reach_box := Rect2(own[0], Vector2.ZERO)
 	for q in own:
 		reach_box = reach_box.expand(q)
@@ -1713,7 +1776,7 @@ func _sea(la: float, lb: float, fade: float) -> void:
 	# exactly; where the docks begin the rounded end is kept (the sea curves in there)
 	var reach := front + SEA_FAR + 60.0
 	var ends: Array = []
-	if district_at(g.lens[b] + 20.0) == "docks" or b >= g.road.size() - 2:  # (the docks go on: meet the next piece square)
+	if fade >= 0.0 and (district_at(g.lens[b] + 20.0) == "docks" or b >= g.road.size() - 2):  # (the docks go on: meet the next piece square)
 		ends.append([b, 1.0])
 	if la - _chapter_start(la) > 60.0:
 		ends.append([a, -1.0])
@@ -1741,7 +1804,13 @@ func _sea(la: float, lb: float, fade: float) -> void:
 					best = dd
 					bi = k
 			votes += 1 if (q - road[bi]).dot(_nrm(bi) * side) > 0.0 else -1
-		if votes > 0:
+		var probe_in := false  # or plainly out from the road on the sea's side (on a sharp bend the corners' nearest
+		# road points vote wrongly: that stretch's water was dropped, a white wedge in the sea)
+		for k in range(a, b + 1, 3):
+			if Geometry2D.is_point_in_polygon(road[k] + _nrm(k) * side * (front + SEA_FAR * 0.5), pl):
+				probe_in = true
+				break
+		if votes > 0 or probe_in:
 			sea.append(pl)
 	if sea.is_empty():
 		return

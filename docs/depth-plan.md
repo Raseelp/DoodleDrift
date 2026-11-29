@@ -269,3 +269,31 @@ Measured with bench.gd on the phone (25 s autopilot runs) and timers round every
   - Tower panel lines, intake fluting and the second crane rail were invisible or doubled.
   - Each set piece now keeps its own road width for all its steps.
 - **Not fixed (low confidence):** a deck baked more than 2200 px from a page edge may show a 12 px step there later.
+
+**Curls, railways (2026-11-29, found by driving and dumping the map at each fallback chain):**
+- **Road trapped (endless fallback circles):** four causes, all fixed and re-driven.
+  1. Buildings' reserved ground was a 125–130 px blob that reached over the road beside landmarks. `blocks()` now uses the real outline with half the road's width + 30.
+  2. Plots, landmarks and side roads were laid across the ground just ahead of the road's end. `_ahead_free` and the side-road check keep a 550 px circle 450 px ahead clear.
+  3. A piece could end in a pocket. `_has_way_out` requires straight ahead or ±0.5 rad clear for 600 px.
+  4. A river's exempt zone near its crossing reached a loop's other leg; it is now exempt by road index.
+- **Before and after (40 s drives):**
+  - The committed version had chains of 20–60 fallbacks in the station and railway drives.
+  - After: downtown 1, docks 2, normal 1, station 1–2, railway 0–2 fallbacks, no chains.
+- **Railway:**
+  - Lines only beside road that bends with a radius over about 460 (folds on tight bends scrambled the tracks and trains).
+  - The railway now looks back 1600 along the road; a piece alone was too short, so lines were almost never laid.
+  - Railway drive: 9 stretches of track and 1 station.
+  - **Not yet working:** the "station" dev jump still places none.
+- **Not checked visually:** the river-under-crossing fix.
+- **Round 2 checks (PC, a screenshot every 3–4 s, each looked at):**
+  - **Drives:** crossing, normal run (downtown), highway, docks, pass, station.
+  - **Self-crossing bridge:** marks and smoke are on the deck, and it is not faded on top.
+  - **Fallbacks:** single ones, no chains.
+  - **Railway:** clean where placed. It is rarely placed: lines need gently bending road, which is rare on a drift road, so the "station" jump seldom shows one.
+  - **Found, not fixed:** in the docks, a white straight-edged wedge cut into the sea where it is clipped round something nearby.
+- **Docks sea (2026-11-29), found by drawing the sea pieces at a screenshot:**
+  1. On a sharp bend a piece's water lost the corner vote (corners' nearest road points flip sides), leaving a white wedge. Now a piece is also kept if it contains a point straight out from the road on the sea side.
+  2. Where the docks end, or the sea changes side at a page edge, the last piece was cut square (it can't know it's the last). The first piece after now adds a tapering closing piece, which narrows to the waterfront and never reaches past the piece (a rounded cap had boxed the road in: 15 fallbacks).
+  3. offset_polyline defaulted to square ends and joins; it is now ROUND.
+  4. Notes written before the sea showed as white holes in it; notes keep off the sea side in and just after the docks.
+- **Not identified:** two small straight-edged shapes beside a tall building over the water, possibly its shadow.
