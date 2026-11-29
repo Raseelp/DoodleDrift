@@ -16,6 +16,9 @@ const Scribbles = preload("res://scripts/scribbles.gd")
 const Inks = preload("res://scripts/inks.gd")
 const Street = preload("res://scripts/street.gd")
 const Spectators = preload("res://scripts/spectators.gd")
+const Depth = preload("res://scripts/depth.gd")
+const Wonders = preload("res://scripts/wonders.gd")
+const Mountains = preload("res://scripts/mountains.gd")
 const TyreFx = preload("res://scripts/tyre_fx.gd")
 const StartPage = preload("res://scripts/start_page.gd")
 const PauseNote = preload("res://scripts/pause_note.gd")
@@ -35,6 +38,66 @@ const DEFAULT_HOLD := 0.15  # seconds a side is held before the car flicks into 
 ## Handling models (dev "handling"). Flow: the car is always loose, a held side swings it into a slide that
 ## settles at a steady angle and carries the car round; letting go or switching sides swings it back like a
 ## pendulum. Classic: the older grip-then-hold-to-drift model. Flow roads are wider with bigger corners.
+## Dev: how high the camera sits above the car (lower: the hills, bridges and decks feel stronger).
+## Dev: graphics level. Low halves the tyre smoke, rubber, smudges and crumbs (their per-frame script cost
+## on weaker phones); everything else looks the same.
+const GRAPHICS := {"high": {"name": "High"}, "low": {"name": "Low (weaker phones)"}}
+const DEPTHS := {"off": {"name": "Off (flat)", "d": 0.0}, "gentle": {"name": "Gentle", "d": 1600.0}, "normal": {"name": "Normal", "d": 1100.0}, "strong": {"name": "Strong", "d": 750.0}}
+## Dev: start the run where something new is, so it can be seen at once. The run is held in that district,
+## and the thing turns up early and often (every time it's due). Applies when the settings close.
+const JUMPS := {
+	"off": {"name": "Off (normal run)"},
+	"downtown": {"name": "Downtown", "district": "downtown"},
+	"docks": {"name": "Docks (sea, ships)", "district": "docks"},
+	"industrial": {"name": "Industrial", "district": "industrial"},
+	"pass": {"name": "Mountain pass (hills)", "district": "pass"},
+	"highway": {"name": "Highway (farms)", "district": "highway"},
+	"overpass": {"name": "Overpass", "district": "highway", "feature": "overpass"},
+	"river": {"name": "River gorge and bridge", "district": "pass", "feature": "river"},
+	"crossing": {"name": "Track crossing itself", "district": "pass", "feature": "crossing"},
+	"crest": {"name": "Crest (car leaves the ground)", "district": "highway", "feature": "crest"},
+	"skyscraper": {"name": "Skyscrapers", "district": "downtown", "landmark": "skyscraper"},
+	"football": {"name": "Football stadium", "district": "downtown", "landmark": "football"},
+	"american": {"name": "American football", "district": "downtown", "landmark": "american"},
+	"cricket": {"name": "Cricket ground", "district": "highway", "landmark": "cricket"},
+	"airport": {"name": "Airport", "district": "highway", "landmark": "airport"},
+	"railway": {"name": "Railway", "district": "industrial", "landmark": "railway"},
+	"station": {"name": "Railway station", "district": "industrial", "landmark": "railway", "feature": "station"},
+	"crane": {"name": "Dock crane", "district": "docks", "landmark": "crane"},
+	"bigbridge": {"name": "Big bridge over a wide river", "district": "highway", "feature": "bigbridge"},
+	"dam": {"name": "Dam", "district": "pass", "feature": "dam"},
+	# what fills the plots, every plot that has room for it
+	"block": {"name": "Town buildings", "district": "downtown", "plot": "block"},
+	"shops": {"name": "Shops", "district": "downtown", "plot": "shops"},
+	"homes": {"name": "Homes and garages", "district": "downtown", "plot": "homes"},
+	"tower": {"name": "City towers", "district": "downtown", "plot": "tower"},
+	"garage": {"name": "Multi-storey car park", "district": "downtown", "plot": "garage"},
+	"carpark": {"name": "Car park", "district": "downtown", "plot": "carpark"},
+	"park": {"name": "Park", "district": "downtown", "plot": "park"},
+	"petrol": {"name": "Petrol station", "district": "downtown", "plot": "petrol"},
+	"roadblock": {"name": "Side roads and roadblocks", "district": "industrial"},
+	"containers": {"name": "Container stacks", "district": "docks", "plot": "containers"},
+	"warehouse": {"name": "Warehouses", "district": "docks", "plot": "warehouse"},
+	"yard": {"name": "Fenced yards", "district": "industrial", "plot": "yard"},
+	"shed": {"name": "Factory sheds", "district": "industrial", "plot": "shed"},
+	"factory": {"name": "Brick factory", "district": "industrial", "plot": "factory"},
+	"tanks": {"name": "Storage tanks", "district": "industrial", "plot": "tanks"},
+	"forest": {"name": "Woods", "district": "pass", "plot": "forest"},
+	"rocks": {"name": "Rocks", "district": "pass", "plot": "rocks"},
+	"farm": {"name": "Farmyard", "district": "highway", "plot": "farm"},
+	"ploughed": {"name": "Ploughed fields", "district": "highway", "plot": "fields", "field": 0},
+	"crops": {"name": "Crop rows", "district": "highway", "plot": "fields", "field": 1},
+	"meadow": {"name": "Meadow", "district": "highway", "plot": "fields", "field": 2},
+	"stubble": {"name": "Stubble and bales", "district": "highway", "plot": "fields", "field": 3},
+	"orchard": {"name": "Orchard", "district": "highway", "plot": "fields", "field": 4},
+	"vineyard": {"name": "Vineyard", "district": "highway", "plot": "fields", "field": 5},
+	"polytunnels": {"name": "Polytunnels", "district": "highway", "plot": "fields", "field": 6},
+	"pond": {"name": "Pond", "district": "highway", "plot": "fields", "field": 7},
+	"pivot": {"name": "Round irrigated field", "district": "highway", "plot": "fields", "field": 8},
+}
+static var jump_forced := false  # a jump held the district last run (so turning it off lets go of it)
+const SLOPE_K := 700.0  # speed (px/s) gained or lost per unit of slope (downhill faster, uphill slower)
+const GRAVITY := 300.0  # px/s²: pulls the car back down after a crest throws it
 const HANDLING := {"flow": {"name": "Flow (always drifting)"}, "classic": {"name": "Classic (hold to drift)"}}
 const FLOW_ROAD := 1.45  # how much wider and rounder the road is in flow mode
 const FLOW_TURN := 1.35  # how hard the slide bends the travel (rad/s at a full sideways slide)
@@ -170,7 +233,7 @@ var fallbacks := 0  # blocks that could not fit (for tuning)
 var style := 0  # how the edges are drawn: pencil, ballpoint, marker, crayon, dashed
 var piece_w := 1.0  # the width this piece wants, against the normal width
 var page_under: Node2D  # show-through and page edges, under the road ink
-var page_over: Node2D  # creases, staples, over it
+var page_over: Node2D  # staples, over it
 var page_bits: Array = []  # {node, len}
 var next_page := 2500.0
 var next_decor := 600.0
@@ -178,6 +241,15 @@ var page_no := 0
 var scrib: Scribbles  # notes, doodles, abandoned roads, sticky notes (scribbles.gd)
 var street: Street  # districts and the street around the road (street.gd)
 var crowd: Spectators  # people watching at corners and walking downtown (spectators.gd)
+var depth: Depth  # real height: the world drawn as a camera above the car sees it (depth.gd)
+var wonders: Wonders  # the big set pieces: the big bridge, the dam (wonders.gd)
+var mountains: Mountains  # the pass's hand-drawn mountains either side of the road (mountains.gd)
+var car_z := 0.0  # the car's height (on the ground: the ground's)
+var over_group: CanvasGroup  # raised things drawn over the car (decks, the upper road): fades while the car is under them
+var crossings: Array = []  # where the track crosses itself: {x, h, r0, r1, up_a, up_b, low_a, low_b (lengths), mat}
+var on_upper: Dictionary = {}  # the crossing whose upper road the car is on now (empty: none)
+var car_vz := 0.0
+var airborne := false
 var inks: Inks  # what the pens mean: red edges, highlighter, dots, crayon, ink (inks.gd)
 var seams: Array = []  # page edges ahead: {y, x0, x1, holes, hit, len}
 var jolt_t := -9.0
@@ -293,6 +365,13 @@ func _ready() -> void:
 	road_k = FLOW_ROAD if flow else 1.0
 	var car: Dictionary = CARS.get(String(cfg.get_value("dev", "car", "evo")), CARS["evo"])
 	var pap: Dictionary = PAPERS.get(String(cfg.get_value("dev", "paper", "white")), PAPERS["white"])
+	var jump: Dictionary = JUMPS.get(String(cfg.get_value("dev", "jump", "off")), JUMPS["off"])
+	if jump.has("district"):
+		Street.force = jump["district"]
+		jump_forced = true
+	elif jump_forced:
+		Street.force = ""
+		jump_forced = false
 	car_tex = load(car["sheet"])
 	car_model = String(car.get("model", ""))
 	car_px = int(car["px"])
@@ -300,6 +379,16 @@ func _ready() -> void:
 		car_len_px[car["sheet"]] = _painted_width(car_tex.get_image(), car_px)
 	car_scale = CAR_LEN / maxf(8.0, float(car_len_px[car["sheet"]]))
 	_build(load(pap["tex"]))
+	street.force_feature = String(jump.get("feature", ""))
+	street.force_landmark = String(jump.get("landmark", ""))
+	street.force_plot = String(jump.get("plot", ""))
+	Street.Kit3.force_field = int(jump.get("field", -1))
+	if street.force_feature == "overpass":
+		street.next_over = 0.0
+	elif street.force_feature == "river":
+		street.next_river = 0.0
+	if street.force_landmark != "":
+		street.next_landmark = 500.0
 	_sound_setup()
 	if start_home:  # the start page's layout first: the road keeps clear of its gear and settings
 		start_page = StartPage.new()
@@ -335,6 +424,12 @@ func _ready() -> void:
 func _build(paper_tex: Texture2D) -> void:
 	world = Node2D.new()
 	world.visibility_layer = 2
+	depth = Depth.new()
+	add_child(depth)
+	depth.setup(self)
+	_set_depth(String(_load().get_value("dev", "depth", "normal")))
+	world.material = depth.ground_mat  # everything on the paper is drawn through it (see _on_node_added)
+	get_tree().node_added.connect(_on_node_added)
 	add_child(world)
 	paper = Polygon2D.new()
 	paper.texture = paper_tex
@@ -367,7 +462,10 @@ func _build(paper_tex: Texture2D) -> void:
 	live.draw_fn = _draw_live
 	world.add_child(live)
 	fx = TyreFx.new()
+	fx.set_meta("flat", true)  # (smoke and crumbs stay as they are: they're right by the car)
+	fx.over.set_meta("flat", true)
 	world.add_child(fx)
+	fx.density = 0.5 if String(_load().get_value("dev", "graphics", "high")) == "low" else 1.0
 	things = DrawNode.new()
 	things.draw_fn = _draw_things
 	world.add_child(things)
@@ -375,7 +473,17 @@ func _build(paper_tex: Texture2D) -> void:
 	top.draw_fn = _draw_top
 	top.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	world.add_child(top)
+	over_group = CanvasGroup.new()
+	over_group.set_meta("flat", true)  # (its children bring their own height materials)
+	over_group.material = depth.hole_mat  # (a see-through patch round the car while it is under a big bridge's towers)
+	world.add_child(over_group)
 	world.add_child(fx.over)
+	wonders = Wonders.new()
+	add_child(wonders)
+	wonders.setup(self)
+	mountains = Mountains.new()
+	add_child(mountains)
+	mountains.setup(self)
 	cam = Camera2D.new()
 	add_child(cam)
 	cam.make_current()
@@ -396,6 +504,28 @@ func _build(paper_tex: Texture2D) -> void:
 	root.add_child(pause_btn)
 
 
+## Everything added to the world is drawn through the world's height projection, unless it brings its own
+## material (baked pictures bring theirs) or sits in something marked flat.
+func _on_node_added(n: Node) -> void:
+	if not (n is CanvasItem) or n == world or not world.is_ancestor_of(n):
+		return
+	var ci := n as CanvasItem
+	if ci.material != null:
+		return
+	var up := n
+	while up != world:
+		if up.has_meta("flat"):
+			return
+		up = up.get_parent()
+	ci.use_parent_material = true
+
+
+func _set_depth(key: String) -> void:
+	var d := float(DEPTHS.get(key, DEPTHS["normal"])["d"])
+	depth.strength = 1.0 if d > 0.0 else 0.0
+	depth.cam_d = d if d > 0.0 else 1100.0
+
+
 func _top() -> float:
 	var win := DisplayServer.window_get_size()
 	if win.y <= 0:
@@ -408,11 +538,20 @@ func _place_paper() -> void:
 	if cam.position.distance_to(paper_at) < 1200.0:
 		return
 	paper_at = cam.position.snapped(Vector2(1024, 1024))
-	var quad := PackedVector2Array()
-	for c in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
-		quad.append(paper_at + c * 4096.0)
-	paper.polygon = quad
-	paper.uv = quad  # one texel per world pixel, so the grain stays put while the sheet moves
+	# a grid, not one quad: the hills bend the sheet, and a quad's four corners can't follow them
+	var n := 16
+	var pts := PackedVector2Array()
+	for y in n + 1:
+		for x in n + 1:
+			pts.append(paper_at + (Vector2(x, y) / n * 2.0 - Vector2.ONE) * 4096.0)
+	var polys: Array = []
+	for y in n:
+		for x in n:
+			var a := y * (n + 1) + x
+			polys.append(PackedInt32Array([a, a + 1, a + n + 2, a + n + 1]))
+	paper.polygon = pts
+	paper.uv = pts  # one texel per world pixel, so the grain stays put while the sheet moves
+	paper.polygons = polys
 
 
 # ---------------------------------------------------------------- the road
@@ -510,6 +649,14 @@ func _block(kind: String, side: float) -> Array:
 		"squeeze":  # narrow, gentle, a control test
 			piece_w = rng.randf_range(0.6, 0.7)
 			return _corner(side, rng.randf_range(450.0, 700.0), rng.randf_range(0.3, 0.6), kind) + [[90.0, 0.0, 0.0]]
+		"loop":  # a long loop of about 300 degrees: the road comes round and crosses over itself on a bridge
+			var k := side / 330.0
+			return [[240.0, 0.0, 0.0], [90.0, 0.0, k], [1570.0, k, k], [90.0, k, 0.0], [760.0, 0.0, 0.0]]
+		"bigbridge":  # a long straight: the big bridge goes across a wide river on it
+			return [[4400.0, 0.0, 0.0]]
+		"dam":  # the dam's arch: the road follows its crest round (a long, steady curve to drift)
+			var k := side / Wonders.DAM_RAD
+			return [[260.0, 0.0, 0.0], [90.0, 0.0, k], [Wonders.DAM_RAD * Wonders.DAM_ARC, k, k], [90.0, k, 0.0], [260.0, 0.0, 0.0]]
 		"kink":  # keeps a straight alive
 			return [[rng.randf_range(120.0, 220.0), 0.0, 0.0]] + _corner(side, 800.0, rng.randf_range(0.12, 0.25), kind) + [[rng.randf_range(100.0, 180.0), 0.0, 0.0]]
 		"decreasing":  # late and rare: it tightens half way
@@ -523,9 +670,9 @@ func _block(kind: String, side: float) -> Array:
 ## as the run goes on. Corners are linked left-right by rule; no block repeats right after itself.
 const PHRASES := [
 	{"name": "calm", "n": [2, 3], "w": {"constant": 5.0, "switchback": 2.0, "double_apex": 1.0, "pad": 1.0, "sweeper": 0.3}},
-	{"name": "build", "n": [3, 4], "w": {"constant": 4.0, "switchback": 3.0, "double_apex": 1.5, "esses": 0.6}},
+	{"name": "build", "n": [3, 4], "w": {"constant": 4.0, "switchback": 3.0, "double_apex": 1.5, "esses": 0.6, "loop": 0.5, "dam": 0.3}},
 	{"name": "peak", "n": [3, 5], "w": {"hairpin": 2.2, "esses": 1.0, "switchback": 2.0, "constant": 2.5, "squeeze": 1.2, "decreasing": 0.6}},
-	{"name": "release", "n": [2, 2], "w": {"pad": 2.5, "constant": 3.0, "straight": 0.5, "kink": 0.3}},
+	{"name": "release", "n": [2, 2], "w": {"pad": 2.5, "constant": 3.0, "straight": 0.5, "kink": 0.3, "bigbridge": 0.3}},
 ]
 
 
@@ -567,19 +714,41 @@ func _grow_road() -> void:
 			var keep := road.size()
 			var dir0 := road_dir
 			var away := _away_from_no_road()
-			var turns := [wrapf(-PI * 0.5 - road_dir, -PI, PI) * 0.6, away * 1.4, away * 2.4, -away * 1.4, -away * 2.4]
-			for k in turns.size():
-				_lay([[120.0, 0.0, float(turns[k]) / 120.0]])
-				if k == turns.size() - 1 or not (_crosses_no_road(keep) or _heads_into_no_road()):
+			var turns := [wrapf(-PI * 0.5 - road_dir, -PI, PI) * 0.6, 0.0, away * 1.4, away * 2.4, -away * 1.4, -away * 2.4, away * 3.0, -away * 3.0]
+			# (the fallback keeps off what's built too: it used to run over rivers, bridges and buildings, and
+			# when every way was blocked it took the last one regardless, once straight through a dam's canyon.
+			# Now a way over something built is never taken while another isn't; the writing is the lesser harm)
+			var pick := -1
+			for strict in [true, false]:
+				for k in turns.size():
+					_lay([[120.0, 0.0, float(turns[k]) / 120.0]])
+					var bad: bool = _over_built(keep) or (strict and (_crosses_no_road(keep) or _heads_into_no_road() or _heads_into_built()))
+					road.resize(keep)
+					widths.resize(keep)
+					lens.resize(keep)
+					road_dir = dir0
+					if not bad:
+						pick = k
+						break
+				if pick >= 0:
 					break
-				road.resize(keep)
-				widths.resize(keep)
-				lens.resize(keep)
-				road_dir = dir0
+			_lay([[120.0, 0.0, float(turns[pick if pick >= 0 else turns.size() - 1]) / 120.0]])  # (none: as before, the last)
 		phrase_left -= 1
-		_chunk(start)
+		if placed and history[history.size() - 1] in ["bigbridge", "dam"]:
+			_wonder(history[history.size() - 1], start)
+		var cr := _crossing(start) if placed and history[history.size() - 1] == "loop" else {}
+		if cr.is_empty():
+			_chunk(start)
+		else:  # the raised stretch is drawn on its own, over the car, through the crossing's lift
+			var ua := int((float(cr["up_a"]) - lens[0]) / STEP)
+			var ub := int((float(cr["up_b"]) - lens[0]) / STEP)
+			_chunk(start, ua)
+			_crossing_deck(cr, ua, ub)
+			_chunk(ub)
 		_page_things(start)
 		street.on_block(start)
+		mountains.on_block(start)
+		depth.on_block(start)
 		crowd.on_block(start)
 		scrib.on_block(start)
 		inks.on_block(start, corners.slice(c0))
@@ -589,6 +758,10 @@ func _grow_road() -> void:
 
 
 func _pick_block() -> String:
+	if street != null and street.force_feature == "crossing" and lens[lens.size() - 1] > 400.0 and rng.randf() < 0.6:
+		return "loop"  # (dev: the track crossing itself, as often as it fits)
+	if street != null and street.force_feature in ["bigbridge", "dam"] and lens[lens.size() - 1] > 400.0 and rng.randf() < 0.6:
+		return street.force_feature  # (dev: the set piece, as often as it fits)
 	var w: Dictionary = PHRASES[phase]["w"]
 	var d := _difficulty()
 	var total := 0.0
@@ -628,6 +801,14 @@ func _next_side() -> float:
 ## Builds a block and keeps it only if it stays clear of the road already laid and keeps heading up the
 ## page. A failed try is rolled back; later tries use gentler sizes.
 ## Whether the road from index `from` on runs through any no-go area (grown by half the road's width).
+## Whether road laid from `from` on runs over something built or booked (a river, a bridge, a building).
+func _over_built(from: int) -> bool:
+	for k in range(from, road.size(), 3):
+		if street.blocks(road[k], widths[k] * 0.5):
+			return true
+	return false
+
+
 func _crosses_no_road(from: int) -> bool:
 	for i in range(from, road.size(), 2):
 		for r in no_road:
@@ -643,6 +824,19 @@ func _heads_into_no_road() -> bool:
 	for r in no_road:
 		var to: Vector2 = (r as Rect2).get_center() - end
 		if to.length() < 520.0 + (r as Rect2).size.length() * 0.5 and d.dot(to.normalized()) > 0.45:
+			return true
+	return false
+
+
+## Whether the road's end points straight into something built or booked close ahead (a dam's canyon, a
+## river, a building). Every piece starts with a straight run, so from there nothing could follow: the
+## road curled round in fallback pieces, and once ran through a canyon.
+func _heads_into_built() -> bool:
+	var end := road[road.size() - 1]
+	var d := Vector2.from_angle(road_dir)
+	var hw := widths[widths.size() - 1] * 0.5
+	for t in [150.0, 300.0, 450.0]:
+		if street.blocks(end + d * t, hw):
 			return true
 	return false
 
@@ -665,6 +859,10 @@ func _try_block(kind: String, attempt: int) -> bool:
 	var keep := road.size()
 	var start_dir := road_dir
 	var side := _next_side()
+	if kind == "loop":  # it turns about 300 degrees: the way that leaves it heading up the page again
+		side = 1.0 if wrapf(road_dir + PI * 0.5, -PI, PI) > 0.0 else -1.0
+	elif kind == "dam":  # it turns about 75 degrees: towards straight up the page
+		side = -1.0 if wrapf(road_dir + PI * 0.5, -PI, PI) > 0.0 else 1.0
 	piece_w = 1.0
 	pending_corners.clear()
 	var segs := _block(kind, side)
@@ -709,6 +907,8 @@ func _try_block(kind: String, attempt: int) -> bool:
 			if street.blocks(road[i], widths[i] * 0.5):
 				ok = false
 				break
+	if ok and street != null and _heads_into_built():
+		ok = false  # (it would leave the road with nowhere to go: the next pieces curled round in fallbacks)
 	if not ok:
 		road.resize(keep)
 		widths.resize(keep)
@@ -731,16 +931,17 @@ func _try_block(kind: String, attempt: int) -> bool:
 ## Draws the road from point `from` to the end once, as real strokes: the hand moves the pen a few hundred
 ## pixels at a time, pressing harder in the bends (darker, wider), lifting at the ends (thinner), sometimes
 ## leaving a little gap or overshooting, going back over some strokes, and a pencil hand smears beside them.
-func _chunk(from: int) -> void:
-	var pts := road.slice(from)
-	var ws := widths.slice(from)
-	var ls := lens.slice(from)
+func _chunk(from: int, to := -1, parent: Node = null) -> Node2D:
+	var end := road.size() if to < 0 else to + 1
+	var pts := road.slice(from, end)
+	var ws := widths.slice(from, end)
+	var ls := lens.slice(from, end)
 	var m := pts.size()
 	if m < 2:
-		return
+		return null
 	var st := style
 	var holder := Node2D.new()
-	road_layer.add_child(holder)
+	(road_layer if parent == null else parent).add_child(holder)
 	chunks.append({"node": holder, "end_len": ls[m - 1]})
 	var nrm := PackedVector2Array()
 	nrm.resize(m)
@@ -782,6 +983,257 @@ func _chunk(from: int) -> void:
 		var dn := DrawNode.new()
 		dn.draw_fn = func(c: Node2D): _draw_road(c, pts, ls)
 		holder.add_child(dn)
+	return holder
+
+
+## A big bridge or a dam on the piece just laid (from `start`): placed if its ground is free (no other
+## road, plot or keep-clear area in the river, the lake or the canyon); else the piece stays a plain road.
+func _wonder(kind: String, start: int) -> void:
+	var n := road.size()
+	var bands: Array = []  # booked (the set piece's ground, with the land round it)
+	var checks: Array = []  # must be clear of other road and of plots (the water and the canyon themselves)
+	var la := 0.0
+	var lb := 0.0
+	var own_a := start - 20  # the set piece's own road (it may be in its ground)
+	var own_b := n - 1
+	var build: Callable
+	var end_len := lens[n - 1] + 3200.0
+	if kind == "bigbridge":
+		var mid := (start + n - 1) / 2
+		var c := road[mid]
+		var ang := _dir_at(mid)
+		bands = [wonders.bridge_band(c, ang)]
+		checks = [wonders.bridge_band(c, ang, false)]
+		la = lens[mid] - Wonders.BR_HALF
+		lb = lens[mid] + Wonders.BR_HALF
+		build = func(layer: Node, later: Callable): wonders.big_bridge(c, ang, end_len, layer, later)
+	else:
+		var a0 := start + int((260.0 + 90.0) / STEP)
+		var a1 := a0 + int(Wonders.DAM_RAD * Wonders.DAM_ARC / STEP)
+		var mid := (a0 + a1) / 2
+		var ang := _dir_at(mid)
+		var turn := signf(wrapf(_dir_at(a1) - _dir_at(a0), -PI, PI))
+		var centre := road[mid] + Vector2.from_angle(ang + PI * 0.5) * turn * Wonders.DAM_RAD
+		# (the road's ways on and off the crest: the hills' booking keeps clear of them)
+		var ways := [road.slice(maxi(0, a0 - 50), a0 + 1), road.slice(mini(a1, n - 1), mini(n, a1 + 51))]
+		var ar: Dictionary = wonders.dam_areas(centre, ang, turn, ways)
+		bands = ar["bands"]
+		checks = ar["checks"]
+		own_a = a0 - 12  # only the crest itself: the road on either side of it must keep out of it too
+		own_b = a1 + 12
+		la = lens[a0]
+		lb = lens[mini(a1, n - 1)]
+		var mid_p := road[mid]  # (now: the build runs frames later, after the road may have been trimmed)
+		build = func(layer: Node, later: Callable): wonders.dam(mid_p, ang, turn, end_len, layer, later)
+	for band in checks:  # nothing else may be in its ground
+		for k in range(0, n, 3):
+			if (k < own_a or k > own_b) and Geometry2D.is_point_in_polygon(road[k], band):
+				return
+		var bb := Rect2(band[0], Vector2.ZERO)
+		for q in band:
+			bb = bb.expand(q)
+		for pl in street.plots:
+			if pl["district"] in ["pass", "highway"]:
+				continue  # (woods, rocks and fields: the set piece is drawn over them)
+			if (pl["box"] as Rect2).intersects(bb) and not Geometry2D.intersect_polygons(band, pl["poly"]).is_empty():
+				return
+		for z in street.keep_clear:
+			if (z as Rect2).intersects(bb):
+				return
+	street.pending_wonder = {"la": la, "lb": lb, "bands": bands, "end_len": end_len, "build": build}
+
+
+## The loop just laid: where its way out crosses its way in. The way out is lifted onto a bridge round that
+## point (rising over r1..r0 to h); the stretches are kept as road lengths (the arrays are trimmed later).
+func _crossing(start: int) -> Dictionary:
+	var n := road.size()
+	var best := INF
+	var bi := -1
+	var bj := -1
+	for i in range(start, mini(n, start + 40)):
+		for j in range(maxi(start + 60, n - 100), n):
+			var dd := road[i].distance_squared_to(road[j])
+			if dd < best:
+				best = dd
+				bi = i
+				bj = j
+	if bi < 0 or best > 30.0 * 30.0:
+		return {}
+	var x := road[bj]
+	var r1 := 620.0
+	var ka := bj
+	while ka > start + 1 and road[ka - 1].distance_to(x) < r1:
+		ka -= 1
+	var kb := bj
+	while kb < n - 1 and road[kb + 1].distance_to(x) < r1:
+		kb += 1
+	var cr := {"x": x, "h": 72.0, "r0": 190.0, "r1": r1,
+		"up_a": lens[ka], "up_b": lens[kb],
+		"low_a": lens[maxi(start, bi - 40)], "low_b": lens[mini(n - 1, bi + 40)]}
+	var mat: ShaderMaterial = depth.make_material(false, "lift")
+	mat.set_shader_parameter("lift_c", x)
+	mat.set_shader_parameter("lift_h", cr["h"])
+	mat.set_shader_parameter("lift_r0", cr["r0"])
+	mat.set_shader_parameter("lift_r1", r1)
+	cr["mat"] = mat
+	crossings.append(cr)
+	street.skips.append([cr["up_a"], cr["up_b"]])  # the street doesn't draw that stretch at ground level
+	var ra := INF
+	var rb := -INF
+	for k in range(ka, kb + 1):  # the raised part (over 8 px up) has red edges: off it, the car falls
+		if float(cr["h"]) * (1.0 - smoothstep(float(cr["r0"]), r1, road[k].distance_to(x))) > 8.0:
+			ra = minf(ra, lens[k])
+			rb = maxf(rb, lens[k])
+	if ra < rb:
+		street.red_spans.append([ra, rb])
+	return cr
+
+
+## How much the crossing lifts the upper road at p.
+func _lift(cr: Dictionary, p: Vector2) -> float:
+	return float(cr["h"]) * (1.0 - smoothstep(float(cr["r0"]), float(cr["r1"]), p.distance_to(cr["x"])))
+
+
+## The bridge where the track crosses itself: the raised road's surface (paper, hiding what's under it),
+## its edges (the road's own pencil strokes, drawn through the lift), parapets along both sides with
+## the deck's concrete edge under them, and piers either side of the road below.
+func _crossing_deck(cr: Dictionary, ua: int, ub: int) -> void:
+	var s := Depth.Solid.new(depth)
+	var x: Vector2 = cr["x"]
+	for i in range(ua, ub):
+		var a := road[i]
+		var b := road[i + 1]
+		var la := _lift(cr, a)
+		var lb := _lift(cr, b)
+		if la < 1.0 and lb < 1.0:
+			continue
+		var na := Vector2.from_angle(_dir_at(i) + PI * 0.5)
+		var nb := Vector2.from_angle(_dir_at(i + 1) + PI * 0.5)
+		var wa := widths[i] * 0.5 + 12.0
+		var wb := widths[i + 1] * 0.5 + 12.0
+		var ha := depth.height_at(a) + la
+		var hb := depth.height_at(b) + lb
+		# the deck's surface fades in from the road as it starts to climb (no hard edge where it begins)
+		var fa := smoothstep(0.0, 26.0, la)
+		var fb := smoothstep(0.0, 26.0, lb)
+		s.polyc(PackedVector2Array([a - na * wa, b - nb * wb, b + nb * wb, a + na * wa]), [ha, hb, hb, ha], [Color(Depth.DECK, fa), Color(Depth.DECK, fb), Color(Depth.DECK, fb), Color(Depth.DECK, fa)])
+		for e in [-1.0, 1.0]:  # the road's edges in red where it is raised (off them is a fall)
+			if la > 8.0 or lb > 8.0:
+				s.line(a + na * e * widths[i] * 0.5, b + nb * e * widths[i + 1] * 0.5, ha + 0.5, hb + 0.5, 2.4, Depth.RED_INK)
+			else:
+				s.line(a + na * e * (wa - 16.0), b + nb * e * (wb - 16.0), ha + 0.4, hb + 0.4, 1.4, Color(1, 1, 1, 0.95))
+		var ramp := la < float(cr["h"]) - 2.0  # (climbing: an embankment between retaining walls, not open deck)
+		for e in [-1.0, 1.0]:
+			var pa: Vector2 = a + na * e * wa
+			var pb: Vector2 = b + nb * e * wb
+			var ga := depth.height_at(pa) if ramp else ha - 16.0
+			var gb := depth.height_at(pb) if ramp else hb - 16.0
+			s.wall(pa, pb, ga, gb, ha, hb, Depth.CONCRETE_DARK)  # a retaining wall up the ramp, the girder's face over the road
+			s.line(pa, pb, lerpf(ga, ha, 0.5), lerpf(gb, hb, 0.5), 0.8, Color(Depth.PENCIL, 0.25))
+			var pha := 7.0 * fa  # the parapet grows out of the road at the foot of the ramp
+			var phb := 7.0 * fb
+			s.wall(pa, pb, ha, hb, ha + pha, hb + phb, Depth.CONCRETE)  # the parapet, a railing on posts above it
+			s.line(pa, pb, ha + pha, hb + phb, 1.4, Color(Depth.PENCIL, 0.85 * maxf(fa, 0.3)))
+			if fa > 0.6:
+				if i % 4 == 0:
+					s.post(pa, ha + pha, ha + pha + 7.0, 1.2, Color(Depth.PENCIL, 0.7), b - a)
+				s.line(pa, pb, ha + pha + 7.0, hb + phb + 7.0, 1.2, Color(0.4, 0.42, 0.46, 0.9))
+			if i % 24 == 12 and e > 0.0:
+				depth.lamp(s, pa, ha + 7.0, -na, 50.0, (b - a).normalized())
+		# expansion joints where the climb starts and where the deck levels out (the bump you feel)
+		var top_h: float = cr["h"]
+		if (la < 2.0) != (lb < 2.0) or (la < top_h - 2.0) != (lb < top_h - 2.0):
+			s.line(a - na * wa, a + na * wa, ha + 0.4, ha + 0.4, 2.4, Color(0.25, 0.25, 0.28, 0.85))
+			s.line(a - na * wa + (b - a).normalized() * 4.0, a + na * wa + (b - a).normalized() * 4.0, ha + 0.4, ha + 0.4, 1.0, Color(0.25, 0.25, 0.28, 0.6))
+		if (la < 2.0) != (lb < 2.0) and i % 2 == 0:  # a sign at the foot of the bridge: a white board with a red border
+			var sp := a + na * (wa + 16.0)
+			var g0 := depth.height_at(sp)
+			s.post(sp, g0, g0 + 30.0, 1.5, Color(0.45, 0.46, 0.5), b - a)
+			var bd := PackedVector2Array([sp - na * 9 - (b - a).normalized(), sp + na * 9 - (b - a).normalized(), sp + na * 9 + (b - a).normalized(), sp - na * 9 + (b - a).normalized()])
+			s.box(bd, g0 + 22.0, g0 + 36.0, Color(0.8, 0.2, 0.18), Color(0.97, 0.97, 0.95))
+		if i % 22 == 0 and la > 30.0 and a.distance_to(x) > widths[i] * 0.5 + 60.0:  # piers, clear of the road below
+			for e in [-1.0, 1.0]:
+				var pc: Vector2 = a + na * e * (wa - 14.0)
+				var foot := PackedVector2Array([pc - na * 8 - na.orthogonal() * 8, pc + na * 8 - na.orthogonal() * 8, pc + na * 8 + na.orthogonal() * 8, pc - na * 8 + na.orthogonal() * 8])
+				s.box(foot, depth.height_at(pc), ha - 13.0, Depth.CONCRETE_DARK, Depth.CONCRETE)
+	var end_len := float(cr["up_b"]) + 900.0
+	var deck := s.build(over_group, depth.uvh_mat)
+	var holder := _chunk(ua, ub, over_group)
+	if holder != null:
+		holder.material = cr["mat"]
+		_inherit(holder)
+		chunks.append({"node": holder, "end_len": float(cr["up_b"])})
+	var low_a: float = cr["low_a"]
+	var low_b: float = cr["low_b"]
+	depth.decks.append({"node": deck, "end_len": end_len, "mat": cr["mat"], "under": func(p: Vector2) -> bool:
+		var l := lens[mini(progress_i, lens.size() - 1)]
+		return l >= low_a and l <= low_b and p.distance_to(x) < float(cr["r0"]) + 160.0})
+
+
+func _inherit(n: Node) -> void:  # everything under n draws with n's material
+	for ch in n.get_children():
+		if ch is CanvasItem:
+			(ch as CanvasItem).use_parent_material = true
+		_inherit(ch)
+
+
+## The ground under the car, with the upper road's lift if it is on one.
+func _ground(p: Vector2) -> float:
+	var h := depth.height_at(p)
+	if not on_upper.is_empty():
+		h += _lift(on_upper, p)
+	return h
+
+
+## Which level the car is on (the upper road of a crossing, or the ground), the car drawn through that
+## level's projection, over or under the bridge as it should be; and the bridge faded while it is under it.
+func _levels(delta: float) -> void:
+	var l := lens[mini(progress_i, lens.size() - 1)]
+	var now: Dictionary = {}
+	for cr in crossings:
+		if l >= float(cr["up_a"]) and l <= float(cr["up_b"]):
+			now = cr
+	crossings = crossings.filter(func(cr): return float(cr["up_b"]) >= lens[0])
+	if now != on_upper:
+		on_upper = now
+		if on_upper.is_empty():
+			top.material = null
+			top.use_parent_material = true
+			world.move_child(top, over_group.get_index() - 1 if top.get_index() > over_group.get_index() else top.get_index())
+			# the live mark and the smoke back under the bridges, where they belong on the ground
+			live.material = null
+			live.use_parent_material = true
+			world.move_child(live, marks_layer.get_index() + 1)
+			world.move_child(fx, live.get_index() + 1)
+		else:
+			top.use_parent_material = false
+			top.material = on_upper["mat"]
+			world.move_child(top, over_group.get_index())  # (after the bridge: on it, the car is drawn over it)
+			# on the bridge, the mark being drawn and the smoke are on it too (they went under its deck)
+			live.use_parent_material = false
+			live.material = on_upper["mat"]
+			world.move_child(live, top.get_index())
+			world.move_child(fx, top.get_index())
+			if not on_upper.has("marks"):  # finished marks made up here stay on the deck, at its height
+				var mk := Node2D.new()
+				mk.material = on_upper["mat"]
+				over_group.add_child(mk)
+				on_upper["marks"] = mk
+				chunks.append({"node": mk, "end_len": float(on_upper["up_b"]) + 900.0})
+	var under := on_upper.is_empty() and depth.under_something(pos)  # (never faded while on top of it)
+	var a := over_group.self_modulate.a
+	over_group.self_modulate.a = a + ((0.45 if under else 1.0) - a) * (1.0 - exp(-delta * 6.0))
+	# the patch round the car under a big bridge's towers: where the car is on screen, about a car and a
+	# half across, easing in and out
+	var to_screen := get_viewport().get_screen_transform() * get_viewport().get_canvas_transform()
+	var px := to_screen.get_scale().x
+	var hm: ShaderMaterial = depth.hole_mat
+	var stv = hm.get_shader_parameter("strength")
+	var st: float = 0.0 if stv == null else float(stv)
+	hm.set_shader_parameter("strength", st + ((1.0 if depth.hole_at(pos) else 0.0) - st) * (1.0 - exp(-delta * 5.0)))
+	hm.set_shader_parameter("hole", to_screen * pos)
+	hm.set_shader_parameter("r0", 55.0 * px)
+	hm.set_shader_parameter("r1", 125.0 * px)
 
 
 ## One stroke over edge points a..b, with pressure from the bend and tapered ends, landing a touch early and
@@ -849,7 +1301,7 @@ static func _tex(tex_name: String) -> Texture2D:
 
 
 ## The notebook itself, along the run: where one page ends and the next starts (torn binding edge, punched
-## holes, the page number), fold creases, a stray staple, and writing from the other
+## holes, the page number), a stray staple, and writing from the other
 ## side of the page showing through.
 func _page_things(from: int) -> void:
 	var L := lens[lens.size() - 1]
@@ -903,15 +1355,9 @@ func _page_things(from: int) -> void:
 		var i := rng.randi_range(from, road.size() - 1)
 		var c := road[i]
 		var nn := Vector2.from_angle(_dir_at(i) + PI * 0.5) * (1.0 if rng.randf() < 0.5 else -1.0)
-		var roll := rng.randf_range(0.4, 1.0)  # (coffee rings were the first 0.4: removed 2026-11-27)
+		var roll := rng.randf_range(0.62, 1.0)  # (coffee rings and fold creases were below 0.62: removed)
 		var node: Node2D
-		if roll < 0.62:  # the page was folded once: a crease right across it
-			var a := rng.randf_range(-0.5, 0.5)
-			var d := Vector2.from_angle(a)
-			node = Node2D.new()
-			page_over.add_child(node)
-			_line(node, PackedVector2Array([c - d * 2400.0, c + d * 2400.0]), "crease", Color.WHITE, 40.0)
-		elif roll < 0.75:  # a stray staple
+		if roll < 0.75:  # a stray staple
 			var s := Sprite2D.new()
 			s.texture = _tex("staple")
 			s.rotation = rng.randf() * TAU
@@ -1061,6 +1507,9 @@ func _process(delta: float) -> void:
 	_squeal(delta)
 	_engine(delta)
 	_follow(delta)
+	_levels(delta)
+	depth.update(delta, cam.get_screen_center_position(), _ground(pos))
+	depth.tidy(lens[0] - 600.0)
 	_place_paper()
 	live.queue_redraw()
 	top.queue_redraw()
@@ -1212,6 +1661,10 @@ func apply_dev(key: String, value: Variant) -> void:
 			car_scale = CAR_LEN / maxf(8.0, float(car_len_px[car["sheet"]]))
 		"hold":
 			hold_delay = float(value)
+		"depth":
+			_set_depth(String(value))
+		"graphics":
+			fx.density = 0.5 if String(value) == "low" else 1.0
 		"music":
 			_radio()
 
@@ -1233,6 +1686,10 @@ func _move(delta: float) -> void:
 	# Off the line the paper drags: the car eases down (never stops) so it can be steered back, and picks up
 	# again gently once it's back between the lines.
 	var cruise := SPEED if on_road else OFF_SPEED
+	if on_road and not airborne:  # downhill a little faster, uphill a little slower
+		var fwd := Vector2.from_angle(vdir)
+		var grade := (_ground(pos + fwd * 16.0) - _ground(pos - fwd * 16.0)) / 32.0
+		cruise = maxf(OFF_SPEED, cruise - grade * SLOPE_K)
 	if speed < cruise:
 		if speed < STRONG_PULL or not on_road:
 			speed = move_toward(speed, minf(cruise, STRONG_PULL) if on_road else cruise, ACCEL * delta)
@@ -1241,14 +1698,47 @@ func _move(delta: float) -> void:
 	else:
 		speed += (cruise - speed) * (1.0 - exp(-delta * 0.7))
 	pos += Vector2.from_angle(vdir) * speed * delta
+	_air(delta)
 	_seam_bump()
 	if in_lot:
 		return
-	if off > half + 34.0 and inks.red_here(lens[i]):  # fully over a red line
+	var out_side := signf((pos - road[i]).dot(Vector2.from_angle(_dir_at(i) + PI * 0.5)))
+	if off > half + 34.0 and (inks.red_here(lens[i]) or street.red_side_at(lens[i], out_side)):  # fully over a red line (a bridge's, or one beside a building)
 		inks.mark_out(pos)
 		_crash("Over the red line")
 	if off > half + 170.0:
 		_crash("Lost the road")
+
+
+## The car's height: on the ground it follows the ground; over a sharp crest at speed the ground falls away
+## faster than gravity can pull the car down, so it leaves it for a moment and lands with a thump.
+func _air(delta: float) -> void:
+	if delta <= 0.0:
+		return
+	var gh := _ground(pos)
+	if airborne:
+		car_vz -= GRAVITY * delta
+		car_z += car_vz * delta
+		if car_z <= gh:
+			airborne = false
+			car_z = gh
+			jolt_t = clock
+			jolt_k = clampf(-car_vz / 160.0, 0.25, 0.8)
+			_play("bump", -10.0, 0.8)
+			Game.vibrate(20)
+		return
+	var vz := (gh - car_z) / delta
+	if absf(vz) > 600.0:  # the ground under the car jumped (a run starting on a hill, a level changing): just follow it
+		car_z = gh
+		car_vz = 0.0
+		return
+	if speed > 200.0 and car_vz > 0.0 and vz < car_vz - GRAVITY * delta * 1.2 and depth.strength > 0.0:
+		airborne = true  # (keeps its upward speed off the crest)
+		car_vz = minf(car_vz, 90.0)  # (a hop, never a launch: a punched hole or a step can kick hard)
+		car_z += car_vz * delta
+		return
+	car_vz = vz
+	car_z = gh
 
 
 ## Over a page edge the car thumps down the step onto the next sheet; a wheel that finds a punched hole
@@ -1259,6 +1749,8 @@ func _seam_bump() -> void:
 			continue
 		if signf(prev_y - sm["y"]) != signf(pos.y - sm["y"]):
 			sm["hit"] = true
+			if depth.flat_k(pos) < 0.5:
+				continue  # (on a big set piece's level ground there is no step to feel)
 			var drop := false
 			for hx in (sm["holes"] as PackedFloat32Array):
 				if absf(hx - pos.x) < 22.0:
@@ -1350,7 +1842,7 @@ func _still_skid(k: int) -> void:
 	live_skid[k] = null
 	if (sk["pts"] as PackedVector2Array).size() < 2:
 		return
-	_still(func(c: Node2D): _draw_skid(c, sk), sk["pts"])
+	_still(func(c: Node2D, ph: int): if ph == 0: _draw_skid(c, sk), sk["pts"])
 
 
 func _still_tear(k: int, ends: bool) -> void:
@@ -1359,7 +1851,7 @@ func _still_tear(k: int, ends: bool) -> void:
 	if (t["pts"] as PackedVector2Array).size() < 2:
 		return
 	t["end"] = ends
-	_still(func(c: Node2D): _draw_tear(c, t), t["pts"])
+	_still(func(c: Node2D, ph: int): if ph > 0: _draw_tear(c, t, ph), t["pts"])
 
 
 ## Finished marks are drawn in groups of up to 24 per node (one node each cost the phone hundreds of draw
@@ -1369,14 +1861,20 @@ func _still(fn: Callable, pts: PackedVector2Array) -> void:
 	for q in pts:
 		box = box.expand(q)
 	box = box.grow(16.0)
-	if mark_bucket == null or bucket_fns.size() >= 24:
+	var parent: Node = on_upper["marks"] if on_upper.has("marks") and is_instance_valid(on_upper["marks"]) else marks_layer
+	if mark_bucket == null or not is_instance_valid(mark_bucket) or bucket_fns.size() >= 24 or mark_bucket.get_parent() != parent:
 		var fns: Array = []
 		bucket_fns = fns
 		mark_bucket = DrawNode.new()
 		mark_bucket.draw_fn = func(c: Node2D):
-			for f in fns:
-				(f as Callable).call(c)
-		marks_layer.add_child(mark_bucket)
+			# in passes, one kind of drawing at a time (skids; then each part of every rip), so each pass is
+			# one batch: drawn mark by mark, a rip's four kinds of drawing broke the batch every time
+			for ph in 5:
+				for f in fns:
+					(f as Callable).call(c, ph)
+		parent.add_child(mark_bucket)
+		if parent != marks_layer:
+			mark_bucket.use_parent_material = true  # (drawn through the bridge's lift, on its deck)
 		still_marks.append({"node": mark_bucket, "box": box})
 	bucket_fns.append(fn)
 	var last: Dictionary = still_marks[still_marks.size() - 1]
@@ -1782,7 +2280,7 @@ func _draw_live(n: Node2D) -> void:
 
 ## A rip: a soft shadow where the torn edge lifts, the white fibrous core of the paper, the wooden desk
 ## through the hole, and little curled flaps along it.
-func _draw_tear(n: Node2D, t: Dictionary) -> void:
+func _draw_tear(n: Node2D, t: Dictionary, ph := -1) -> void:  # ph: only that part (1-4), or all (-1)
 	var pts: PackedVector2Array = t["pts"]
 	var ww: PackedFloat32Array = t["w"]
 	var m := pts.size()
@@ -1822,8 +2320,12 @@ func _draw_tear(n: Node2D, t: Dictionary) -> void:
 			tp.append_array([L[i] + o, L[i + 1] + o, R[i + 1] + o, L[i] + o, R[i + 1] + o, R[i] + o])
 			for k in 6:
 				tc.append(ly[3])
-	_tris(n, tp, tc)
-	n.draw_polyline(pts, Color(0.32, 0.2, 0.11, 0.55), maxf(1.0, ww[m / 2] * 0.22), false)  # wood grain
+	if ph == -1 or ph == 1:
+		_tris(n, tp, tc)
+	if ph == -1 or ph == 2:
+		n.draw_polyline(pts, Color(0.32, 0.2, 0.11, 0.55), maxf(1.0, ww[m / 2] * 0.22), false)  # wood grain
+	if ph == 1 or ph == 2:
+		return
 	var fp := PackedVector2Array()
 	var fc := PackedColorArray()
 	var fl := PackedVector2Array()
@@ -1838,8 +2340,9 @@ func _draw_tear(n: Node2D, t: Dictionary) -> void:
 		for k in 3:
 			fc.append(Color(0.97, 0.96, 0.93))
 		fl.append_array([base, tip])
-	_tris(n, fp, fc)
-	if fl.size() >= 2:
+	if ph == -1 or ph == 3:
+		_tris(n, fp, fc)
+	if fl.size() >= 2 and (ph == -1 or ph == 4):
 		n.draw_multiline(fl, Color(0, 0, 0, 0.1), 1.0)
 
 
@@ -1924,9 +2427,10 @@ func _draw_top(n: Node2D) -> void:
 	var i := int(roundf(fposmod(rel, TAU) / TAU * 64.0)) % 64
 	var rest := wrapf(rel - TAU * i / 64.0, -PI, PI) + cam_rot
 	var src := Rect2((i % 8) * car_px, (i / 8) * car_px, car_px, car_px)
-	var sz := Vector2.ONE * car_px * car_scale * (1.0 - 0.07 * _jolt())
-	n.draw_set_transform(pos + Vector2(-6, 8).rotated(cam_rot), rest)
-	n.draw_texture_rect_region(car_tex, Rect2(-sz * 0.5, sz), src, Color(0.1, 0.08, 0.05, 0.28))
+	var up := clampf(car_z - _ground(pos), 0.0, 30.0) if airborne else 0.0  # off the ground over a crest (never more than a hop)
+	var sz := Vector2.ONE * car_px * car_scale * (1.0 - 0.07 * _jolt()) * depth.scale_for(up * 3.0)
+	n.draw_set_transform(pos + Vector2(-6, 8).rotated(cam_rot) + Vector2(0.55, 0.8) * up * 2.5, rest)
+	n.draw_texture_rect_region(car_tex, Rect2(-sz * 0.5, sz), src, Color(0.1, 0.08, 0.05, 0.28 / (1.0 + up * 0.05)))
 	n.draw_set_transform(pos, rest)
 	n.draw_texture_rect_region(car_tex, Rect2(-sz * 0.5, sz), src)
 	n.draw_set_transform(Vector2.ZERO)
@@ -2302,6 +2806,8 @@ func _save() -> void:
 
 
 func _exit_tree() -> void:
+	if get_tree().node_added.is_connected(_on_node_added):
+		get_tree().node_added.disconnect(_on_node_added)
 	get_tree().paused = false
 	Engine.time_scale = 1.0  # never leave the game slowed or muffled (a pause may be mid-way)
 	AudioServer.playback_speed_scale = 1.0

@@ -56,6 +56,9 @@ var home_cam := Vector2(0, 70)
 var settings_cam := Vector2(370, 300)
 var panel_top := 0.0  # the "settings" heading, level with the gear
 var panel_x := 395.0  # its left edge: just past the right edge of the screen at home
+var picking := false  # the settings show the "jump to" list instead (a page of it at a time)
+var pick_page := 0
+const PICK_ROWS := 11  # places on one page of the list
 var cam_pos := Vector2(0, 70)  # where the camera eases to
 var cam_zoom := 1.0
 var start_cam := Vector2(0, 70)  # where it starts
@@ -98,7 +101,7 @@ func layout(game: Node) -> void:
 	gear = Vector2(half_w - 58.0, home_cam.y - half_h + (g._top() + 60.0) / home_zoom)  # the screen's top right
 	panel_top = gear.y + 10.0
 	panel_x = maxf(395.0, half_w + 45.0)
-	settings_cam = Vector2(panel_x - 15.0, panel_top + 280.0)
+	settings_cam = Vector2(panel_x - 15.0, panel_top + 340.0)
 
 
 ## The places the road must not run through (world rects): the gear and the settings writing.
@@ -173,7 +176,7 @@ func _layer(fn: Callable) -> Node2D:
 
 
 func _settings_zoom() -> float:
-	return minf(g.view.x / 560.0, g.view.y / 900.0)
+	return minf(g.view.x / 560.0, g.view.y / 1000.0)  # (room for all 12 rows on a 16:9 screen too)
 
 
 ## Every frame on the start page: the car keeps doing tricks, the crowd watches, the hint writes itself.
@@ -576,13 +579,14 @@ func release() -> void:
 
 
 func _panel_rect() -> Rect2:
-	return Rect2(panel_x - 30.0, panel_top - 70.0, PANEL_W + 60.0, ROW * 10.0 + 120.0)
+	return Rect2(panel_x - 30.0, panel_top - 70.0, PANEL_W + 60.0, ROW * 12.0 + 140.0)  # (12 rows now)
 
 
 ## Back to the start page: the writing stays and the camera pans home. A handling change needs the road
 ## drawn again, so then the page is rebuilt, starting from this same view.
 func _close() -> void:
 	Sfx.tap()
+	picking = false
 	if rebuild:
 		reopen_from_settings = true
 		g.home_requested.emit()
@@ -605,6 +609,11 @@ func _use(h: Dictionary, wp: Vector2) -> void:
 				_set_dev(key, not bool(_cfg().get_value("dev", key, true)))
 		"cycle":
 			Sfx.tap()
+			if key == "jump":  # too many to step through: open the list
+				picking = true
+				pick_page = 0
+				panel.queue_redraw()
+				return
 			var opts: Dictionary = _c(h["opts"])
 			var ids := opts.keys()
 			var cur := ids.find(String(_cfg().get_value("dev", key, h["def"])))
@@ -612,6 +621,18 @@ func _use(h: Dictionary, wp: Vector2) -> void:
 		"slider":
 			drag_key = key
 			_slide(h, wp)
+		"pick":
+			Sfx.tap()
+			_set_dev("jump", key)
+			picking = false
+		"pick_more":
+			Sfx.tap()
+			pick_page += 1
+			if pick_page * PICK_ROWS >= (_c("JUMPS") as Dictionary).size():
+				pick_page = 0
+		"pick_back":
+			Sfx.tap()
+			picking = false
 	panel.queue_redraw()
 
 
@@ -639,7 +660,7 @@ func _set_dev(key: String, value: Variant) -> void:
 	var cfg := _cfg()
 	cfg.set_value("dev", key, value)
 	cfg.save(_c("SAVE"))
-	if key == "handling":
+	if key == "handling" or key == "jump":
 		rebuild = true
 	else:
 		g.apply_dev(key, value)
@@ -1139,6 +1160,9 @@ func _panel(n: Node2D) -> void:
 	var x0: float = panel_x
 	var x1: float = panel_x + PANEL_W
 	var y := panel_top
+	if picking:
+		_pick_list(n, font, x0, x1, y)
+		return
 	_write_left(n, font, "settings", Vector2(x0, y), 45, -0.02, 300)
 	_stroke(n, _wave(Vector2(x0, y + 12), Vector2(x0 + 150, y + 9), 2.5, 2.0), 2.2, PENCIL, 301)
 	y += ROW + 8.0
@@ -1152,6 +1176,9 @@ func _panel(n: Node2D) -> void:
 		["cycle", "handling (applies when you close)", "handling", "HANDLING", "flow"],
 		["cycle", "music track", "music", "MUSIC_CHOICES", "shuffle"],
 		["slider", "hold before drift (classic)", "hold"],
+		["cycle", "depth (camera height)", "depth", "DEPTHS", "normal"],
+		["cycle", "graphics", "graphics", "GRAPHICS", "high"],
+		["cycle", "jump to (applies when you close)", "jump", "JUMPS", "off"],
 	]
 	for i in rows.size():
 		var r: Array = rows[i]
@@ -1186,6 +1213,33 @@ func _panel(n: Node2D) -> void:
 				rect = Rect2(x0 - 10.0, y - 30.0, x1 - x0 + 20.0, ROW)
 		hits.append({"rect": rect, "kind": r[0], "key": r[2], "opts": r[3] if r[0] == "cycle" else "", "def": r[4] if r[0] == "cycle" else ""})
 		y += ROW
+
+
+## The "jump to" list (dev): a page of places, the chosen one ticked; "more" turns the page, "back" returns
+## to the settings. Choosing one goes back too (it applies when the settings close).
+func _pick_list(n: Node2D, font: Font, x0: float, x1: float, y: float) -> void:
+	_write_left(n, font, "jump to", Vector2(x0, y), 45, -0.02, 300)
+	_stroke(n, _wave(Vector2(x0, y + 12), Vector2(x0 + 140, y + 9), 2.5, 2.0), 2.2, PENCIL, 301)
+	var all: Dictionary = _c("JUMPS")
+	var ids: Array = all.keys()
+	var cur := String(_cfg().get_value("dev", "jump", "off"))
+	var pages := ceili(float(ids.size()) / PICK_ROWS)
+	_write_left(n, font, "page %d of %d" % [pick_page + 1, pages], Vector2(x0 + 168.0, y - 4.0), 15, 0.0, 302)
+	y += ROW
+	var step := 52.0
+	for k in range(pick_page * PICK_ROWS, mini(ids.size(), (pick_page + 1) * PICK_ROWS)):
+		var id: String = ids[k]
+		var sd := 400 + k * 7
+		if id == cur:
+			_stroke(n, [Vector2(x0 - 4, y - 8), Vector2(x0 + 3, y), Vector2(x0 + 16, y - 18)], 2.4, PENCIL, sd)
+		_write_left(n, font, String(all[id]["name"]), Vector2(x0 + 24.0, y), 22, -0.01, sd + 1)
+		hits.append({"rect": Rect2(x0 - 10.0, y - 34.0, x1 - x0 + 20.0, step), "kind": "pick", "key": id, "opts": "", "def": ""})
+		y += step
+	y += 14.0
+	_write_left(n, font, "more  >", Vector2(x0 + 24.0, y), 24, 0.0, 380)
+	hits.append({"rect": Rect2(x0 - 10.0, y - 34.0, (x1 - x0) * 0.5, step), "kind": "pick_more", "key": "", "opts": "", "def": ""})
+	_write_left(n, font, "back", Vector2(x0 + (x1 - x0) * 0.62, y), 24, 0.0, 381)
+	hits.append({"rect": Rect2(x0 + (x1 - x0) * 0.5, y - 34.0, (x1 - x0) * 0.5 + 10.0, step), "kind": "pick_back", "key": "", "opts": "", "def": ""})
 
 
 # ---------------------------------------------------------------- pencil

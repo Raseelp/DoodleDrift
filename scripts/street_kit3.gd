@@ -18,6 +18,7 @@ const BOXES := Kit2.BOX_TINTS
 const GREENS := [Color(0.36, 0.58, 0.3), Color(0.45, 0.62, 0.32), Color(0.3, 0.5, 0.3)]
 const SOIL := Color(0.55, 0.42, 0.28)
 const STRAW := Color(0.82, 0.7, 0.36)
+static var force_field := -1  # dev (drift.gd JUMPS): every field this kind (0..8, as in _farm_field)
 
 
 # ---------------------------------------------------------------- helpers
@@ -423,7 +424,7 @@ static func _farm_field(jobs: Array, f: Dictionary, local: PackedVector2Array, i
 		var bbx := Rect2(inner[0], Vector2.ZERO)
 		for p in inner:
 			bbx = bbx.expand(p)
-		match r.randi() % 9:
+		match (force_field if force_field >= 0 else r.randi() % 9):
 			4:  # an orchard: trees in rows
 				Kit.fill(jobs, inner, Color(GREENS[0], 0.1))
 				var dirv := Vector2.from_angle(axis)

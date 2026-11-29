@@ -15,7 +15,7 @@ const DISTRICTS := {
 		"side_gap": [380.0, 700.0], "side_w": [70.0, 95.0], "zebra": 0.6,
 		"manhole": 0.7, "drain": 260.0, "crack": 0.35, "patch": 0.3, "oil": 0.25, "marks": 0.4,
 		"plots": [120.0, 240.0, 150.0, 250.0],
-		"blocks": {"switchback": 1.4, "esses": 1.4, "hairpin": 1.0, "constant": 0.9, "pad": 0.6, "sweeper": 0.4},
+		"blocks": {"switchback": 1.4, "esses": 1.4, "hairpin": 1.0, "constant": 0.9, "pad": 0.6, "sweeper": 0.4, "loop": 0.0, "bigbridge": 0.0, "dam": 0.0},
 	},
 	"docks": {
 		"next": {"industrial": 1.2, "highway": 1.0, "downtown": 0.6},
@@ -23,7 +23,7 @@ const DISTRICTS := {
 		"side_gap": [500.0, 900.0], "side_w": [90.0, 120.0], "zebra": 0.15,
 		"manhole": 0.3, "drain": 420.0, "crack": 0.5, "patch": 0.4, "oil": 0.5, "marks": 0.5,
 		"plots": [180.0, 320.0, 200.0, 320.0],
-		"blocks": {"constant": 1.4, "pad": 1.5, "double_apex": 1.3, "switchback": 0.8, "hairpin": 0.6},
+		"blocks": {"constant": 1.4, "pad": 1.5, "double_apex": 1.3, "switchback": 0.8, "hairpin": 0.6, "loop": 0.0, "bigbridge": 0.0, "dam": 0.0},
 	},
 	"industrial": {
 		"next": {"docks": 1.0, "downtown": 0.8, "highway": 0.8},
@@ -31,7 +31,7 @@ const DISTRICTS := {
 		"side_gap": [420.0, 800.0], "side_w": [100.0, 130.0], "zebra": 0.0,
 		"manhole": 0.4, "drain": 380.0, "crack": 0.7, "patch": 0.6, "oil": 0.7, "marks": 0.8,
 		"plots": [160.0, 300.0, 180.0, 300.0],
-		"blocks": {"pad": 1.5, "constant": 1.2, "switchback": 1.1, "squeeze": 1.2, "double_apex": 1.0},
+		"blocks": {"pad": 1.5, "constant": 1.2, "switchback": 1.1, "squeeze": 1.2, "double_apex": 1.0, "loop": 0.0, "bigbridge": 0.0, "dam": 0.0},
 	},
 	"pass": {
 		"next": {"highway": 1.0, "downtown": 0.4},
@@ -39,7 +39,7 @@ const DISTRICTS := {
 		"side_gap": [], "side_w": [], "zebra": 0.0,
 		"manhole": 0.0, "drain": 0.0, "crack": 0.4, "patch": 0.25, "oil": 0.0, "marks": 0.5,
 		"plots": [120.0, 240.0, 130.0, 260.0], "setback": 18.0,
-		"blocks": {"hairpin": 2.4, "double_apex": 1.6, "switchback": 1.2, "constant": 1.0, "sweeper": 0.6, "pad": 0.3},
+		"blocks": {"hairpin": 2.4, "double_apex": 1.6, "switchback": 1.2, "constant": 1.0, "sweeper": 0.6, "pad": 0.3, "loop": 1.0, "bigbridge": 0.0, "dam": 1.0},
 	},
 	"highway": {
 		"next": {"pass": 1.0, "downtown": 1.0, "docks": 0.6, "industrial": 0.6},
@@ -47,7 +47,7 @@ const DISTRICTS := {
 		"side_gap": [], "side_w": [], "zebra": 0.0,
 		"manhole": 0.0, "drain": 0.0, "crack": 0.2, "patch": 0.3, "oil": 0.15, "marks": 0.3,
 		"plots": [200.0, 340.0, 200.0, 320.0], "setback": 34.0,
-		"blocks": {"sweeper": 2.0, "constant": 1.6, "pad": 1.4, "double_apex": 1.0, "hairpin": 0.3, "esses": 0.4},
+		"blocks": {"sweeper": 2.0, "constant": 1.6, "pad": 1.4, "double_apex": 1.0, "hairpin": 0.3, "esses": 0.4, "loop": 1.0, "bigbridge": 1.0, "dam": 0.0},
 	},
 }
 const DrawNode = preload("res://scripts/draw_node.gd")
@@ -80,7 +80,7 @@ const MIXES := {
 	"downtown": {"block": [4.0, 0], "homes": [3.5, 0], "shops": [2.2, 1], "tower": [0.9, 2], "carpark": [1.0, 3], "garage": [0.6, 4], "park": [0.9, 3], "petrol": [0.35, 8], "empty": [0.3, 2]},
 	"docks": {"containers": [3.0, 0], "warehouse": [2.5, 1], "yard": [1.0, 2], "tower": [0.4, 3], "empty": [0.4, 3]},
 	"industrial": {"shed": [2.5, 0], "factory": [1.6, 2], "yard": [2.2, 1], "tanks": [1.0, 3], "warehouse": [1.0, 2], "carpark": [0.6, 3], "empty": [0.4, 3]},
-	"pass": {"forest": [3.0, 0], "rocks": [1.5, 1], "viewpoint": [0.6, 5], "empty": [1.0, 1]},
+	"pass": {"forest": [1.0, 0], "rocks": [0.8, 1], "empty": [3.0, 1]},  # (the open ground is the mountains': mountains.gd)
 	"highway": {"fields": [3.0, 0], "farm": [1.0, 2], "forest": [0.8, 2], "petrol": [0.4, 6], "empty": [0.6, 2]},
 }
 var mix_n := 0
@@ -99,6 +99,20 @@ var next_landmark := 1200.0
 var lm_n := 0
 var lm_last := {}
 var solid: Array = []  # {poly, grown, box, len}: buildings and landmarks the road must not be laid over
+var red_spans: Array = []  # [len a, len b]: bridges (red edges: over them the car falls off and the run ends)
+var red_sides: Array = []  # [len a, len b, side]: one edge red, where something hard stands right beside the road
+const RED := Color(0.74, 0.1, 0.12, 0.92)  # (the inks' red ballpoint)
+## Plots that are hard to run into: a building, a fence, parked cars, boulders. Right beside the road they
+## make its edge red (no forgiving the line there); woods, fields, parks and empty lots stay soft.
+const HARD := ["block", "shops", "homes", "tower", "garage", "petrol", "warehouse", "shed", "factory", "tanks", "containers", "yard", "carpark", "rocks"]
+const HARD_NEAR := 70.0  # px from the road's edge to the plot's front within which it counts as right beside
+var skips: Array = []  # [len a, len b]: stretches drawn by something else (the raised road where the track crosses itself)
+var next_over := 2200.0  # road length where the next overpass may go
+var force_feature := ""  # dev (drift.gd JUMPS): overpass, river, station, crest or crossing, early and often
+var force_landmark := ""  # dev: every landmark this kind
+var force_plot := ""  # dev: every plot this, where it fits
+var pending_wonder: Dictionary = {}  # set by drift.gd just before on_block for a big bridge or a dam piece
+var next_river := 3000.0  # and the next river gorge
 
 
 func setup(game: Node, p_layer: Node2D) -> void:
@@ -181,6 +195,14 @@ func on_block(from: int) -> void:
 	if m - from < 3:
 		return
 	var piece := {"jobs": [], "tasks": [], "end_len": g.lens[m - 1]}
+	if not pending_wonder.is_empty():  # a big bridge or a dam: its stretch is booked before anything else
+		var wd := pending_wonder
+		pending_wonder = {}
+		skips.append([wd["la"], wd["lb"]])
+		red_spans.append([wd["la"], wd["lb"]])
+		for band in wd["bands"]:
+			_book(band, float(wd["end_len"]), "wonder")
+		piece["tasks"].append(func(): (wd["build"] as Callable).call(layer, _later))
 	var start_len: float = g.lens[from]
 	var end_len: float = g.lens[m - 1]
 	# the piece may cross a district change; dress each part as its own district
@@ -538,15 +560,47 @@ func _bake_tile(holder: Node2D, vps: Array, tr: Rect2, sub: Array) -> void:
 				pts = 0
 		if k0 < sub.size():
 			_paint_queue.append([vp, _tok, sub.slice(k0)])
-	var spr := Sprite2D.new()
-	spr.centered = false
+	var spr := MeshInstance2D.new()  # (a grid of small squares, not a sprite's four corners: hills bend it)
+	spr.mesh = _grid_mesh()
 	spr.position = tr.position
+	spr.scale = tr.size
 	spr.texture = vp.get_texture()
-	spr.material = _premult
+	spr.material = g.depth.premul_mat if g.get("depth") != null else _premult
 	holder.add_child(spr)
+	# drawn nearer or further than where it lies, so it must not be culled by where it lies
+	RenderingServer.canvas_item_set_custom_rect(spr.get_canvas_item(), true, Rect2(-0.4, -0.4, 1.8, 1.8))
 	vps.append(vp)
 	_alive.append([holder, vps, tr, sub, spr, vp])
 	dbg["tiles"] += 1
+
+
+static var _grid_m: ArrayMesh
+
+
+## A unit square cut into 8 x 8, its UVs running 0..1 (a picture is drawn on it, scaled to its size).
+static func _grid_mesh() -> ArrayMesh:
+	if _grid_m != null:
+		return _grid_m
+	var n := 8
+	var v := PackedVector2Array()
+	var uv := PackedVector2Array()
+	var idx := PackedInt32Array()
+	for y in n + 1:
+		for x in n + 1:
+			v.append(Vector2(x, y) / n)
+			uv.append(Vector2(x, y) / n)
+	for y in n:
+		for x in n:
+			var a := y * (n + 1) + x
+			idx.append_array(PackedInt32Array([a, a + 1, a + n + 2, a, a + n + 2, a + n + 1]))
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_INDEX] = idx
+	_grid_m = ArrayMesh.new()
+	_grid_m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return _grid_m
 
 
 func prune(behind: float) -> void:
@@ -560,6 +614,9 @@ func prune(behind: float) -> void:
 			keep.append(pc)
 	pieces = keep
 	solid = solid.filter(func(so): return float(so["len"]) >= behind - 600.0)
+	skips = skips.filter(func(sk): return float(sk[1]) >= behind - 600.0)
+	red_spans = red_spans.filter(func(sk): return float(sk[1]) >= behind - 600.0)
+	red_sides = red_sides.filter(func(sk): return float(sk[1]) >= behind - 600.0)
 	sides = sides.filter(func(s): return float(s["len"]) >= behind - 600.0)
 	taken = taken.filter(func(t): return float(t[1]) >= behind - 600.0)
 	plots = plots.filter(func(p): return float(p["b"]) >= behind - 600.0)
@@ -579,6 +636,13 @@ func _dress_tasks(piece: Dictionary, la: float, lb: float, d: String) -> void:
 	var jobs: Array = piece["jobs"]
 	var tasks: Array = piece["tasks"]
 	var gaps := {-1.0: [], 1.0: []}  # road lengths where a side road meets the kerb
+	for sk in skips:  # a stretch drawn elsewhere gets no kerbs, lines or plots of its own
+		if float(sk[1]) >= la and float(sk[0]) <= lb:
+			gaps[-1.0].append([sk[0], sk[1]])
+			gaps[1.0].append([sk[0], sk[1]])
+	# first, anything that rises over the road or cuts down under it (plots must know before they're laid)
+	if g.get("depth") != null:
+		tasks.append(func(): _raised(jobs, la, lb, d))
 	# side roads first, so the kerbs and plots leave room for them
 	if not cfg["side_gap"].is_empty():
 		tasks.append(func(): _side_roads(jobs, _at(la), _at(lb), cfg, gaps))
@@ -605,13 +669,15 @@ func _dress_tasks(piece: Dictionary, la: float, lb: float, d: String) -> void:
 			"lanes":
 				_dashes(jobs, a, b, -0.17)
 				_dashes(jobs, a, b, 0.17)
-		_details(jobs, a, b, cfg))
+		if not _skipped(g.lens[a], g.lens[b]):
+			_details(jobs, a, b, cfg))
 	if d == "docks":  # one side of the page is the sea, the whole way through the docks
 		tasks.append(func(): _sea(la, lb, 0.0))
 	else:  # just after the docks the coast curves away, so the sea doesn't stop in a straight line
 		var ch := _chapter_start(la)
 		if _chapter_before(la) == "docks" and la - ch < BAY:
 			tasks.append(func(): _sea(la, lb, -1.0))
+	tasks.append(func(): _landmark(la, lb, d))  # (before the plots: the big things get the ground beside the road)
 	if not cfg["plots"].is_empty():
 		for side: float in [-1.0, 1.0]:
 			tasks.append(func(): _plots(jobs, _at(la), _at(lb), side, cfg, gaps[side], d))
@@ -630,7 +696,6 @@ func _dress_tasks(piece: Dictionary, la: float, lb: float, d: String) -> void:
 				var q: Vector2 = g.road[i] + _nrm(i) * side * (g.widths[i] * 0.5 + 24.0)
 				Kit.sign(jobs, q, Vector2.from_angle(g._dir_at(i)), rng)
 				l += rng.randf_range(600.0, 1000.0))
-	tasks.append(func(): _landmark(la, lb, d))
 
 
 func _side_roads(jobs: Array, a: int, b: int, cfg: Dictionary, gaps: Dictionary) -> void:
@@ -689,7 +754,7 @@ func _dashes(jobs: Array, a: int, b: int, lat: float) -> void:
 	var segs := PackedVector2Array()
 	for i in range(a, b - 3):
 		var l: float = g.lens[i]
-		if fmod(l, 70.0) < g.STEP:  # a dash every 70 px, about 30 long
+		if fmod(l, 70.0) < g.STEP and not _skipped(l, l):  # a dash every 70 px, about 30 long
 			var j := mini(b, i + 4)
 			var o: float = lat * g.widths[i]
 			segs.append(road[i] + _nrm(i) * o)
@@ -703,6 +768,8 @@ func _verge(jobs: Array, a: int, b: int, side: float) -> void:
 	var road: PackedVector2Array = g.road
 	var dots := PackedVector2Array()
 	for i in range(a, b, 2):
+		if _skipped(g.lens[i], g.lens[i]):
+			continue
 		for k in 2:
 			if rng.randf() < 0.6:
 				dots.append(road[i] + _nrm(i) * side * (g.widths[i] * 0.5 + rng.randf_range(4.0, 22.0)) + Vector2(rng.randf_range(-3, 3), rng.randf_range(-3, 3)))
@@ -717,20 +784,20 @@ func _side_road(jobs: Array, i: int, side: float, cfg: Dictionary, gaps: Diction
 	if district_at(g.lens[i]) == "docks" and side == sea_side(g.lens[i]):
 		return false  # no side roads into the sea
 	var w := rng.randf_range(cfg["side_w"][0], cfg["side_w"][1])
-	var length := rng.randf_range(160.0, 250.0)
+	var length := rng.randf_range(760.0, 900.0)  # (on out of sight: a street doesn't stop where the pencil did)
 	var rad := 22.0
 	var t := Vector2.from_angle(g._dir_at(i))
 	var nv := _nrm(i) * side
 	var mouth: Vector2 = road[i] + nv * (g.widths[i] * 0.5 + KERB)
 	# keep clear of the road (anywhere else along it), the gear and settings, other side roads and notes
 	var centre := PackedVector2Array()
-	for k in 8:
-		centre.append(mouth + nv * (20.0 + (length - 20.0) * k / 7.0))
+	for k in 16:
+		centre.append(mouth + nv * (20.0 + (length - 20.0) * k / 15.0))
 	for q in centre:
 		if not _clear(q, (q - road[i]).length(), w * 0.5 + 40.0):
 			return false
-		for pl in plots:  # never into the water
-			if pl["district"] == "sea" and (pl["box"] as Rect2).grow(w).has_point(q) and Geometry2D.is_point_in_polygon(q, pl["poly"]):
+		for pl in plots:  # never into the water, a building or anything else already there
+			if (pl["box"] as Rect2).grow(w).has_point(q) and Geometry2D.is_point_in_polygon(q, pl["poly"]):
 				return false
 		for rc in g.no_road + keep_clear:
 			if (rc as Rect2).grow(w * 0.5).has_point(q):
@@ -858,12 +925,225 @@ func _details(jobs: Array, a: int, b: int, cfg: Dictionary) -> void:
 			jobs.append(["mark", p, 4.0, 0.12])
 
 
+func red_at(l: float) -> bool:
+	for sp in red_spans:
+		if l >= float(sp[0]) and l <= float(sp[1]):
+			return true
+	return false
+
+
+## Whether the road's edge on `side` (+1 right of the way it runs, -1 left) is red at length l.
+func red_side_at(l: float, side: float) -> bool:
+	if red_at(l):
+		return true
+	for sp in red_sides:
+		if l >= float(sp[0]) and l <= float(sp[1]) and float(sp[2]) == side:
+			return true
+	return false
+
+
+## The road's edge on `side` drawn in red ballpoint from length la to lb, and remembered for the crash rule.
+func _red_edge(jobs: Array, la: float, lb: float, side: float) -> void:
+	var a := _at(la)
+	var b := _at(lb)
+	if b - a < 2:
+		return
+	var pts := PackedVector2Array()
+	for k in range(a, b + 1):
+		var wob := sin(float(g.lens[k]) * 0.05) * 0.8
+		pts.append(g.road[k] + _nrm(k) * side * (float(g.widths[k]) * 0.5 + 1.5 + wob))
+	jobs.append(["poly_c", pts, 2.4, RED])
+	red_sides.append([la, lb, side])
+
+
+func _skipped(l0: float, l1: float) -> bool:
+	for sk in skips:
+		if l1 >= float(sk[0]) and l0 <= float(sk[1]):
+			return true
+	return false
+
+
+## Now and then something with real height where the road runs straight: an overpass crossing over it
+## (downtown, industrial, highway) or a river in a gorge that the road crosses on a bridge (pass,
+## highway). Its ground is booked (plots, side roads and the road still to come keep off it).
+func _raised(jobs: Array, la: float, lb: float, d: String) -> void:
+	if _skipped(la, lb):
+		return  # (a big bridge or a dam's stretch: nothing else rises or cuts there)
+	var forced := force_feature in ["overpass", "river"]
+	var want_river := d in ["pass", "highway"] and lb >= next_river and force_feature != "overpass"
+	var want_over := d in ["downtown", "industrial", "highway"] and lb >= next_over and force_feature != "river"
+	if not want_river and not want_over:
+		return
+	var road: PackedVector2Array = g.road
+	# the straightest bit of this stretch (a gentle bend is fine: the bridge's strip is a little wider)
+	var best := -1
+	var best_turn := 0.35 if force_feature in ["overpass", "river"] else 0.2
+	var k := maxi(_at(la + (120.0 if forced else 350.0)), 30)  # (not right at the start: the last stretch's plots are there)
+	# (and well before the road's end: the river's or the overpass's booked ground reaches ~400 either side
+	# of it, and the road laid so far must end outside it, or the next piece has nowhere to go - it then
+	# curled round in fallback pieces and ran into the river)
+	while k < mini(_at(lb), road.size() - 70):
+		var turn := absf(wrapf(g._dir_at(k + 18) - g._dir_at(k - 18), -PI, PI))
+		if turn < best_turn:
+			best_turn = turn
+			best = k
+		k += 4
+	for i in ([best] if best >= 0 else []):
+		var c: Vector2 = road[i]
+		var along := Vector2.from_angle(g._dir_at(i))
+		var half: float = g.widths[i] * 0.5
+		if want_river:
+			var v := along.orthogonal().rotated(rng.randf_range(-0.45, 0.45))
+			# the river's course: from the bridge out both ways, winding round anything in its way, until it is
+			# well out of sight (a river doesn't stop in a field); no river if it can't get that far
+			var path := _river_path(c, v, half + 310.0)
+			if not path.is_empty():
+				# the road over the gorge (out to where the gorge is well behind), as 16 points for the bridge
+				var vn := v.orthogonal()
+				var k0: int = i
+				var k1: int = i
+				while k0 > 0 and absf((road[k0] - c).dot(vn)) < 330.0:
+					k0 -= 1
+				while k1 < road.size() - 1 and absf((road[k1] - c).dot(vn)) < 330.0:
+					k1 += 1
+				var line := PackedVector2Array()
+				for q in 16:
+					line.append(road[int(lerpf(k0, k1, q / 15.0))])
+				var rv: Dictionary = g.depth.river(c, v, line, half, lb + 2600.0, layer, rng, path)
+				# the bridge's span (where the gorge is cut beside the road): red edges, over them is a fall
+				var span_a := INF
+				var span_b := -INF
+				for q in range(k0, k1 + 1):
+					if absf((road[q] - c).dot(vn)) < float(rv["hb"]) + 150.0:
+						span_a = minf(span_a, g.lens[q])
+						span_b = maxf(span_b, g.lens[q])
+				if span_a < span_b:
+					red_spans.append([span_a, span_b])
+				for pk in path.size() - 1:  # its ground is booked all the way along
+					var sd := (path[pk + 1] - path[pk]).normalized().orthogonal() * 250.0
+					_book(PackedVector2Array([path[pk] - sd, path[pk + 1] - sd, path[pk + 1] + sd, path[pk] + sd]), lb + 2600.0, "river")
+				next_river = lb + (1500.0 if force_feature == "river" else rng.randf_range(4500.0, 8000.0))
+				return
+		if want_over and (forced or rng.randf() < 0.55):
+			var u := along.orthogonal().rotated(rng.randf_range(-0.3, 0.3))
+			var band := _band(c, u, 2300.0, 90.0)
+			if _band_free(band, c, u, 2300.0, 90.0, half + 160.0):  # (near: past its own road and the band's width)
+				var sh: PackedVector2Array = g.depth.overpass(c, u, 2300.0, 62.0, rng.randf_range(75.0, 95.0), half, lb + 2600.0, rng)
+				jobs.append(["fill", sh, Color(0.12, 0.12, 0.16, 0.13)])
+				_book(band, lb + 2600.0, "overpass")
+				next_over = lb + (1500.0 if force_feature == "overpass" else rng.randf_range(3500.0, 6000.0))
+				return
+		return
+
+
+## A river's course through c: RIVER_PTS points, RIVER_STEP apart, out from c along +v and -v. Each step
+## tries straight on, then turning a little more each way, for ground with no road (past `near` of c),
+## plot, side road or keep-clear area within its gorge's width; it never turns back towards c. Empty if a
+## side gets stuck before it is out of sight.
+const RIVER_PTS := 32
+const RIVER_STEP := 170.0
+
+
+func _river_path(c: Vector2, v: Vector2, near: float) -> PackedVector2Array:
+	var halves: Array = []
+	for sgn: float in [1.0, -1.0]:
+		var pts := PackedVector2Array()
+		var p := c
+		var d := v * sgn
+		for k in RIVER_PTS / 2:
+			var moved := false
+			for turn: float in [0.0, 0.22, -0.22, 0.45, -0.45, 0.7, -0.7]:
+				var dd := d.rotated(turn)
+				var q := p + dd * RIVER_STEP
+				if (q - c).length() <= (p - c).length() + 40.0:
+					continue  # (always on away from the bridge)
+				if _river_ok(q, c, near):
+					p = q
+					d = dd
+					moved = true
+					break
+			if not moved:
+				return PackedVector2Array()
+			pts.append(p)
+		halves.append(pts)
+	var out: PackedVector2Array = halves[1].duplicate()
+	out.reverse()
+	out.append(c)
+	out.append_array(halves[0])
+	out.resize(RIVER_PTS)  # (the shader takes exactly this many; the last point drops off the far end)
+	return out
+
+
+func _river_ok(q: Vector2, c: Vector2, near: float) -> bool:
+	if q.distance_to(c) > near and not _clear(q, 1e9, 340.0):  # (past its booked ground: 250 + 130 grown)
+		return false
+	if _kept(q):
+		return false
+	for pl in plots:
+		if (pl["box"] as Rect2).grow(240.0).has_point(q):
+			for e: float in [-240.0, 0.0, 240.0]:
+				if Geometry2D.is_point_in_polygon(q + Vector2(e, 0.0), pl["poly"]) or Geometry2D.is_point_in_polygon(q + Vector2(0.0, e), pl["poly"]):
+					return false
+	for sr in sides:
+		if (sr["box"] as Rect2).grow(260.0).has_point(q):
+			return false
+	return true
+
+
+func _band(c: Vector2, v: Vector2, half_len: float, half_w: float) -> PackedVector2Array:
+	var n := v.orthogonal()
+	return PackedVector2Array([c - v * half_len - n * half_w, c + v * half_len - n * half_w, c + v * half_len + n * half_w, c - v * half_len + n * half_w])
+
+
+## Whether a band across the road at c is free: no other part of the road under it (away from c), no plot,
+## side road or keep-clear area already there.
+func _band_free(band: PackedVector2Array, c: Vector2, v: Vector2, half_len: float, half_w: float, near: float) -> bool:
+	var x := -half_len
+	while x <= half_len:
+		var q := c + v * x
+		if absf(x) > near and not _clear(q, 1e9, half_w + 30.0):
+			return false
+		for z in keep_clear:
+			if (z as Rect2).grow(half_w).has_point(q):
+				return false
+		x += 70.0
+	var box := Rect2(band[0], Vector2.ZERO)
+	for q in band:
+		box = box.expand(q)
+	for pl in plots:
+		if (pl["box"] as Rect2).intersects(box) and not Geometry2D.intersect_polygons(band, pl["poly"]).is_empty():
+			return false
+	for sr in sides:
+		if (sr["box"] as Rect2).intersects(box):
+			for q in (sr["pts"] as PackedVector2Array):
+				if Geometry2D.is_point_in_polygon(q, band):
+					return false
+	return true
+
+
+func _book(band: PackedVector2Array, l: float, kind: String) -> void:
+	var box := Rect2(band[0], Vector2.ZERO)
+	for q in band:
+		box = box.expand(q)
+	plots.append({"poly": band, "box": box, "side": 0.0, "a": l - 5000.0, "b": l, "district": kind})
+	# the road still to come keeps its whole width off it (the band grown by more than half a road)
+	var gr := Geometry2D.offset_polygon(band, 130.0)
+	var grown: PackedVector2Array = gr[0] if not gr.is_empty() else band
+	var gbox := Rect2(grown[0], Vector2.ZERO)
+	for q in grown:
+		gbox = gbox.expand(q)
+	solid.append({"grown": grown, "box": gbox, "len": l})
+	taken.append([box, l])
+
+
 ## Plots along one side: frontage cut into random widths behind the pavement, skipping side roads, each a
 ## quad running back from the street. Kept for step 2 (buildings); only drawn with DEBUG_PLOTS.
 func _plots(jobs: Array, a: int, b: int, side: float, cfg: Dictionary, gaps: Array, d: String) -> void:
 	var road: PackedVector2Array = g.road
 	var lens: PackedFloat32Array = g.lens
 	var pr: Array = cfg["plots"]
+	if force_plot != "":  # (dev: big plots, so the chosen kind always has room)
+		pr = [pr[1], pr[1] + 60.0, pr[3], pr[3] + 40.0]
 	var back := KERB + float(cfg["pavement"]) + 6.0 + float(cfg.get("setback", 0.0))
 	var l := lens[a]
 	var t0 := Time.get_ticks_usec()
@@ -976,12 +1256,13 @@ func _lot_free(poly: PackedVector2Array, i0: int, i1: int) -> bool:
 ## What goes on a downtown plot, from the mix (a kind that needs more room than the plot has is skipped).
 func _fill(jobs: Array, poly: PackedVector2Array, box: Rect2, l: float, d: String) -> void:
 	var f := Kit.frame(poly)
+	var from := jobs.size()
 	var w: float = f["w"]
 	var dep: float = f["d"]
-	var pick := _deck(MIXES[d], func(k: String) -> bool:
+	var fits := func(k: String) -> bool:
 		match k:
 			"petrol": return w >= 150.0 and dep >= 170.0
-			"park", "viewpoint": return w >= 100.0
+			"park": return w >= 100.0
 			"carpark": return w >= 120.0 and dep >= 100.0
 			"tanks": return w >= 90.0 and dep >= 120.0
 			"homes": return w >= 90.0 and dep >= 120.0
@@ -989,7 +1270,8 @@ func _fill(jobs: Array, poly: PackedVector2Array, box: Rect2, l: float, d: Strin
 			"garage": return w >= 150.0 and dep >= 110.0
 			"factory": return w >= 150.0 and dep >= 150.0
 			"farm": return w >= 160.0 and dep >= 150.0
-		return true, true)
+		return true
+	var pick := force_plot if force_plot != "" and fits.call(force_plot) else _deck(MIXES[d], fits, true)
 	match pick:
 		"block": Kit.building(jobs, f, rng, false)
 		"shops": Kit.building(jobs, f, rng, true)
@@ -1007,14 +1289,58 @@ func _fill(jobs: Array, poly: PackedVector2Array, box: Rect2, l: float, d: Strin
 		"tanks": Kit4.tanks(jobs, f, rng)
 		"forest": Kit2.forest(jobs, f, rng)
 		"rocks": Kit2.rocks(jobs, f, rng)
-		"viewpoint": Kit2.viewpoint(jobs, f, rng)
 		"fields": Kit3.farmland(jobs, f, rng, false, _later)  # a field a step
 		"farm": Kit3.farmland(jobs, f, rng, true, _later)
 		_:
 			return  # an empty lot: just paper
+	if _spills(jobs, from, f):
+		jobs.resize(from)  # (something of it reached the road: the lot stays empty)
+		return
+	if pick in HARD:
+		var cfg: Dictionary = DISTRICTS[d]
+		var back := KERB + float(cfg["pavement"]) + 6.0 + float(cfg.get("setback", 0.0))
+		if back <= HARD_NEAR:
+			for pl in plots:  # (this lot's own record: its side and where along the road it runs)
+				if pl["poly"] == poly:
+					_red_edge(jobs, float(pl["a"]) - 12.0, float(pl["b"]) + 12.0, float(pl["side"]))
+					break
 	taken.append([box, l])
-	if pick not in ["forest", "rocks", "fields", "farm", "viewpoint", "quay"]:  # built on: the road keeps off it
+	if pick not in ["forest", "rocks", "fields", "farm", "quay"]:  # built on: the road keeps off it
 		_solid(poly, l)
+
+
+## Whether anything drawn from job `from` on reaches the road: every point that lies outside its own lot
+## (frame f, a few px of slack) must keep clear of the road's edge and kerb. Shadows may fall across the
+## road (they're shade, not things). The rule for every building, landmark and plot: nothing on the road.
+func _spills(jobs: Array, from: int, f: Dictionary) -> bool:
+	var o: Vector2 = f["o"]
+	var u: Vector2 = f["u"]
+	var n: Vector2 = f["n"]
+	var w: float = f["w"]
+	var dep: float = f["d"]
+	for k in range(from, jobs.size()):
+		var jb: Array = jobs[k]
+		if jb[0] == "fill" and (jb[2] as Color).a <= 0.12 and (jb[2] as Color).get_luminance() < 0.3:
+			continue  # a shadow
+		for v in jb:
+			var pts: PackedVector2Array
+			if v is PackedVector2Array:
+				pts = v
+			elif v is Vector2:
+				pts = PackedVector2Array([v])
+			else:
+				continue
+			if jb[0] == "tex_poly" and v != jb[1]:
+				continue  # (texture coordinates, not places)
+			for q in pts:
+				var lq := q - o
+				var x := lq.dot(u)
+				var y := lq.dot(n)
+				if x >= -4.0 and x <= w + 4.0 and y >= -4.0 and y <= dep + 4.0:
+					continue  # inside its own lot
+				if not _clear(q, 1e9, KERB + 2.0):
+					return true
+	return false
 
 
 ## Queues `step` to run as a step of its own right after the step running now (kits call it from inside
@@ -1078,14 +1404,16 @@ func _landmark(la: float, lb: float, d: String) -> void:
 	if lb < next_landmark or (LANDMARKS[d] as Dictionary).is_empty():
 		return
 	var kind := _deck(LANDMARKS[d], func(_k: String) -> bool: return true, false)
+	if force_landmark != "":
+		kind = force_landmark  # (dev: always this one)
 	if kind == "":
 		return
-	next_landmark = lb + rng.randf_range(LANDMARK_GAP[0], LANDMARK_GAP[1])
+	next_landmark = lb + (rng.randf_range(900.0, 1400.0) if force_landmark != "" else rng.randf_range(LANDMARK_GAP[0], LANDMARK_GAP[1]))
 	var size: Vector2 = {"skyscraper": Vector2(rng.randf_range(110, 170), rng.randf_range(110, 170)), "crane": Vector2(rng.randf_range(70, 100), rng.randf_range(260, 340)),
 		"football": Vector2(640, 470), "american": Vector2(660, 460), "cricket": Vector2(600, 520), "airport": Vector2(rng.randf_range(1500, 1700), 700), "railway": Vector2.ZERO}[kind]
 	var mid := (la + lb) * 0.5
 	var tries: Array = []
-	for shift: float in [0.0, -260.0, 260.0]:
+	for shift: float in ([0.0, -260.0, 260.0, -520.0, 520.0, -780.0, 780.0] if force_landmark != "" else [0.0, -260.0, 260.0]):
 		for side: float in ([1.0, -1.0] if rng.randf() < 0.5 else [-1.0, 1.0]):
 			tries.append([mid + shift, side])
 	_landmark_try(tries, 0, kind, size, la, lb, d)
@@ -1105,10 +1433,16 @@ func _landmark_try(tries: Array, n: int, kind: String, size: Vector2, la: float,
 		return
 	var t := Vector2.from_angle(g._dir_at(i))
 	var nv := _nrm(i) * side
-	var near: float = g.widths[i] * 0.5 + 300.0
+	var cfg: Dictionary = DISTRICTS[d]
+	var near: float = g.widths[i] * 0.5 + KERB + float(cfg["pavement"]) + 14.0  # right beside the road: you drive past it
 	var o: Vector2 = g.road[i] + nv * near - t * size.x * 0.5
 	var poly := PackedVector2Array([o, o + t * size.x, o + t * size.x + nv * size.y, o + nv * size.y])
-	if not _lot_free(poly, i, i):
+	var front_ok := true
+	for f in 9:  # its front, along the road: on the inside of a bend the road would run into it
+		var q := poly[0].lerp(poly[1], f / 8.0)
+		if not _clear(q, near, 6.0):
+			front_ok = false
+	if not front_ok or not _lot_free(poly, i, i):
 		_more.append(again)
 		return
 	var l: float = g.lens[i]
@@ -1127,6 +1461,10 @@ func _landmark_try(tries: Array, n: int, kind: String, size: Vector2, la: float,
 			"crane": Kit2.crane(lj, f, rng)
 			"airport": Kit4.airport(lj, f, rng)
 			_: Kit4.stadium(lj, f, rng, kind)
+		if _spills(lj, 0, f):
+			lj.clear()  # (something of it reached the road: better none than one on the road)
+		elif kind != "crane":
+			_red_edge(lj, l - size.x * 0.5 - 12.0, l + size.x * 0.5 + 12.0, side)
 		_more.append(func(): _finish(pc)))
 
 
@@ -1167,9 +1505,12 @@ func _railway(i: int, side: float, la: float, lb: float) -> bool:
 	var runs: Array = []
 	var cur := PackedVector2Array()
 	for k in range(a, b + 1, 2):
-		var off: float = g.widths[k] * 0.5 + 330.0
+		var off: float = g.widths[k] * 0.5 + 200.0  # (close enough to see the trains and the station from the road)
 		var q: Vector2 = road[k] + _nrm(k) * side * off
 		var ok := _clear(q, off, 40.0) and not _kept(q)
+		for sr in sides:  # no level crossings: the line keeps off the side roads
+			if ok and (sr["box"] as Rect2).grow(float(sr["w"]) * 0.5 + TRACK_CLEAR).has_point(q):
+				ok = false
 		if ok:
 			var nk := _nrm(k) * TRACK_CLEAR
 			for pl in plots:  # the centre and both edges of the tracks' ground
@@ -1191,6 +1532,20 @@ func _railway(i: int, side: float, la: float, lb: float) -> bool:
 	var bands: Array = []  # (added to plots after the station is placed: it stands beside the line)
 	for ri in runs.size():
 		runs[ri] = _ease_run(runs[ri])
+	# a real line doesn't stop in a field: each end bends away from the road and runs on out of sight; a
+	# run with no room for that isn't laid at all
+	var away := _nrm(i) * side
+	var kept: Array = []
+	for run: PackedVector2Array in runs:
+		if run.size() < 30:
+			continue
+		var head := _run_on(run, away, true)
+		var tail := _run_on(run, away, false)
+		if head.is_empty() or tail.is_empty():
+			continue
+		head.reverse()
+		kept.append(head + run + tail)
+	runs = kept
 	for run: PackedVector2Array in runs:
 		if run.size() < 30:
 			continue
@@ -1212,7 +1567,7 @@ func _railway(i: int, side: float, la: float, lb: float) -> bool:
 	for run: PackedVector2Array in runs:
 		if run.size() > longest.size():
 			longest = run
-	if longest.size() >= 84 and rng.randf() < 0.65:  # a station on the longest stretch, if its ground is free
+	if longest.size() >= 84 and (rng.randf() < 0.65 or force_feature == "station"):  # a station on the longest stretch, if its ground is free
 		var m := longest.size() / 2
 		var part := longest.slice(m - 40, m + 40)
 		var near := road[0]
@@ -1243,6 +1598,27 @@ func _railway(i: int, side: float, la: float, lb: float) -> bool:
 	var pc := {"jobs": lj, "end_len": g.lens[b] + 600.0}
 	_more.append(func(): _finish(pc))
 	return true
+
+
+## The track carried on past one end of a run (`at_start`: the first end) for about 1100 px, turning away
+## from the road onto `away` (and so out of the camera's view); empty if something is in the way first.
+func _run_on(run: PackedVector2Array, away: Vector2, at_start: bool) -> PackedVector2Array:
+	var n := run.size()
+	var p := run[0] if at_start else run[n - 1]
+	var d := (run[0] - run[4]).normalized() if at_start else (run[n - 1] - run[n - 5]).normalized()
+	var out := PackedVector2Array()
+	var go := 0.0
+	while go < 1100.0:
+		var want := d.slerp(away, clampf(go / 500.0, 0.0, 1.0) * 0.85)  # (eases round: a train can't turn sharply)
+		p += want.normalized() * 16.0
+		go += 16.0
+		if not _clear(p, 1e9, 70.0) or _kept(p):
+			return PackedVector2Array()
+		for pl in plots:
+			if (pl["box"] as Rect2).grow(TRACK_CLEAR).has_point(p) and Geometry2D.is_point_in_polygon(p, pl["poly"]):
+				return PackedVector2Array()
+		out.append(p)
+	return out
 
 
 ## Which side of the page the sea is on (+1 right, -1 left), for the docks chapter around road length l (picked
@@ -1336,7 +1712,9 @@ func _sea(la: float, lb: float, fade: float) -> void:
 	# each piece's water ends on a line square to the road at its two ends, so neighbouring pieces meet
 	# exactly; where the docks begin the rounded end is kept (the sea curves in there)
 	var reach := front + SEA_FAR + 60.0
-	var ends: Array = [[b, 1.0]]
+	var ends: Array = []
+	if district_at(g.lens[b] + 20.0) == "docks" or b >= g.road.size() - 2:  # (the docks go on: meet the next piece square)
+		ends.append([b, 1.0])
 	if la - _chapter_start(la) > 60.0:
 		ends.append([a, -1.0])
 	for en in ends:
@@ -1488,7 +1866,7 @@ func _barrier(jobs: Array, a: int, b: int, side: float, all_along: bool) -> void
 	var cur := PackedVector2Array()
 	var posts := PackedVector2Array()
 	for i in range(a, b + 1):
-		var want := all_along
+		var want := all_along and not _skipped(g.lens[i], g.lens[i])
 		if not want and i > 0 and i < road.size() - 1:
 			var bend := (road[i] - road[i - 1]).cross(road[i + 1] - road[i])  # + turns right
 			want = absf(bend) > 3.0 and signf(bend) == -side  # the outside of the bend

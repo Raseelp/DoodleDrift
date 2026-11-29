@@ -70,6 +70,8 @@ func _add(l: float, side: float, off: float, walk: float) -> void:
 	for z in g.street.keep_clear:  # never on the start page's writing
 		if (z as Rect2).grow(20.0).has_point(p):
 			return
+	if g.wonders.wet(p):  # nor in a big river, a lake or a canyon
+		return
 	var kind: String = KINDS[rng.randi() % KINDS.size()]
 	people.append({"p": p, "look": rng.randf() * TAU, "rate": rng.randf_range(2.0, 4.5),
 		"segs": StartPage._segments(StartPage._doodle(kind, rng)),

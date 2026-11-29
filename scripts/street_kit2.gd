@@ -15,7 +15,7 @@ const PAPER_FILL := Color(0.98, 0.975, 0.96, 0.92)
 
 # ---------------------------------------------------------------- docks
 
-## Shipping containers in rows with aisles between, some stacked (a second box offset on top), coloured in.
+## Shipping containers in rows with aisles between, some stacked up to three high (each box drawn standing on the one below), coloured in.
 static func containers(jobs: Array, f: Dictionary, r: RandomNumberGenerator, later = null) -> void:
 	var w: float = f["w"]
 	var d: float = f["d"] * r.randf_range(0.8, 0.98)
@@ -41,15 +41,22 @@ static func _container_row(jobs: Array, f: Dictionary, r: RandomNumberGenerator,
 			var stack := r.randi_range(1, 3)
 			var foot := Kit.rect(f, x, y, x1, y1)
 			Kit.shadow(jobs, foot, 7.0 * stack)
-			var tint: Color = BOX_TINTS[r.randi() % BOX_TINTS.size()]
-			jobs.append(["fill", foot, Color(tint, 0.38)])  # (a rectangle)
-			Kit.hand(jobs, foot, r, 1.1, 0.75)
-			for k in 3:  # corrugation
+			# each box in the stack stands on the one below: its walls show, its top lifted by its height
+			var lf := f
+			for lvl in stack:
+				var tint: Color = BOX_TINTS[r.randi() % BOX_TINTS.size()]
+				var top := Kit.block(jobs, Kit.rect(lf, x, y, x1, y1), 7.0, r, "plain")
+				jobs.append(["fill", top, Color(0.98, 0.975, 0.96, 1.0)])  # (hides the box below)
+				jobs.append(["fill", top, Color(tint, 0.38)])
+				Kit.hand(jobs, top, r, 1.1, 0.75)
+				lf = Kit.lifted(lf, 7.0)
+			var tf := Kit.lifted(f, 7.0 * stack)
+			for k in 3:  # corrugation, on the top box
 				var t := (k + 1) / 4.0
 				if long:
-					Kit.line(jobs, Kit.at(f, lerpf(x, x1, t), y + 1), Kit.at(f, lerpf(x, x1, t), y1 - 1), r, 0.6, 0.3)
+					Kit.line(jobs, Kit.at(tf, lerpf(x, x1, t), y + 1), Kit.at(tf, lerpf(x, x1, t), y1 - 1), r, 0.6, 0.3)
 				else:
-					Kit.line(jobs, Kit.at(f, x + 1, lerpf(y, y1, t)), Kit.at(f, x1 - 1, lerpf(y, y1, t)), r, 0.6, 0.3)
+					Kit.line(jobs, Kit.at(tf, x + 1, lerpf(y, y1, t)), Kit.at(tf, x1 - 1, lerpf(y, y1, t)), r, 0.6, 0.3)
 		x += (cl if long else cw) + (2.0 if r.randf() < 0.8 else 10.0)
 
 
@@ -151,24 +158,6 @@ static func rocks(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
 		Kit.hand(jobs, stone, r, 1.3, 0.8)
 		for j in 3:
 			jobs.append(["disc", c + Vector2(r.randf_range(-rad * 2, rad * 2), r.randf_range(-rad * 2, rad * 2)), r.randf_range(1.0, 2.2), Color(PENCIL, 0.5)])
-
-
-## A viewpoint lay-by: a small paved bay off the road with two parking spaces, a bench and a coin telescope.
-static func viewpoint(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
-	var w: float = f["w"]
-	var bay := PackedVector2Array()
-	for k in 13:
-		var t := k / 12.0
-		bay.append(Kit.at(f, 10.0 + t * (w - 20.0), 4.0 + sin(t * PI) * 46.0))
-	jobs.append(["poly_c", bay, 1.4, Color(PENCIL, 0.7)])
-	for k in 3:
-		var x := w * 0.3 + k * 28.0
-		Kit.line(jobs, Kit.at(f, x, 6), Kit.at(f, x, 36), r, 0.9, 0.45)
-	Kit.bench(jobs, Kit.at(f, w * 0.75, 40), Vector2(f["n"]).angle() + PI * 0.5, r)
-	var tel := Kit.at(f, w * 0.62, 44)
-	jobs.append(["disc", tel, 2.4, Color(PENCIL, 0.75)])
-	Kit.line(jobs, tel, tel + Vector2(f["n"]) * 9.0, r, 1.6, 0.7)
-	forest(jobs, {"o": Kit.at(f, 0, 70), "u": f["u"], "n": f["n"], "w": w, "d": maxf(30.0, float(f["d"]) - 70.0)}, r)  # trees behind
 
 
 # ---------------------------------------------------------------- landmarks (big, further from the road)

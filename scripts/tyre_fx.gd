@@ -17,6 +17,8 @@ var mm := {}
 var bufs := {}  # per kind: 12 floats an instance (2D transform, then colour), sent in one call
 var acc := {"smoke": 0.0, "rubber": 0.0, "smudge": 0.0, "crumbs": 0.0}
 var rng := RandomNumberGenerator.new()
+var now := 0.0  # this effect's own clock (a particle keeps its birth time, and a resting one its wake time)
+var density := 1.0  # the graphics setting: 0.5 on Low (half the particles, each updated by script every frame)
 static var sprites := {}  # made once per app run (about 34 ms on PC), not again on every "Drive again"
 
 
@@ -89,7 +91,7 @@ func emit(delta: float, wheels: Array, vdir: float, speed: float, slip: float, t
 
 
 func _rate(kind: String, per_sec: float, delta: float) -> int:
-	acc[kind] += per_sec * delta
+	acc[kind] += per_sec * density * delta
 	var n := int(acc[kind])
 	acc[kind] -= n
 	return n
@@ -100,6 +102,7 @@ func _push(kind: String, p: Dictionary) -> void:
 	var i: int = head[kind]
 	if a[i] == null:
 		alive[kind] += 1
+	p["born"] = now
 	a[i] = p
 	head[kind] = (i + 1) % a.size()
 
@@ -107,6 +110,7 @@ func _push(kind: String, p: Dictionary) -> void:
 ## Called every frame in every state, so what is in the air settles and fades after a crash too.
 ## Only what changes on screen is written again: a bit that has stopped, and is not fading in or out, is skipped.
 func step(delta: float) -> void:
+	now += delta
 	for kind in parts:
 		var m: MultiMesh = mm[kind]
 		if alive[kind] == 0:
@@ -118,17 +122,21 @@ func step(delta: float) -> void:
 		var t_out := 1.5 if kind == "rubber" else 2.0
 		var a: Array = parts[kind]
 		var b: PackedFloat32Array = bufs[kind]
+		var wrote := false
 		for i in a.size():
 			var p = a[i]
 			if p == null:
 				continue
-			var t: float = p["t"] + delta
+			if p.has("wake") and now < float(p["wake"]):
+				continue  # (at rest, not yet fading: nothing to do, not even its age)
+			var t: float = now - float(p["born"])
 			p["t"] = t
 			var life: float = p["life"]
 			if t >= life:
 				a[i] = null
 				alive[kind] -= 1
 				b[i * 12 + 11] = 0.0  # gone: see-through
+				wrote = true
 				continue
 			var v: Vector2 = p["v"]
 			if floats or v.length_squared() > 0.25:
@@ -138,11 +146,15 @@ func step(delta: float) -> void:
 				if p.has("vr"):
 					p["rot"] += p["vr"] * delta * minf(1.0, v.length() / 40.0 + (1.0 if floats else 0.0))
 			elif t > 0.05 and t < life - t_out:
-				continue  # settled, and not fading: nothing on screen changes
+				p["wake"] = float(p["born"]) + life - t_out  # settled: skipped until its fade begins
+				continue
 			_write(kind, p, b, i * 12)
-		bufs[kind] = b
-		m.buffer = b
-		m.visible_instance_count = a.size()
+			wrote = true
+		if wrote:  # (only sent to the GPU when something changed)
+			bufs[kind] = b
+			m.buffer = b
+		if m.visible_instance_count != a.size():
+			m.visible_instance_count = a.size()
 
 
 static func _fade(p: Dictionary, t_in: float, t_out: float) -> float:

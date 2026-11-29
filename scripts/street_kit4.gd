@@ -707,7 +707,7 @@ static func airport(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> voi
 			ty1 = d * 0.6
 		_:  # crossing
 			runway(jobs, Kit.at(f, 60, d * 0.88), Kit.at(f, w - 60, d * 0.88), 22.0, r)
-			runway(jobs, Kit.at(f, w * 0.12, d * 0.97), Kit.at(f, w * 0.42, d * 0.06), 20.0, r)
+			runway(jobs, Kit.at(f, w * 0.12, d * 0.92), Kit.at(f, w * 0.42, d * 0.26), 20.0, r)  # (its approach lights stay inside)
 			taxiway(jobs, Kit.at(f, w * 0.48, d * 0.76), Kit.at(f, w - 100, d * 0.76), r)
 			taxiway(jobs, Kit.at(f, w * 0.48, d * 0.76), Kit.at(f, w * 0.36, d * 0.3), r)
 	# the terminal, set right of a crossing runway's line
