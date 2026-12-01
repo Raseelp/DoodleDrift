@@ -30,7 +30,7 @@ func setup(start_page: Node) -> void:
 	g.world.move_child(park, sp.crowd.get_index() + 1)  # (over the crowd: nobody stands on a car; under the night shade)
 	showroom = Showroom.new(self)
 	refresh()
-	showroom.warm_now(parked)  # (before the page's first frame: nothing to load or compile when a car is tapped)
+	showroom.warm_now(parked + [current()])  # (before the page's first frame: nothing to load or compile when a car is tapped; the car you drive too, as the arrows go round all of them)
 	refresh()
 
 
@@ -94,6 +94,35 @@ func _spot(k: int) -> Dictionary:
 	return sp.cars[SPOTS[k]]
 
 
+## Where a car is, for the close look to hand back to: its parking spot, or for the car you drive, wherever
+## it is in its tricks ("live").
+func spot_for(id: String) -> Dictionary:
+	var k := parked.find(id)
+	return _spot(k) if k >= 0 else {"live": true}
+
+
+## The close look has changed to another car (its arrows): the page's camera goes to that car (unseen
+## under the close look), so closing flies back onto it.
+func switched_to(id: String) -> void:
+	look = id
+	_aim(_car_at(id))
+	g.cam.position = sp.cam_pos
+	park.queue_redraw()
+
+
+func _car_at(id: String) -> Vector2:
+	var k := parked.find(id)
+	return spot_on_page(k) if k >= 0 else Vector2(g.pos)
+
+
+## The page's camera, in on a car (never out over the settings' writing).
+func _aim(at: Vector2) -> void:
+	var z: float = sp.home_zoom * 2.6
+	sp.cam_zoom = z
+	var half: float = g.view.x / z * 0.5
+	sp.cam_pos = Vector2(clampf(at.x, -sp.panel_x + half + 10.0, sp.panel_x - half - 10.0), at.y - g.view.y * 0.16 / z)
+
+
 ## Where a parked car is on the page, through whatever its layer is drawn under (the meet laid out another
 ## way, moved or scaled, still taps and zooms onto the right car; the close look matches it the same way).
 func spot_on_page(k: int) -> Vector2:
@@ -130,11 +159,7 @@ func _open(id: String) -> void:
 	sp.mode = "look"
 	# the page's camera starts in on the car; the 3D takes over from it (showroom.gd matches it exactly)
 	var s: Dictionary = _spot(parked.find(id))
-	var at := spot_on_page(parked.find(id))
-	var z: float = sp.home_zoom * 2.6
-	sp.cam_zoom = z
-	var half: float = g.view.x / z * 0.5
-	sp.cam_pos = Vector2(clampf(at.x, -sp.panel_x + half + 10.0, sp.panel_x - half - 10.0), at.y - g.view.y * 0.16 / z)  # (never out over the settings' writing)
+	_aim(spot_on_page(parked.find(id)))
 	showroom.open(id, s)
 
 
@@ -171,17 +196,25 @@ func update(delta: float) -> void:
 	if perf_log and delta > 0.025:
 		print("HITCH %d ms at %d ms  mode=%s look=%s p=%.2f warming=%s made=%s" % [int(delta * 1000.0), Time.get_ticks_msec(), sp.mode, look, showroom.p, showroom.warming, showroom.cars.keys()])
 	showroom.update(delta)
+	parking_step(delta)
+	if look == "" and sp.mode in ["home", "swap"]:
+		contacts()
 	if zoom_out_due and look == "":  # the car is back on its spot, handed back to its picture: now the page zooms out
 		zoom_out_due = false
 		sp.cam_pos = sp.home_cam
 		sp.cam_zoom = sp.home_zoom
 	if look != "":
 		park.queue_redraw()
+		var mine := look == current()
+		if mine:
+			_aim(g.pos)  # (it keeps driving: the page's camera keeps on it, for the close look to fly back onto)
+		g.car_fade = showroom.sprite_alpha() if mine else 1.0
 		return
+	g.car_fade = 1.0
 	# sitting at home: the parked cars are made ready for a close look, one at a time
 	idle = idle + delta if sp.mode == "home" else 0.0
 	if idle > 1.2:
-		showroom.prepare(parked)  # (any car parked since, after a swap)
+		showroom.prepare(parked + [current()])  # (any car parked since, after a swap)
 	showroom.warm_step()
 
 
@@ -214,6 +247,8 @@ func drive_this(id: String) -> void:
 ## one rolls out of its spot and drives on slowly towards the loop, paced to get there as the old one, broken
 ## off its tricks, swings into the spot (a handbrake turn, so it ends nose out like the rest); then it speeds
 ## up onto the loop.
+var parking := {}  # the old car finishing its way into its spot on its own (the new one taken over early): k, id, drv, e0, e_off
+var touch_t := {}  # (two cars touching: when each pair last made a burst)
 var swap := {}  # id, k (spot), old, t, phase (out, in), route / racc / gs / gv (the new car's way out to the loop, how far along, how fast), gp / ga (where it is), join
 
 
@@ -247,6 +282,7 @@ func _drive_this(id: String) -> void:
 	var reach := wait.distance_to(join) * 0.4
 	for i in 41:
 		route.append(wait.bezier_interpolate(wait + side * reach, join - jdir * reach, join, i / 40.0))
+	route = sp.avoid_path(route, obstacles(k), 3, 3)  # (round the other parked cars)
 	var racc := PackedFloat32Array()
 	racc.resize(route.size())
 	for i in range(1, route.size()):
@@ -263,6 +299,7 @@ func _drive_this(id: String) -> void:
 		path.append(from.bezier_interpolate(from + dir * clampf(from.distance_to(line) * 0.4, 60.0, 180.0), line + fwd * 90.0, line, i / 60.0))
 	for i in range(1, 21):
 		path.append(line.lerp(p, i / 20.0))
+	path = sp.avoid_path(path, obstacles(k), 3, 21)  # (round the other parked cars; the last straight into the spot kept)
 	d.set_path(path, false)
 	d.vmax = 170.0
 	d.end_speed = 35.0  # (rolls the last bit in; it stops on the spot below)
@@ -270,8 +307,9 @@ func _drive_this(id: String) -> void:
 	d.spins = []
 	d.stops = []
 	d.hold = 0.0
-	swap["e0"] = roundf(d.extra / TAU) * TAU
-	swap["e_off"] = d.extra - float(swap["e0"])  # (pressed part way through a spin: what's left of it, eased away)
+	swap["e0"] = d.settle_goal()
+	swap["e_off"] = d.extra - float(swap["e0"])  # (pressed part way through a spin: it carries on round and settles)
+	swap["e_v"] = d.extra_v
 
 
 ## Every frame of the swap (instead of the tricks): the driver, the old car's swing into the spot, the
@@ -310,7 +348,7 @@ func swap_step(delta: float) -> void:
 		d.step(delta)
 		# the handbrake swing: over the last stretch the body turns half round, ending nose out
 		# (what was left of a spin it was in eases away; the swing itself is exact, so it's done before it stops)
-		swap["e_off"] = float(swap["e_off"]) * exp(-delta * 6.0)
+		_settle(swap, delta)
 		d.extra = float(swap["e0"]) + float(swap["e_off"]) + PI * smoothstep(d.total - 160.0, d.total - 25.0, d.s)
 		sp._place_car(delta)
 		if d.s >= d.total and float(swap["gs"]) > 70.0:  # (right on the spot, at the spot's own angle: nothing jumps when it's parked)
@@ -352,6 +390,8 @@ func _swap_parked() -> void:
 	d.slip = 0.0
 	d.slip_v = 0.0
 	d.extra = 0.0
+	d.extra_v = 0.0  # (the new car isn't turning on its own: nothing of the old car's spin carries over)
+	d.extra_goal = 0.0
 	d.vmax = 200.0
 	d.end_speed = -1.0
 	d.accel = 150.0
@@ -387,6 +427,156 @@ func _join_from(from: Vector2, fwd: Vector2) -> int:
 	return best
 
 
+## Held during a swap: the new car is yours right away, wherever it is; the old one goes on into its spot
+## by itself (its handbrake swing and all) while you drive off.
+func hurry() -> void:
+	if swap.is_empty():
+		return
+	if swap["phase"] == "out":
+		var d = sp.driver
+		var own = sp.get_script().get_script_constant_map()["Driver"].new()  # (a driver of its own for the old car)
+		own.set_path(d.pts, false)
+		own.s = d.s
+		own.v = d.v
+		own.slip = d.slip
+		own.slip_v = d.slip_v
+		own.extra = d.extra
+		own.vmax = d.vmax
+		own.end_speed = d.end_speed
+		own.accel = d.accel
+		parking = {"k": int(swap["k"]), "id": String(swap["old"]), "drv": own, "e0": float(swap["e0"]), "e_off": float(swap["e_off"]), "e_v": float(swap["e_v"])}
+		_swap_parked()
+	sp.mode = "home"  # (the hold now counts: the page's own hold to start the run)
+	sp._redraw_stats()
+
+
+## What's left of a spin the old car was in as it broke off for its spot: it carries on round at the speed it
+## was turning and settles (a spring: easing it straight away turned it back at once, a snap).
+static func _settle(st: Dictionary, delta: float) -> void:
+	var n := maxi(1, ceili(delta * 120.0))
+	var e: float = st["e_off"]
+	var ev: float = st["e_v"]
+	for i in n:
+		ev += (-e * 30.0 - ev * 11.0) * delta / n
+		e += ev * delta / n
+	st["e_off"] = e
+	st["e_v"] = ev
+
+
+## The page is leaving for the run: a swap still under way stops driving the car (the run's start does).
+func end_swap() -> void:
+	swap = {}
+
+
+## Every frame, wherever the page is (home, the drive out, the run's start): the old car parking by itself.
+func parking_step(delta: float) -> void:
+	if parking.is_empty():
+		return
+	var d = parking["drv"]
+	d.step(delta)
+	_settle(parking, delta)
+	d.extra = float(parking["e0"]) + float(parking["e_off"]) + PI * smoothstep(d.total - 160.0, d.total - 25.0, d.s)
+	if d.s >= d.total:
+		parking = {}
+	park.queue_redraw()
+
+
+## Two cars at the meet touching (the one driving into a parked one, or the two of a swap): a knock, a
+## burst of rubber and dust and a puff of smoke where they meet. Nothing is pushed: they just carry on.
+func contacts() -> void:
+	var cars_at: Array = []  # [key, centre, heading, half length, half width]
+	var me := current()
+	cars_at.append(["me", Vector2(g.pos), float(g.heading)] + _half(me))
+	for k in parked.size():
+		var id: String = parked[k]
+		var s: Dictionary = _spot(k)
+		var p: Vector2 = s["p"]
+		var a: float = s["ang"]
+		if not parking.is_empty() and k == int(parking["k"]):
+			var d = parking["drv"]
+			p = d.at(d.s)
+			a = d.dir(d.s) + d.slip + d.extra
+		elif not swap.is_empty() and swap["phase"] == "out" and k == int(swap["k"]):
+			p = swap["gp"]
+			a = swap["ga"]
+		cars_at.append([id, park.global_transform * p, a + park.global_transform.get_rotation()] + _half(id))
+	var now := Time.get_ticks_msec() / 1000.0
+	var a0: Array = cars_at[0]
+	for i in range(1, cars_at.size()):
+		var b: Array = cars_at[i]
+		if not _overlap(a0, b):
+			continue
+		var key: String = b[0]
+		if now - float(touch_t.get(key, -9.0)) < 0.7:
+			continue
+		touch_t[key] = now
+		var at: Vector2 = (Vector2(a0[1]) + Vector2(b[1])) * 0.5
+		var hit_dir: Vector2 = (Vector2(b[1]) - Vector2(a0[1])).normalized()
+		g.fx.burst(at, hit_dir, clampf(float(g.speed) / 200.0, 0.4, 1.0))
+		if g.snd.has("bump"):
+			g._play("bump", -8.0, 1.15)
+		Game.vibrate(20)
+
+
+## The meet's other cars as circles for a way to keep clear of (three along each car: [centre, radius]),
+## all but spot `skip`: parked ones, one rolling out, one still on its way into its spot (and the spot
+## it's going to).
+func obstacles(skip := -1) -> Array:
+	var out: Array = []
+	var xf: Transform2D = park.global_transform
+	for k in parked.size():
+		if k == skip:
+			continue
+		var id: String = parked[k]
+		var poses: Array = []
+		var s: Dictionary = _spot(k)
+		if not parking.is_empty() and k == int(parking["k"]):
+			var d = parking["drv"]
+			poses.append([d.at(d.s), d.dir(d.s) + d.slip + d.extra])
+			poses.append([Vector2(s["p"]), float(s["ang"])])
+		elif not swap.is_empty() and swap["phase"] == "out" and k == int(swap["k"]):
+			poses.append([Vector2(swap["gp"]), float(swap["ga"])])
+		else:
+			poses.append([Vector2(s["p"]), float(s["ang"])])
+		var h := _half(id)
+		for ps in poses:
+			var c: Vector2 = xf * Vector2(ps[0])
+			var f := Vector2.from_angle(float(ps[1]) + xf.get_rotation())
+			for u in [-0.62, 0.0, 0.62]:
+				out.append([c + f * float(h[0]) * u, float(h[1]) * 1.05])
+	return out
+
+
+## A car's half length and half width on the page.
+func _half(id: String) -> Array:
+	var L := float(Vehicles.handling(id)["CAR_LEN"])
+	var v: Dictionary = Vehicles.SPECS.get(id, Vehicles.SPECS["evo"])
+	return [L * 0.48, L * float(v["wid"]) / float(v["len"]) * 0.48]
+
+
+## Whether two cars' outlines (rectangles: centre, heading, half length, half width) overlap.
+static func _overlap(a: Array, b: Array) -> bool:
+	var axes: Array = []
+	for c in [a, b]:
+		var f := Vector2.from_angle(float(c[2]))
+		axes.append(f)
+		axes.append(f.orthogonal())
+	for ax in axes:
+		var pa := _extent(a, ax)
+		var pb := _extent(b, ax)
+		if pa.y < pb.x or pb.y < pa.x:
+			return false
+	return true
+
+
+static func _extent(c: Array, ax: Vector2) -> Vector2:
+	var f := Vector2.from_angle(float(c[2]))
+	var r := f.orthogonal()
+	var m: float = Vector2(c[1]).dot(ax)
+	var e: float = absf(f.dot(ax)) * float(c[3]) + absf(r.dot(ax)) * float(c[4])
+	return Vector2(m - e, m + e)
+
+
 func _swap_done() -> void:
 	sp._redraw_stats()  # (the stats, for the car you drive now: their own small picture)
 	var d = sp.driver
@@ -414,6 +604,9 @@ func _draw_park(n: Node2D) -> void:
 		var s: Dictionary = _spot(k)
 		if not swap.is_empty() and swap["phase"] == "out" and k == int(swap["k"]):
 			s = {"p": swap["gp"], "ang": swap["ga"]}  # rolling out of its spot
+		elif not parking.is_empty() and k == int(parking["k"]):
+			var d = parking["drv"]
+			s = {"p": d.at(d.s), "ang": d.dir(d.s) + d.slip + d.extra}  # still on its way into it
 		var tex: Texture2D = sheets.get(id)
 		if tex == null:
 			continue

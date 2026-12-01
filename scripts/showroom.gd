@@ -16,6 +16,7 @@ const HERO_EL := 13.0  # the low view: degrees above the floor ...
 const HERO_FOV := 30.0
 const HERO_AZ := 0.62  # ... and this far round from straight ahead of the nose (radians)
 const SIGN_S := 1.1  # seconds to sign
+const SW_S := 0.6  # seconds for one car to drive off and the next to drive in (the arrows)
 const CHALK := Color(0.94, 0.93, 0.9)  # white pencil on the dark page
 const GREEN := Color(0.5, 0.86, 0.52)  # coloured pencils, for the stats: more than your car
 const RED := Color(0.96, 0.45, 0.4)  # ... and less
@@ -37,6 +38,7 @@ var drag_from := Vector2.INF
 var drag_last := 0.0
 var drag_moved := 0.0
 var signing := false
+var handed := -1.0  # seconds since DRIVE filled: the game's engine has the car's voice now, this one fades
 var sig := 0.0  # 0..1 of the signature
 var bought_t := -1.0
 
@@ -58,6 +60,28 @@ var marks: MeshInstance3D  # rubber on the floor
 var cars := {}  # id -> its 3D car, made once and kept (hidden when not looked at)
 static var scenes := {}  # id -> its loaded model (kept across runs: the start page is made again after each)
 var anchors3d := {}  # where the call-outs point on the car being looked at
+var sw_from := ""  # the arrows: the car driving off, the one driving in, how far along (0..1), which way
+var sw_to := ""
+var sw_t := 0.0
+var sw_screech := false
+var sw_dims := [Vector3.ZERO, Vector3.ZERO]  # (length, height, width) of each, the framing eased between them
+var write_from := 0.0  # the details are written in from this moment, over write_len seconds
+var write_len := 1.2
+var ppm_now := 100.0  # pixels per metre at the car, as last posed
+var swing_c := INF  # the camera's way round to the hero view, kept continuous
+var riser: AudioStreamPlayer  # held to buy: a tone rising as the ticket fills
+var puffs: Array = []  # the next car braking in: its tyre smoke, one puff each ({spr, on, p, v, age, life, s0})
+var smoke_on := false  # (puffs are being made, at smoke_at, spread smoke_z either side)
+var smoke_at := Vector3.ZERO
+var smoke_z := 0.8  # (the rear tyres' half track)
+var smoke_car: Node3D  # the car the smoke comes off: puffs are kept out of its body
+var smoke_box := Vector3.ZERO  # (its half length, height, half width)
+var puffs_on := 0  # (how many are in the air: none, and there's nothing to do)
+var smoke_acc := 0.0
+var grit: CPUParticles3D
+var skids: Array = []  # four strips (rear right, rear left, front right, front left)
+var skid_from := 0.0  # where along the floor the marks begin (the car's own x, at the start of its braking)
+var fx_until := -1.0  # (the 3D keeps being drawn while smoke is still in the air)
 var warm: Array = []  # ids still to load and show once, so nothing is compiled when you tap
 var warming := ""
 var warm_frames := 0
@@ -86,7 +110,9 @@ var crowd: Array = []  # {a: angle round the car, r: metres, kind, phone, sd}
 var fonts := {}
 var night: GradientTexture2D
 var hatch: ImageTexture
-var audio: AudioStreamPlayer
+var audio: AudioStreamPlayer  # the car's engine, low in its revs (its own loops: sounds/engines)
+var audio_hi: AudioStreamPlayer  # and high, faded in as it revs
+var audio_car := ""  # (whose loops they hold)
 var clack: AudioStreamPlayer
 var hit := {}  # name -> Rect2 on the screen
 
@@ -124,6 +150,9 @@ func open(car_id: String, parked: Dictionary) -> void:
 	opening = true
 	if clack.has_meta("done"):
 		clack.remove_meta("done")
+	g._play("studio_in", -7.0, 1.0, false)  # (air rising as the camera sweeps down, a thump as the lamp takes)
+	for c in crowd:
+		c.erase("shot")
 	lamps_last = 0.0
 	last_front = []
 	last_back = []
@@ -134,8 +163,16 @@ func open(car_id: String, parked: Dictionary) -> void:
 	az_v = 0.0
 	sig = 0.0
 	signing = false
+	handed = -1.0
 	bought_t = -1.0
 	ready3d = false
+	sw_from = ""
+	sw_to = ""
+	swing_c = INF
+	if not puffs.is_empty():
+		_clear_skids()
+	write_from = OPEN_S * 0.8
+	write_len = 1.2
 	_build()
 	_show(true)
 	if cars.has(id):
@@ -146,8 +183,11 @@ func open(car_id: String, parked: Dictionary) -> void:
 
 
 func close() -> void:
+	if opening:
+		g._play("studio_out", -9.0, 1.0, false)
 	opening = false
 	signing = false
+	riser.stop()
 
 
 func is_open() -> bool:
@@ -223,6 +263,10 @@ func warm_now(ids: Array) -> void:
 		(l as Light3D).light_energy = 1.0
 	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	warming = "*"  # (put back to normal in warm_step once drawn)
+	grit.emitting = true
+	(puffs[0]["spr"] as Sprite3D).visible = true
+	for sk in skids:
+		(sk as MeshInstance3D).visible = true
 	_textures()
 	warm_frames = 0
 	# the letters, at the sizes the close look writes in (as the screen draws them: scaled to its pixels)
@@ -277,6 +321,9 @@ func warm_step() -> void:
 			for c in cars:
 				(cars[c] as Node3D).position = Vector3.ZERO
 				(cars[c] as Node3D).visible = false
+			grit.emitting = false
+			(puffs[0]["spr"] as Sprite3D).visible = false
+			_clear_skids()
 			warming = ""
 		return
 	if id != "" or warm.is_empty():
@@ -327,7 +374,7 @@ func _show(on: bool) -> void:
 ## Gone for good (the run has started): everything the close look made is let go.
 func dispose() -> void:
 	_world_shown(true)
-	for n in [back_layer, layer3d, front_layer, audio, clack]:
+	for n in [back_layer, layer3d, front_layer, audio, audio_hi, clack, riser]:
 		if n != null and is_instance_valid(n):
 			n.queue_free()
 	vp = null
@@ -367,6 +414,12 @@ func _build() -> void:
 	view_rect.stretch_mode = TextureRect.STRETCH_SCALE
 	view_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	view_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# (the 3D is drawn over a clear background, so anything see-through in it, the smoke, soft edges, comes
+	# out already multiplied by its own alpha: laid on the page as such, or it is multiplied twice and the
+	# smoke all but vanishes)
+	var premul := CanvasItemMaterial.new()
+	premul.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	view_rect.material = premul
 	view_rect.modulate.a = 0.0
 	layer3d.add_child(view_rect)
 	back_layer.visible = false
@@ -427,6 +480,7 @@ func _build() -> void:
 	vp.add_child(glint)
 	car_root = Node3D.new()
 	vp.add_child(car_root)
+	_make_brake_fx()
 	shadow = MeshInstance3D.new()  # its shadow on the floor: soft, darkest under the wheels
 	var qm := QuadMesh.new()
 	qm.orientation = PlaneMesh.FACE_Y
@@ -463,28 +517,34 @@ func _build() -> void:
 	mm.albedo_color = Color(0.05, 0.05, 0.06, 0.0)
 	marks.material_override = mm
 	marks.position.y = 0.002
-	vp.add_child(marks)
+	car_root.add_child(marks)  # (turns with the car, as the crowd does: changing car, nothing round it jumps)
 	cam = Camera3D.new()
 	cam.near = 0.05
 	cam.far = 4000.0
 	vp.add_child(cam)
 	cam.current = true
 	audio = AudioStreamPlayer.new()
-	audio.stream = (load("res://sounds/engine_generic/loop_5.ogg") as AudioStream).duplicate()
-	if audio.stream is AudioStreamOggVorbis:
-		(audio.stream as AudioStreamOggVorbis).loop = true
 	audio.volume_db = -80.0
 	g.add_child(audio)
+	audio_hi = AudioStreamPlayer.new()
+	audio_hi.volume_db = -80.0
+	g.add_child(audio_hi)
 	clack = AudioStreamPlayer.new()
 	clack.stream = load("res://sounds/stamp.wav")
 	clack.pitch_scale = 1.7
 	clack.volume_db = -6.0
 	g.add_child(clack)
+	riser = AudioStreamPlayer.new()
+	riser.stream = load("res://sounds/riser.wav")
+	riser.volume_db = -9.0
+	g.add_child(riser)
 
 
 func _teardown() -> void:
 	_world_shown(true)
 	audio.stop()
+	audio_hi.stop()
+	riser.stop()
 	view_rect.modulate.a = 0.0
 	_show(false)
 	if car != null:
@@ -518,6 +578,20 @@ func _car_ready() -> void:
 	car.position = Vector3.ZERO
 	for other in cars:
 		(cars[other] as Node3D).visible = other == id
+	_fit_car()
+	t = 0.0
+	ready3d = true
+
+
+## A car's size.
+static func _dims(c: Node3D) -> Vector3:
+	var box := (c.get_child(0) as MeshInstance3D).get_aabb()
+	return Vector3(box.size.x, box.size.y, box.size.z)
+
+
+## The studio fitted to the car being looked at: its measures, where things point on it, its shadow, the
+## headlights' pool and glow.
+func _fit_car() -> void:
 	var mi: MeshInstance3D = car.get_child(0)
 	var box := mi.get_aabb()
 	length = box.size.x
@@ -535,6 +609,9 @@ func _car_ready() -> void:
 	shadow.position.y = 0.005
 	(pool.mesh as QuadMesh).size = Vector2(length * 1.1, width * 1.6)
 	pool.position = Vector3(length * 0.95, 0.006, 0)
+	for h in heads:  # (the last car's)
+		(h[1] as Node).queue_free()
+	heads.clear()
 	for side in [-1.0, 1.0]:  # the headlights: the lamp's own glow (its light on the floor is the pool)
 		var glow := Sprite3D.new()
 		glow.texture = _soft_disc(0.08)
@@ -547,8 +624,6 @@ func _car_ready() -> void:
 		var lamp: Vector3 = anchors3d["lamp"]
 		glow.position = Vector3(lamp.x, lamp.y, side * absf(lamp.z))
 		heads.append([null, glow])
-	t = 0.0
-	ready3d = true
 
 
 # ---------------------------------------------------------------- every frame
@@ -582,15 +657,29 @@ func update(delta: float) -> void:
 		az_v *= exp(-delta * 2.6)
 	if p >= 1.0:
 		az_user = wrapf(az_user, -PI, PI)
-	if signing and bought_t < 0.0:
+	if sw_to != "":
+		_switch_step(delta)
+	if not puffs.is_empty():
+		_smoke_step(delta)
+	if handed >= 0.0:
+		handed += delta
+	if signing:  # held: PURCHASE, or DRIVE for one that's yours
 		sig = minf(1.0, sig + delta / SIGN_S)
 		if sig >= 1.0:
 			signing = false
-			if gr.buy(id):
+			if gr.owns(id):
+				gr.drive_this(id)  # (the ticket stays filled as it closes)
+				g.carry_hold = true  # (still holding when it's back at the meet: it takes off straight away)
+				g.launch(id)  # (its engine blips and holds, ready to pull away: the game's engine from here)
+				handed = 0.0
+			elif gr.buy(id):
 				bought_t = 0.0
+				sig = 0.0  # (from here the stamp's own sequence clears the hatching)
+				g._play("cash", -9.0, 1.0, false)  # the stamp (garage), the till's ring, then the crowd
+				g.get_tree().create_timer(0.3).timeout.connect(func() -> void: g._play("cheer", -11.0))
 			else:
 				sig = 0.0
-	elif sig > 0.0 and bought_t < 0.0:
+	elif sig > 0.0 and opening:
 		sig = maxf(0.0, sig - delta * 2.5)  # let go early: the pencil lifts and it's rubbed out
 	if bought_t >= 0.0:
 		bought_t += delta
@@ -603,8 +692,8 @@ func update(delta: float) -> void:
 	if ready3d:
 		_lights()
 		_adapt(delta)
-	var wrote := clampf((t - OPEN_S * 0.8) / 1.2, 0.0, 1.0) if opening else 1.0
-	var key_f := [snappedf(p, 0.0001), snappedf(az_user, 0.0002), snappedf(wrote, 0.002), snappedf(sig, 0.002), signing,
+	var wrote := clampf((t - write_from) / write_len, 0.0, 1.0) if opening else 1.0
+	var key_f := [snappedf(p, 0.0001), snappedf(az_user, 0.0002), snappedf(wrote, 0.002), snappedf(sig, 0.002), signing, snappedf(sw_t, 0.002), id,
 		snappedf(bought_t, 0.002) if bought_t < 1.7 else bought_t >= 0.0, g.view, quality]
 	if key_f != last_front:
 		last_front = key_f
@@ -614,7 +703,7 @@ func update(delta: float) -> void:
 		var ft: float = t - float(c["flash"])
 		if ft > -0.05 and ft < 0.2:
 			flash += 1
-	var key_b := [snappedf(p, 0.0001), snappedf(az_user, 0.0002), flash, opening, g.view]
+	var key_b := [snappedf(p, 0.0001), snappedf(az_user, 0.0002), flash, opening, g.view, snappedf(sw_t, 0.002), id]
 	if key_b != last_back:
 		last_back = key_b
 		back.queue_redraw()
@@ -656,12 +745,13 @@ func _sprite_match() -> Array:
 	# behind, and while the camera zooms in fast that frame showed as the car sitting off its spot)
 	# (nothing here is tied to the meet's layout or the screen: the spot is taken through whatever the parked
 	# cars are drawn under, then through the camera, to the screen as it is now)
-	var xf: Transform2D = gr.park.global_transform
-	var cz: float = g.cam.zoom.x * xf.get_scale().x
-	var at: Vector2 = (xf * Vector2(spot["p"]) - (g.cam.global_position + g.cam.offset)) * g.cam.zoom.x + g.view * 0.5
+	var live: bool = spot.get("live", false)
+	var cz: float = g.cam.zoom.x * (1.0 if live else gr.park.global_transform.get_scale().x)
+	var at: Vector2 = (_spot_now()[0] - (g.cam.global_position + g.cam.offset)) * g.cam.zoom.x + g.view * 0.5
 	var sheet := String(g.CARS[id]["sheet"])
 	var px := int(g.CARS[id]["px"])
-	var sz: float = px * float(Vehicles.handling(id)["CAR_LEN"]) / float(gr.lens.get(sheet, px * 0.8))
+	var painted: float = gr.lens.get(sheet, float(g.car_len_px.get(sheet, px * 0.8)))
+	var sz: float = px * float(Vehicles.handling(id)["CAR_LEN"]) / maxf(8.0, painted)
 	var world_per_m := sz / (length / 0.8)  # (a sprite's frame shows the car's length over 0.8 of it)
 	return [cz * world_per_m, at]
 
@@ -687,7 +777,7 @@ func _render_if_changed() -> void:
 		key.global_transform, rim.light_energy, rim.global_transform, glint.light_energy, glint.position,
 		env.ambient_light_energy, ha, (pool.material_override as StandardMaterial3D).albedo_color,
 		(shadow.material_override as StandardMaterial3D).albedo_color.a, (marks.material_override as StandardMaterial3D).albedo_color.a,
-		vp.size, vp.msaa_3d, car_root.global_transform]
+		vp.size, vp.msaa_3d, car_root.global_transform, sw_t if sw_to != "" else -1.0, id, t if t < fx_until else -1.0]
 	if key == last_3d:
 		still_frames += 1
 	else:
@@ -703,10 +793,18 @@ func _render_if_changed() -> void:
 func _pose() -> void:
 	var m := _sprite_match()
 	var e := _ease(smoothstep(0.06, 1.0, p))
-	var ang: float = float(spot["ang"]) + gr.park.global_transform.get_rotation()
+	var ang: float = _spot_now()[1]
 	var nose_az := PI * 0.5 - ang  # where the nose points, as the camera's angle round the car
 	var hero_az := nose_az + HERO_AZ
-	var swing := wrapf(hero_az, -PI, PI)  # the shorter way round
+	# the shorter way round; kept continuous frame to frame (the car you drive turns as it goes: wrapped
+	# afresh each frame, crossing round the back made the camera jump a whole turn while flying back)
+	if is_inf(swing_c):
+		swing_c = wrapf(hero_az, -PI, PI)
+	else:
+		swing_c += wrapf(hero_az - swing_c, -PI, PI)
+	if p >= 1.0:
+		swing_c = wrapf(swing_c, -PI, PI)  # (fully in, a whole turn either way is the same picture)
+	var swing := swing_c
 	var az := swing * e + az_user * smoothstep(0.85, 1.0, p)
 	var el := deg_to_rad(lerpf(60.0, HERO_EL, e))
 	var fov := lerpf(1.0, HERO_FOV, pow(e, 0.7))
@@ -719,6 +817,8 @@ func _pose() -> void:
 	var tall: float = height + width * 0.25  # (what the camera sees of it top to bottom, from this low)
 	var ppm1: float = minf(g.view.x * 0.92 / maxf(seen, width), maxf(free_bot - free_top, 160.0 * k) * 0.62 / tall)
 	var ppm := exp(lerpf(log(ppm0), log(ppm1), e))  # pixels per metre at the car
+	ppm_now = ppm
+	arrow_y = (free_top + free_bot) * 0.5 + tall * ppm1 * 0.1
 	var at0: Vector2 = m[1]
 	var at1 := Vector2(g.view.x * 0.5, (free_top + free_bot) * 0.5 + tall * ppm1 * 0.42)  # (its ground, below its middle)
 	var at := at0.lerp(at1, e)
@@ -791,6 +891,8 @@ func _lights() -> void:
 		lamps = 1.0 if (ht > 0.32 or (ht > 0.0 and ht < 0.08)) else 0.0
 	elif not opening:
 		lamps = minf(smoothstep(0.6, 0.9, p), lamps_last)
+	if sw_to != "":
+		lamps = 0.0  # (off while the cars change; on again with the next one's glow)
 	if opening:
 		lamps_last = lamps
 	var to_cam := (car_root.global_transform.affine_inverse() * cam.global_position).normalized()
@@ -810,7 +912,10 @@ func _lights() -> void:
 			var ft: float = t - float(c["flash"])
 			if ft > 0.0 and ft < 0.12 and gt >= 1.0:
 				fl = maxf(fl, 1.0 - ft / 0.12)
-				glint.position = Vector3(c["pos"]) * 0.45 + Vector3(0, 1.6, 0)
+				if not c.has("shot") and opening:
+					c["shot"] = true
+					g._play("shutter", -16.0, 1.0 + randf_range(-0.12, 0.12))
+				glint.position = _crowd_at(c) * 0.45 + Vector3(0, 1.6, 0)
 	if fl > 0.0:
 		glint.light_energy = 3.5 * fl * on
 	_set_alpha(marks, 0.95 * smoothstep(0.15, 0.55, p))
@@ -821,11 +926,408 @@ func _lights() -> void:
 	var rpm := 900.0
 	if rt > 0.0:
 		rpm = 900.0 + 5200.0 * exp(-pow((rt - 0.35) / 0.22, 2.0)) + 2600.0 * exp(-pow((rt - 1.05) / 0.18, 2.0))
-	var vol := 0.0 if not Game.sound_on else smoothstep(0.0, 0.2, rt) * (0.45 + 0.5 * clampf((rpm - 900.0) / 5000.0, 0.0, 1.0)) * p
-	if vol > 0.001 and not audio.playing:
-		audio.play()
-	audio.volume_db = linear_to_db(maxf(vol, 0.0001)) - 6.0
-	audio.pitch_scale = clampf(rpm / 3000.0, 0.3, 2.6)
+	var revving := false  # (held to drive: the rising tone now, not the engine; it starts when the hold fills)
+	var vol := 0.0 if not Game.sound_on else maxf(smoothstep(0.0, 0.2, rt), 1.0 if revving else 0.0) * (0.45 + 0.5 * clampf((rpm - 900.0) / 5000.0, 0.0, 1.0)) * p
+	if handed >= 0.0:
+		vol *= 1.0 - smoothstep(0.0, 0.2, handed)  # (crossfading into the game's engine, which has its revs now)
+	# the car's own engine: a loop low in its revs and one high, crossfading as it revs
+	var eng: Dictionary = g.ENGINES.get(id, g.ENGINES["generic"])
+	if audio_car != id:
+		audio_car = id
+		var lo := 2000.0
+		var hi := 5000.0
+		if eng.has("rpm"):
+			audio.stream = load("res://sounds/engines/%s/on_%d.wav" % [id, lo])
+			audio_hi.stream = load("res://sounds/engines/%s/on_%d.wav" % [id, hi])
+		else:
+			audio.stream = load("res://sounds/engine_generic/loop_5.ogg")
+			audio_hi.stream = audio.stream
+			lo = 3000.0
+			hi = 3000.0
+		audio.set_meta("base", lo)
+		audio_hi.set_meta("base", hi)
+		audio.stop()
+		audio_hi.stop()
+	var w_hi := smoothstep(2200.0, 4800.0, rpm)
+	for pair in [[audio, 1.0 - w_hi], [audio_hi, w_hi]]:
+		var pl: AudioStreamPlayer = pair[0]
+		var gv: float = vol * sqrt(float(pair[1]))
+		if gv > 0.001:
+			if not pl.playing:
+				pl.play()
+			pl.volume_db = linear_to_db(gv) - 6.0
+			pl.pitch_scale = clampf(rpm / float(pl.get_meta("base", 3000.0)), 0.4, 2.2)
+		elif pl.playing:
+			pl.stop()
+
+
+# ---------------------------------------------------------------- changing car (the arrows)
+
+var arrow_y := 0.0  # where the arrows sit, beside the car
+
+
+## The next car (side 1) or the one before (-1), all five, the one you drive among them: this one drives
+## off ahead, the next drives in from behind it and pulls up where it stood.
+func switch_car(side: int) -> void:
+	if not opening or p < 1.0 or sw_to != "" or signing or (bought_t >= 0.0 and bought_t < 1.6):
+		return
+	var ids: Array = Vehicles.ORDER
+	var i := ids.find(id)
+	var next: String = ids[(i + side + ids.size()) % ids.size()]
+	if not cars.has(next) and not _take(next):  # (every car is loaded at the start: this is a fallback)
+		_request(next)
+		return
+	g._play("swoosh", -5.0)
+	sw_from = id
+	sw_to = next
+	sw_screech = false
+	sw_t = 0.0
+	sw_dims = [_dims(cars[id]), _dims(cars[next])]
+	_clear_skids()
+	var c: Node3D = cars[next]
+	c.visible = false
+	c.position = Vector3.ZERO
+	c.rotation = Vector3.ZERO
+
+
+## A frame of the change: the one leaving pulls away (its nose lifting as it goes), the next rolls in and
+## brakes to a stop (its nose dipping), quickly; the framing eases from one car's size to the other's.
+func _switch_step(delta: float) -> void:
+	sw_t = minf(1.0, sw_t + delta / SW_S)
+	var u := sw_t
+	var out: Node3D = cars[sw_from]
+	var inn: Node3D = cars[sw_to]
+	var reach: float = g.view.x / maxf(ppm_now, 1.0) * 1.4 + maxf((sw_dims[0] as Vector3).x, (sw_dims[1] as Vector3).x)  # (well off the screen)
+	var a := clampf(u / 0.55, 0.0, 1.0)
+	out.position.x = reach * a * a * a
+	out.rotation.z = 0.04 * sin(PI * a)
+	out.visible = a < 1.0
+	var b := clampf((u - 0.45) / 0.55, 0.0, 1.0)
+	inn.visible = b > 0.0
+	inn.position.x = -reach * pow(1.0 - b, 3.0)
+	inn.rotation.z = -0.05 * sin(PI * b) * b
+	_brake_fx(inn, b)
+	if b > 0.3 and not sw_screech:
+		sw_screech = true
+		g._play("screech", -18.0)
+	var dm: Vector3 = sw_dims[0].lerp(sw_dims[1], smoothstep(0.3, 0.7, u))
+	length = dm.x
+	height = dm.y
+	width = dm.z
+	shadow.position.x = out.position.x if u < 0.5 else inn.position.x
+	pool.position.x = (out.position.x if u < 0.5 else inn.position.x) + length * 0.95
+	if u >= 0.5 and id != sw_to:  # halfway: it's the next car's look now (its details, its ticket, its spot)
+		id = sw_to
+		spot = gr.spot_for(id)
+		gr.switched_to(id)
+		car = inn
+		var keep := Vector3(length, height, width)
+		_fit_car()
+		length = keep.x
+		height = keep.y
+		width = keep.z
+		sig = 0.0
+		bought_t = -1.0
+		write_from = t + 0.1
+		write_len = 0.55
+		last_front = []
+	if sw_t >= 1.0:
+		out.position = Vector3.ZERO
+		out.rotation = Vector3.ZERO
+		out.visible = false
+		inn.position = Vector3.ZERO
+		inn.rotation = Vector3.ZERO
+		shadow.position.x = 0.0
+		var d: Vector3 = sw_dims[1]
+		length = d.x
+		height = d.y
+		width = d.z
+		pool.position.x = length * 0.95
+		sw_from = ""
+		sw_to = ""
+		sw_t = 0.0
+
+
+## The braking: soft grey tyre smoke rolling up behind the rear tyres, little bits of rubber flicked out,
+## and four dark skid marks laid on the floor, fading in from where the brakes bit to where it stops.
+func _make_brake_fx() -> void:
+	# the smoke: a pool of puffs, each a sprite facing the camera, moved, swelled and faded here every frame
+	# (the engine's particle node, in this renderer, now and then drew one puff solid black: the black disc
+	# round the rear wheel after a change of car)
+	var tex := _smoke_tex()
+	for i in PUFFS:
+		var spr := Sprite3D.new()
+		spr.texture = tex
+		spr.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		spr.shaded = false
+		spr.double_sided = true
+		spr.pixel_size = 1.0 / float(tex.get_width())  # (1 m across at scale 1)
+		spr.render_priority = 10  # (over the floor's shadow, marks and skids)
+		spr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		spr.visible = false
+		car_root.add_child(spr)
+		puffs.append({"spr": spr, "on": false, "p": Vector3.ZERO, "v": Vector3.ZERO, "age": 0.0, "life": 1.0, "s0": 1.0})
+	var bit := StandardMaterial3D.new()
+	bit.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bit.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	bit.albedo_color = Color(0.07, 0.07, 0.08)
+	var bq := QuadMesh.new()
+	bq.size = Vector2(0.035, 0.035)
+	bq.material = bit
+	grit = CPUParticles3D.new()
+	grit.mesh = bq
+	grit.emitting = false
+	grit.amount = 30
+	grit.lifetime = 0.7
+	grit.local_coords = false
+	grit.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	grit.emission_box_extents = Vector3(0.05, 0.02, 0.8)
+	grit.direction = Vector3(-1, 0.5, 0)
+	grit.spread = 40.0
+	grit.initial_velocity_min = 1.5
+	grit.initial_velocity_max = 3.5
+	grit.gravity = Vector3(0, -9.8, 0)
+	grit.scale_amount_min = 0.6
+	grit.scale_amount_max = 1.3
+	car_root.add_child(grit)
+	var dark := Gradient.new()  # along each mark: faint where the brakes bit, darkest where it stopped
+	dark.set_color(0, Color(0.04, 0.04, 0.05, 0.3))
+	dark.set_color(1, Color(0.04, 0.04, 0.05, 0.92))
+	var dt := GradientTexture2D.new()
+	dt.gradient = dark
+	dt.width = 64
+	dt.height = 4
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.albedo_texture = dt
+	sm.disable_receive_shadows = true
+	for k in 4:
+		var mi := MeshInstance3D.new()
+		var q := QuadMesh.new()
+		q.orientation = PlaneMesh.FACE_Y
+		q.size = Vector2(1.0, 0.22)
+		mi.mesh = q
+		mi.material_override = sm if k < 2 else _lighter(sm)
+		mi.visible = false
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		car_root.add_child(mi)
+		skids.append(mi)
+
+
+## A puff of smoke: lumpy and wispy (noise, layered at two scales), thicker in the middle, fading to nothing
+## at its ragged edge. Made once.
+static var smoke_tex_c: Texture2D
+static func _smoke_tex() -> Texture2D:
+	if smoke_tex_c != null:
+		return smoke_tex_c
+	var nz := FastNoiseLite.new()
+	nz.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	nz.fractal_type = FastNoiseLite.FRACTAL_FBM
+	nz.fractal_octaves = 4
+	nz.frequency = 0.045
+	nz.seed = 11
+	var n := 96
+	var img := Image.create(n, n, false, Image.FORMAT_LA8)
+	for y in n:
+		for x in n:
+			var d := Vector2(x - n * 0.5 + 0.5, y - n * 0.5 + 0.5) / (n * 0.5)
+			var r := d.length()
+			var lump := 0.5 + 0.5 * nz.get_noise_2d(x, y)  # 0..1
+			var edge := 1.0 - smoothstep(0.35 + 0.35 * lump, 1.0, r)  # (a ragged, lumpy edge)
+			var a := clampf(edge * (0.55 + 0.75 * lump), 0.0, 1.0)
+			img.set_pixel(x, y, Color(1, 1, 1, a))
+	img.generate_mipmaps()
+	smoke_tex_c = ImageTexture.create_from_image(img)
+	return smoke_tex_c
+
+
+## The front tyres' marks: the same, lighter (most of the braking is done by the fronts, but the locked
+## rears drag darker).
+static func _lighter(m: StandardMaterial3D) -> StandardMaterial3D:
+	var l := m.duplicate() as StandardMaterial3D
+	l.albedo_color = Color(1, 1, 1, 0.6)
+	return l
+
+
+func _clear_skids() -> void:
+	for sk in skids:
+		(sk as MeshInstance3D).visible = false
+	smoke_on = false
+	smoke_car = null
+	puffs_on = 0
+	for pf in puffs:
+		pf["on"] = false
+		(pf["spr"] as Sprite3D).visible = false
+	if grit != null:
+		grit.emitting = false
+
+
+const PUFFS := 44
+const PUFF_RATE := 60.0  # puffs a second while braking (about 25 in the air at most: each is a see-through layer for the phone to draw)
+const PUFF_RAMP := [[0.0, 0.0], [0.06, 0.9], [0.3, 0.6], [0.7, 0.22], [1.0, 0.0]]  # (age, opacity): dense where it's made, thinning
+
+
+## A puff (centre `q`, its size `r`) pushed out of the car's body, the shortest way (a side, the back, the
+## front or over the top), and its drift into the car stopped: it rolls round the car, as smoke does, and
+## never shows inside it (through the glass, round the seats).
+func _clear_of_car(q: Vector3, v: Vector3, r: float, pf: Dictionary) -> Vector3:
+	if smoke_car == null:
+		return q
+	var c := smoke_car.position
+	var h := smoke_box + Vector3(r, r * 0.6, r)
+	var d := q - Vector3(c.x, 0.0, c.z)
+	if absf(d.x) >= h.x or absf(d.z) >= h.z or q.y >= h.y:
+		return q
+	var out_x := h.x - absf(d.x)
+	var out_z := h.z - absf(d.z)
+	var out_y := h.y - q.y
+	if out_z <= out_x and out_z <= out_y:
+		q.z += signf(d.z if d.z != 0.0 else 1.0) * out_z
+		if v.z * d.z < 0.0:
+			v.z = -v.z * 0.3
+	elif out_x <= out_y:
+		q.x += signf(d.x if d.x != 0.0 else -1.0) * out_x
+		if v.x * d.x < 0.0:
+			v.x = -v.x * 0.3
+	else:
+		q.y += out_y
+		v.y = maxf(v.y, 0.2)
+	pf["v"] = v
+	return q
+
+
+## The tyre smoke, every frame: new puffs at the rear tyres while braking; each rises (warm), slows, swells
+## fast at first then slowly (billowing, not a balloon), turns from white to a light grey and fades.
+func _smoke_step(delta: float) -> void:
+	if not smoke_on and puffs_on == 0:
+		return
+	if smoke_on:
+		smoke_acc += PUFF_RATE * delta
+		while smoke_acc >= 1.0:
+			smoke_acc -= 1.0
+			var best: Dictionary = puffs[0]
+			for pf in puffs:  # (a free one, else the oldest)
+				if not pf["on"]:
+					best = pf
+					break
+				if float(pf["age"]) / float(pf["life"]) > float(best["age"]) / float(best["life"]):
+					best = pf
+			best["on"] = true
+			best["age"] = 0.0
+			best["life"] = randf_range(1.3, 2.0)
+			best["s0"] = randf_range(0.7, 1.1)
+			var side := 1.0 if randf() < 0.5 else -1.0  # (off one of the rear tyres, at its outer edge: never from inside the car)
+			best["p"] = smoke_at + Vector3(randf_range(-0.3, 0.15), randf_range(0.02, 0.12), side * (smoke_z + randf_range(0.05, 0.25)))
+			best["v"] = Vector3(randf_range(-1.6, -0.5), randf_range(0.4, 1.2), side * randf_range(0.2, 0.9))  # back, up, and out from its side
+			var sp3: Sprite3D = best["spr"]
+			sp3.flip_h = randf() < 0.5  # (no two puffs alike)
+			sp3.flip_v = randf() < 0.5
+	var any := false
+	puffs_on = 0
+	for pf in puffs:
+		if not pf["on"]:
+			continue
+		var age: float = float(pf["age"]) + delta
+		var life: float = pf["life"]
+		var spr: Sprite3D = pf["spr"]
+		if age >= life:
+			pf["on"] = false
+			spr.visible = false
+			continue
+		any = true
+		puffs_on += 1
+		pf["age"] = age
+		var v: Vector3 = pf["v"]
+		v.y += 0.6 * delta
+		v *= exp(-0.8 * delta)
+		pf["v"] = v
+		var np: Vector3 = Vector3(pf["p"]) + v * delta
+		var ua := age / life
+		var size0: float = float(pf["s0"]) * (lerpf(0.35, 1.4, smoothstep(0.0, 0.25, ua)) if ua < 0.25 else lerpf(1.4, 3.0, (ua - 0.25) / 0.75))
+		np = _clear_of_car(np, v, size0 * 0.32, pf)
+		pf["p"] = np
+		var u := age / life
+		var grow := lerpf(0.35, 1.4, smoothstep(0.0, 0.25, u)) if u < 0.25 else lerpf(1.4, 3.0, (u - 0.25) / 0.75)
+		var a := 0.0
+		for i in range(1, PUFF_RAMP.size()):
+			if u <= float(PUFF_RAMP[i][0]):
+				var u0: float = PUFF_RAMP[i - 1][0]
+				a = lerpf(float(PUFF_RAMP[i - 1][1]), float(PUFF_RAMP[i][1]), (u - u0) / (float(PUFF_RAMP[i][0]) - u0))
+				break
+		spr.position = pf["p"]
+		spr.scale = Vector3.ONE * float(pf["s0"]) * grow
+		spr.modulate = Color(1.0, 0.99, 0.97).lerp(Color(0.84, 0.85, 0.88), u) * Color(1, 1, 1, a)
+		spr.visible = true
+	if any:
+		fx_until = t + 0.05  # (the 3D is drawn again while any is in the air)
+
+
+## A frame of the next car braking in (`b` 0..1 of its arrival): the smoke and bits come off its rear tyres
+## while it's slowing hard, and the marks stretch from where the brakes bit to under its tyres.
+func _brake_fx(c: Node3D, b: float) -> void:
+	var an: Dictionary = c.get_meta("anchors", {})
+	var dm := _dims(c)
+	var wheel: Vector3 = an.get("wheel", Vector3(dm.x * 0.3, 0.3, dm.z * 0.42))
+	var half_track: float = absf(wheel.z)
+	var fx: float = wheel.x
+	var rx: float = -wheel.x
+	var braking := b > 0.3 and b < 0.97
+	smoke_on = braking
+	grit.emitting = braking and b < 0.8
+	var rear := Vector3(c.position.x + rx, 0.05, 0.0)
+	smoke_at = rear
+	smoke_z = half_track
+	smoke_car = c
+	smoke_box = Vector3(dm.x * 0.5, dm.y * 0.92, dm.z * 0.5)
+	grit.position = rear
+	grit.emission_box_extents = Vector3(0.05, 0.02, half_track)
+	if braking:
+		fx_until = t + 2.1
+	if b <= 0.35:
+		skid_from = c.position.x
+		return
+	var k := 0
+	for side in [1.0, -1.0]:  # rear right, rear left
+		_skid(skids[k], skid_from + rx, c.position.x + rx, side * half_track)
+		k += 1
+	for side in [1.0, -1.0]:
+		_skid(skids[k], skid_from + fx, c.position.x + fx, side * half_track)
+		k += 1
+
+
+func _skid(mi: MeshInstance3D, x0: float, x1: float, z: float) -> void:
+	var len := maxf(x1 - x0, 0.01)
+	(mi.mesh as QuadMesh).size = Vector2(len, 0.22)
+	mi.position = Vector3((x0 + x1) * 0.5, 0.004, z)
+	mi.visible = true
+
+
+## Where the car being looked at is on the page, and which way it faces: its parking spot (through
+## whatever the parked cars are drawn under), or, for the car you drive, where it is right now.
+func _spot_now() -> Array:
+	if spot.get("live", false):
+		# (fully in, the picture doesn't depend on which way it's facing: the whole studio turns with it.
+		# Held still then, or the 3D was drawn again every frame for nothing as it drove its tricks)
+		if opening and p >= 1.0 and spot.has("held"):
+			return [g.pos, float(spot["held"])]
+		spot["held"] = float(g.heading)
+		return [g.pos, float(g.heading)]
+	var xf: Transform2D = gr.park.global_transform
+	return [xf * Vector2(spot["p"]), float(spot["ang"]) + xf.get_rotation()]
+
+
+## The two arrows, in white pencil either side of the car.
+func _arrows(n: Node2D, a: float) -> void:
+	if bought_t >= 0.0 and bought_t < 1.6:
+		return
+	var k: float = g.view.x / 720.0
+	for side in [-1, 1]:
+		var x: float = 36.0 * k if side < 0 else g.view.x - 36.0 * k
+		var tip := Vector2(x, arrow_y)
+		var back := Vector2(x - side * 18.0 * k, arrow_y)
+		sp._stroke(n, [back + Vector2(0, -26) * k, tip, back + Vector2(0, 26) * k], 3.0 * k, Color(CHALK, 0.85 * a), 3800 + side, 0.5)
+		hit["arrow%d" % side] = Rect2(Vector2(x - 50.0 * k, arrow_y - 60.0 * k), Vector2(100, 120) * k)
 
 
 # ---------------------------------------------------------------- input (screen points)
@@ -833,18 +1335,28 @@ func _lights() -> void:
 func press(at: Vector2) -> void:
 	if not opening or p < 0.9:
 		return
+	for side in [-1, 1]:  # the arrows: the car before, the car after
+		if (hit.get("arrow%d" % side, Rect2()) as Rect2).has_point(at):
+			switch_car(side)
+			return
 	if (hit.get("close", Rect2()) as Rect2).has_point(at):
 		gr.close()
 		return
+	if sw_to != "":
+		return  # (the ticket is the last car's until halfway: held now, it would buy or drive the next one)
 	if (hit.get("sig", Rect2()) as Rect2).has_point(at):
 		if gr.owns(id):
 			if bought_t >= 0.0 and bought_t < 1.6:
 				return  # (the stamp is still coming down)
 			if id != gr.current():
-				gr.drive_this(id)
+				signing = true  # (held to drive, as it was held to buy, with the same rising tone: the engine
+				if Game.sound_on:  # itself is heard once it starts, as the hold fills)
+					riser.play()
 			return
 		if gr.coins() >= int(Vehicles.PRICES[id]):
 			signing = true
+			if Game.sound_on:
+				riser.play()
 		else:
 			Sfx.reject()
 		return
@@ -866,6 +1378,8 @@ func drag(at: Vector2) -> void:
 
 
 func release() -> void:
+	if signing:
+		riser.stop()  # (let go before it filled: the tone stops with the pencil)
 	signing = false
 	drag_from = Vector2.INF
 
@@ -876,6 +1390,11 @@ func release() -> void:
 func _scr(w: Vector3) -> Vector2:
 	var vpx := Vector2(vp.size)
 	return cam.unproject_position(w) / vpx * g.view
+
+
+## Where one of the crowd stands: round the car's turntable, so they turn with it (and with the floor).
+func _crowd_at(cr: Dictionary) -> Vector3:
+	return car_root.global_transform * Vector3(cr["pos"])
 
 
 func _behind(w: Vector3) -> bool:
@@ -900,7 +1419,7 @@ func _draw_back(n: Node2D) -> void:
 	_dark(n, c + Vector2(0, -rad * 0.15), rad, a)
 	# the crowd behind the car
 	for cr in crowd:
-		if _behind(cr["pos"]):
+		if _behind(_crowd_at(cr)):
 			_person(n, cr, a)
 
 
@@ -929,7 +1448,7 @@ func _dark(n: Node2D, c: Vector2, rad: float, a: float) -> void:
 ## a camera to the eye, crouched for a low shot, arms crossed, hands in pockets, pointing, a drink, a cap,
 ## a hood. Drawn twice a hair apart, as a quick sketch is.
 func _person(n: Node2D, cr: Dictionary, a: float) -> void:
-	var w: Vector3 = cr["pos"]
+	var w: Vector3 = _crowd_at(cr)
 	var foot := _scr(w)
 	var head := _scr(w + Vector3(0, float(cr["h"]), 0))
 	var hgt := foot.y - head.y
@@ -1050,9 +1569,12 @@ func _draw_front(n: Node2D) -> void:
 		sp._stroke(n, [pts[0], pts[3]], 1.6, Color(CHALK, 0.22 * on * a), 3600, 1.2)
 		sp._stroke(n, [pts[1], pts[2]], 1.6, Color(CHALK, 0.22 * on * a), 3601, 1.2)
 	var ui := smoothstep(0.82, 1.0, p)
+	if sw_to != "":  # (changing car: the details fade out, and the next car's are written in)
+		ui *= smoothstep(0.1, 0.5, absf(sw_t - 0.5))
 	if ui <= 0.0:
 		return
 	_writing(n, ui)
+	_arrows(n, ui)
 
 
 ## The car's details, written on the page in white pencil.
@@ -1062,7 +1584,7 @@ func _writing(n: Node2D, a: float) -> void:
 	var scr: Font = fonts["script"]
 	var hand: Font = fonts["hand"]
 	var k := vs.x / 720.0  # (laid out for a 720-wide screen)
-	var wrote := clampf((t - OPEN_S * 0.8) / 1.2, 0.0, 1.0) if opening else 1.0  # written out, letter by letter
+	var wrote := clampf((t - write_from) / write_len, 0.0, 1.0) if opening else 1.0  # written out, letter by letter
 	var name := String(g.CARS[id]["name"])
 	_say(n, scr, name, Vector2(28 * k, top + 64 * k), int(72 * k), CHALK, a, int(wrote * 40.0))
 	sp._stroke(n, sp._wave(Vector2(30 * k, top + 80 * k), Vector2((40 + scr.get_string_size(name, HORIZONTAL_ALIGNMENT_LEFT, -1, int(72 * k)).x) * 1.0, top + 76 * k), 2.0 * k, 2.0), 2.4 * k, Color(CHALK, 0.85 * a), 3700)
@@ -1243,7 +1765,7 @@ func _price(n: Node2D, a: float, k: float) -> void:
 	var stub_c := Vector2((tk.position.x + cut) * 0.5, tk.get_center().y)
 	var mid := (cut + tk.end.x) * 0.5
 	# the ticket (the hold's hatching clears away after it's bought)
-	var fill := sig if not owned else (1.0 - smoothstep(0.5, 1.1, bt) if fresh else 0.0)
+	var fill := sig if not owned else maxf(sig, (1.0 - smoothstep(0.5, 1.1, bt)) if fresh else 0.0)
 	_ticket_part(n, tk, cut, true, Transform2D.IDENTITY, fill, a * dim, k)
 	_ticket_part(n, tk, cut, false, Transform2D.IDENTITY, fill, a * dim, k)
 	# the stub: the price (until the stamp lands on it), or a tick for the car you drive
@@ -1261,7 +1783,8 @@ func _price(n: Node2D, a: float, k: float) -> void:
 	if in_use:
 		_spaced(n, hf, "IN USE", Vector2(mid, tk.position.y + 74 * k), int(34 * k), 7.0 * k, Color(CHALK, a * 0.6), 99)
 	elif owned and not fresh:
-		_spaced(n, hf, "DRIVE  >", Vector2(mid, tk.position.y + 74 * k), int(40 * k), 9.0 * k, Color(CHALK, a), 99)
+		_spaced(n, hf, "DRIVE  >", Vector2(mid, tk.position.y + 64 * k), int(40 * k), 9.0 * k, Color(CHALK, a), 99)
+		_drive_sub(n, scr, mid, tk, k, a)
 	else:
 		var gone := smoothstep(0.55, 0.85, bt) if fresh else 0.0
 		if gone < 1.0:
@@ -1285,7 +1808,9 @@ func _price(n: Node2D, a: float, k: float) -> void:
 					icon(n, Vector2(sx + sw2 + 20 * k, tk.position.y + 89 * k), 26 * k, a * dim)
 		if fresh and bt > 0.75:  # DRIVE, written in letter by letter
 			var letters := int(clampf((bt - 0.75) / 0.45, 0.0, 1.0) * 8.0)
-			_spaced(n, hf, "DRIVE  >", Vector2(mid, tk.position.y + 74 * k), int(40 * k), 9.0 * k, Color(CHALK, a), letters)
+			_spaced(n, hf, "DRIVE  >", Vector2(mid, tk.position.y + 64 * k), int(40 * k), 9.0 * k, Color(CHALK, a), letters)
+			if bt > 1.25:
+				_drive_sub(n, scr, mid, tk, k, a * smoothstep(1.25, 1.6, bt))
 	# the stamp: big across the screen as it slams down, then down onto the stub
 	if fresh and bt < 1.6:
 		var hit_t := 0.1
@@ -1305,6 +1830,13 @@ func _price(n: Node2D, a: float, k: float) -> void:
 		var hw := scr.get_string_size("you have", HORIZONTAL_ALIGNMENT_LEFT, -1, int(26 * k)).x
 		icon(n, Vector2(tk.position.x + 6 * k + hw + 20 * k, y2 - 8 * k), 26 * k, a)
 		_say(n, hand, Vehicles.thousands(have), Vector2(tk.position.x + hw + 46 * k, y2), int(26 * k), Color(CHALK, 0.85), a, 99)
+
+
+## Under DRIVE, as under PURCHASE: how to use it.
+func _drive_sub(n: Node2D, scr: Font, mid: float, tk: Rect2, k: float, a: float) -> void:
+	var sub := "hold to drive"
+	var sw2 := scr.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, int(26 * k)).x
+	_say(n, scr, sub, Vector2(mid - sw2 * 0.5, tk.position.y + 98 * k), int(26 * k), Color(CHALK, 0.72), a, 99)
 
 
 ## Capitals with space between them, centred on `c` (baseline), the first `upto` letters.

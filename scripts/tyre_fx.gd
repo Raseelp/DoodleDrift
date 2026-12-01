@@ -90,6 +90,18 @@ func emit(delta: float, wheels: Array, vdir: float, speed: float, slip: float, t
 				"l": rng.randf_range(3.5, 8), "w": rng.randf_range(2, 3.4), "rot": rng.randf() * TAU, "vr": rng.randf_range(-14, 14), "col": col})
 
 
+## Two cars touching: rubber and grit thrown out from where they met, and a puff of smoke.
+func burst(at: Vector2, dir: Vector2, power: float) -> void:
+	for _n in int(5 * power) + 2:
+		var a := dir.angle() + rng.randf_range(-1.6, 1.6)
+		_push("smoke", {"p": at + Vector2(rng.randf_range(-6, 6), rng.randf_range(-6, 6)), "v": Vector2.from_angle(a) * rng.randf_range(15, 45),
+			"t": 0.0, "life": rng.randf_range(1.4, 2.4), "s0": rng.randf_range(12, 18), "s1": rng.randf_range(50, 80), "rot": rng.randf() * TAU,
+			"vr": rng.randf_range(-0.6, 0.6), "peak": 0.6})
+	for _n in int(16 * power) + 4:
+		var a := rng.randf() * TAU
+		_push("rubber", {"p": at, "v": Vector2.from_angle(a) * rng.randf_range(60, 240) * power, "t": 0.0, "life": rng.randf_range(4, 7), "r": rng.randf_range(0.8, 2.0)})
+
+
 func _rate(kind: String, per_sec: float, delta: float) -> int:
 	acc[kind] += per_sec * density * delta
 	var n := int(acc[kind])

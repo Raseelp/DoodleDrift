@@ -198,8 +198,8 @@ func update(delta: float) -> void:
 	if mode == "gone":
 		return
 	hint_t += delta
-	if mode == "swap":
-		garage.swap_step(delta)  # (it drives the cars itself)
+	if not garage.swap.is_empty():
+		garage.swap_step(delta)  # (it drives the cars itself; also once you've taken over, until you drive off)
 	else:
 		driver.step(delta)
 		_place_car(delta)
@@ -210,6 +210,7 @@ func update(delta: float) -> void:
 ## Hold: from wherever it is, the car heads for the start line on one sweeping line through the stats.
 func begin_exit(line: Vector2) -> void:
 	mode = "exit"
+	garage.end_swap()  # (taken over mid-swap: the run's drive out drives the car from here)
 	var p := driver.at(driver.s)
 	var d := Vector2.from_angle(driver.dir(driver.s))
 	var reach := clampf(p.distance_to(line) * 0.45, 90.0, 220.0)
@@ -218,7 +219,9 @@ func begin_exit(line: Vector2) -> void:
 	var c2 := line + Vector2(0, 150)
 	for i in 121:
 		path.append(p.bezier_interpolate(c1, c2, line, i / 120.0))
+	path = avoid_path(path, garage.obstacles(), 3, 3)  # (round the parked cars, not over them)
 	driver.set_path(path, false)
+	driver.extra_goal = driver.settle_goal()  # (part way through a spin: it carries on round, then settles)
 	driver.vmax = 250.0
 	driver.grip = 650.0  # throws it through the turn out of the meet sideways rather than braking for it
 	driver.end_speed = -1.0  # no lifting at the end: it reaches the line flat out and the run carries that on
@@ -226,6 +229,91 @@ func begin_exit(line: Vector2) -> void:
 	driver.spins = []
 	driver.stops = []
 	driver.hold = 0.0
+
+
+## A way bent round other cars: every point (but the first few, which keep the car's own direction, and the
+## last few, where it's headed) is pushed out of the cars' outlines and smoothed with its neighbours, over and
+## over, until the way curves round them in one easy line. Nothing turns at once: the car follows the curve,
+## and the tighter it is, the more the driver slows for it. `obst`: [centre, radius] circles (garage.obstacles).
+static func avoid_path(pts: PackedVector2Array, obst: Array, keep_start: int, keep_end: int, clear := 24.0) -> PackedVector2Array:
+	if obst.is_empty() or pts.size() < keep_start + keep_end + 3:
+		return pts
+	var p := pts.duplicate()
+	var n := p.size()
+	# a car it starts among (its own spot it's leaving, one it's touching) is driven out of, not swerved
+	# round: pushing the way out of it right at the car bent the way sharply, and the car whipped round
+	var live: Array = []
+	for o in obst:
+		if pts[0].distance_to(o[0]) >= float(o[1]) + 4.0:
+			live.append(o)
+	if live.is_empty():
+		return pts
+	# and near the car a point may move only as far as a turn no tighter than about 90 px round allows
+	var room := PackedFloat32Array()
+	room.resize(n)
+	var along := 0.0
+	for i in n:
+		if i > 0:
+			along += pts[i].distance_to(pts[i - 1])
+		room[i] = along * along / 180.0
+	# (each point looks only at the cars near it: every point against every car, 90 times over, took about
+	# 15 ms on a PC, a hitch on a phone right as the car takes off)
+	var near: Array = []
+	near.resize(n)
+	for i in n:
+		var mine: Array = []
+		for o in live:
+			if pts[i].distance_to(o[0]) < float(o[1]) + clear + 90.0:
+				mine.append(o)
+		near[i] = mine
+	for it in 90:
+		var shift := 0.0  # (how far any point moved this time round: once nothing moves, it's done)
+		for i in range(keep_start, n - keep_end):
+			var q := p[i]
+			for o in near[i]:
+				var c: Vector2 = o[0]
+				var need: float = float(o[1]) + clear
+				var dv := q - c
+				var l := dv.length()
+				if l < need:
+					var away := dv / l if l > 0.01 else (p[i + 1] - p[i - 1]).orthogonal().normalized()
+					q += away * (need - l) * 0.6
+			q = pts[i] + (q - pts[i]).limit_length(room[i])
+			shift = maxf(shift, q.distance_squared_to(p[i]))
+			p[i] = q
+		for i in range(keep_start, n - keep_end):  # smoothed with its neighbours: no kinks
+			var q := p[i].lerp((p[i - 1] + p[i + 1]) * 0.5, 0.5)
+			q = pts[i] + (q - pts[i]).limit_length(room[i])
+			shift = maxf(shift, q.distance_squared_to(p[i]))
+			p[i] = q
+		if shift < 0.0025 and it > 10:  # (under 0.05 px)
+			break
+	return p
+
+
+## Early in the run, while the car is still among the meet's cars: if it's about to run into one, it's eased
+## aside, its line bending round it, rather than driving over it (a soft push, never a jump).
+func steer_clear(delta: float) -> void:
+	var near: Array = garage.obstacles()
+	var me: Vector2 = g.pos
+	var push := Vector2.ZERO
+	for o in near:
+		var c: Vector2 = o[0]
+		var need: float = float(o[1]) + 22.0
+		var dv := me - c
+		var l := dv.length()
+		if l < need and l > 0.01:
+			push += dv / l * (need - l)
+	if push == Vector2.ZERO:
+		return
+	var k := minf(1.0, delta * 10.0)
+	g.pos += push * k
+	var away := push.normalized()
+	var along := Vector2.from_angle(g.vdir)
+	if along.dot(away) < 0.0:  # heading into it: the travel bends round, a little each frame
+		var tangent := along - away * along.dot(away)
+		if tangent.length() > 0.01:
+			g.vdir = lerp_angle(g.vdir, tangent.angle(), minf(1.0, delta * 4.0))
 
 
 ## Whether the player can take over: the car has turned out of the donuts and is pointing at the road.
@@ -238,6 +326,9 @@ func can_take_over(line: Vector2) -> bool:
 
 ## After the run has started: the drone that was filming flies back to the pit and hovers there.
 func after(delta: float) -> void:
+	garage.parking_step(delta)
+	if g.pos.distance_to(pad) < 600.0:
+		steer_clear(delta)
 	var home := pad + Vector2(90, -110)
 	if drone.distance_to(home) < 0.5:
 		return
@@ -250,6 +341,8 @@ func drive_exit(delta: float) -> bool:
 	hint_t += delta
 	driver.step(delta)
 	_place_car(delta)
+	garage.parking_step(delta)  # (an old car still parking itself)
+	garage.contacts()
 	return driver.s >= driver.total - 0.5
 
 
@@ -472,6 +565,8 @@ class Driver:
 	var slip := 0.0
 	var slip_v := 0.0
 	var extra := 0.0  # the body's own turn on top of the slide (spins, the moonwalk)
+	var extra_v := 0.0  # how fast that turn is going (rad/s): carried on when it's broken off, never stopped dead
+	var extra_goal := 0.0  # on an open path: the whole turn it settles on
 	var spins: Array = []  # [from, to, turn]
 	var stops: Array = []  # [at, seconds]
 	var hold := 0.0  # seconds left standing at a stop
@@ -546,6 +641,7 @@ class Driver:
 			hold -= delta
 			v = 0.0
 			burnout = true
+			extra_v = 0.0
 			if hold <= 0.0:  # let go: it launches, the tail kicking out as the tyres bite
 				launch = 0.9
 				slip_v += 2.4 if randf() < 0.5 else -2.4
@@ -582,9 +678,21 @@ class Driver:
 		slip_v += ((want - slip) * 24.0 - slip_v * 7.0) * delta
 		slip += slip_v * delta
 		if closed:
-			extra = _turn_at(s)
-		else:  # out on the run to the line: settle on the nearest whole turn
-			extra += (roundf(extra / TAU) * TAU - extra) * (1.0 - exp(-delta * 5.0))
+			var e := _turn_at(s)
+			extra_v = wrapf(e - extra, -PI, PI) / maxf(delta, 0.0001)  # (wrapped: a new lap starts the turn over)
+			extra = e
+		else:  # off the loop: it settles on a whole turn, carrying on as it was turning (a spring, no snap)
+			extra_v += ((extra_goal - extra) * 30.0 - extra_v * 11.0) * delta
+			extra += extra_v * delta
+
+	## The whole turn to settle on when it leaves the loop: the next one the way it's turning, if it's in a
+	## spin (turning back from part way round looked like a snap), else the nearest.
+	func settle_goal() -> float:
+		if extra_v > 0.5:
+			return ceilf(extra / TAU - 0.02) * TAU
+		if extra_v < -0.5:
+			return floorf(extra / TAU + 0.02) * TAU
+		return roundf(extra / TAU) * TAU
 
 
 # ---------------------------------------------------------------- input
@@ -604,7 +712,7 @@ func tap(wp: Vector2) -> bool:
 		garage.tap_look(wp)
 		return true  # while a note is open, nothing starts a run
 	if mode == "swap":
-		return true  # (nor while the cars change places)
+		return false  # (a hold now takes the new car straight away: drift.gd, garage.hurry)
 	if mode != "settings":
 		return false
 	for h in hits:
@@ -1175,7 +1283,7 @@ func _make_shade() -> void:
 			for l in lights:
 				lit = maxf(lit, 1.0 - smoothstep(20.0, 120.0, wp.distance_to(l)))
 			var edge := smoothstep(0.0, 40.0, wp.y - y0) * smoothstep(0.0, 40.0, y0 + h - wp.y) * smoothstep(0.0, 30.0, wp.x - x0) * smoothstep(0.0, 30.0, x0 + w - wp.x)
-			img.set_pixel(x, y, Color(0.14, 0.14, 0.2, 0.2 * (1.0 - lit * 0.9) * edge))
+			img.set_pixel(x, y, Color(0.14, 0.14, 0.2, 0.11 * (1.0 - lit * 0.9) * edge))  # (light: heavier sat apart from the page)
 	shade_tex = ImageTexture.create_from_image(img)
 
 

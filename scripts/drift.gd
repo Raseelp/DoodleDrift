@@ -147,6 +147,14 @@ const SOUNDS := {
 	"stamp": ["res://sounds/stamp.wav"],  # made for the game (sounds/CREDITS.txt)
 	"combo": ["res://sounds/combo_up.wav"],
 	"clip": ["res://sounds/clip.wav"],
+	# the garage: real recordings (BigSoundBank, CC0; cut for the game by tools/real_sounds.py)
+	"studio_in": ["res://sounds/studio_in.ogg"],
+	"studio_out": ["res://sounds/studio_out.ogg"],
+	"swoosh": ["res://sounds/swoosh.ogg"],
+	"screech": ["res://sounds/screech.ogg"],
+	"cash": ["res://sounds/cash.ogg"],
+	"cheer": ["res://sounds/cheer.ogg"],
+	"shutter": ["res://sounds/shutter.ogg"],
 }
 ## Background music (music/CREDITS.txt). The dev setting picks one, shuffles them, or turns it off.
 const TRACKS := {
@@ -165,10 +173,17 @@ const MUSIC_CHOICES := {
 	"the_rush": {"name": "The Rush (electronic)"},
 	"midnight_cruiser": {"name": "Midnight Cruiser (groove)"},
 }
-## Engine sounds (dev setting while choosing by ear). Each layer is a looped real recording and the rpm it
-## was recorded at; several layers cross-fade as the revs climb. "bov": the turbo's blow-off on a change up.
+## Engine sounds, each car its own (rendered with Engine Simulator from an engine like its real one:
+## tools/engines). Loops at full throttle (on_<rpm>) and with the throttle shut (off_<rpm>), at each of these
+## revs; they cross-fade as the revs climb, and between on and off as the throttle lifts for a change.
+## "generic" is the old single loop, for a car without its own.
 const ENGINES := {
-	"generic": {"name": "Generic", "bov": false, "layers": [["res://sounds/engine_generic/loop_5.ogg", 3000.0]]},
+	"evo": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 7000, 7500]},  # 4G63T: 2.0 turbo four
+	"s14": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 7000]},  # SR20DET: 2.0 turbo four
+	"r34": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000]},  # RB26DETT: 2.6 twin turbo six
+	"supra": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6800]},  # 2JZ-GTE: 3.0 sequential twin turbo six
+	"polestar": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500]},  # 2.0 turbo four with an electric motor's whine
+	"generic": {"layers": [["res://sounds/engine_generic/loop_5.ogg", 3000.0]]},
 }
 ## The road's ink, per drawing style: texture, colour, width, chance a stroke is gone over again, chance of
 ## a hand smudge. 0 pencil, 1 blue ballpoint, 2 black marker, 3 soft 4B pencil, 4 pencil with centre dashes.
@@ -185,6 +200,9 @@ const MARK_POINTS := 28  # a skid or tear being drawn is handed to a still node 
 static var model_cache := {}
 static var page_tex := {}  # page and stroke textures, the hand font
 static var car_len_px := {}
+const SHEET_TILT_COS := 0.8660254  # the cars' pictures are drawn from 30 degrees off overhead (tools/render_cars.gd)
+var car_spec: Dictionary = {}  # the driven car's real measures (vehicles.gd SPECS), for where its tyres are
+var car_fade := 1.0  # the car's picture, faded while the garage's close look has it (garage.gd)
 
 var rng := RandomNumberGenerator.new()
 var view := Vector2.ZERO
@@ -194,6 +212,7 @@ var start_home := false  # set before adding: begin parked at the start line, th
 var start_page: StartPage
 var no_road: Array = []  # world rects the road must not run through (the start page's gear and settings)
 var hold_lock := false  # the start hold is being ignored (see _input_side)
+var carry_hold := false  # a finger still down from holding DRIVE in the garage: it counts as a hold to start
 var home_hold := 0.0  # how long a side has been held on the start page (a short hold starts the run)
 const HOLD_TO_START := 0.25
 var pause_btn: Button
@@ -358,11 +377,23 @@ var shots: Array[AudioStreamPlayer] = []  # a few players for one-off sounds
 var shot_i := 0
 var snd := {}
 var rip_t := -9.0
-var engine_layers: Array = []  # [player, rpm it was recorded at]
+var engine_layers: Array = []  # [full throttle player, throttle shut player (or null), rpm it was recorded at]
+var engine_top := 7800.0  # the car's own top revs, that the game's revs (1000 to 7800) are spread over
 var engine_bov := false
 var gear := 1
 var rpm := IDLE_RPM
 var shift_t := -9.0
+var engine_id := ""  # whose engine is loaded (reloading the same one would restart its loops)
+## DRIVE held in the close look: from the moment it fills, the car's engine (here, not the close look's own)
+## blips and holds its revs ready to launch, through the camera flying back, until the car pulls away; then
+## the revs ease down into the car's own as it gets going.
+var launch_t := -1.0  # seconds since DRIVE filled, while it waits to pull away (-1: not waiting)
+var launch_go := -1.0  # seconds since it pulled away, while the held revs hand over (-1: done)
+const LAUNCH_RPM := 4300.0
+const START_CATCH := 0.75  # in the car's start sound, when the engine catches (tools/engines/install_starts.py)
+var starter: AudioStreamPlayer  # the car's engine starting: the starter cranking, then it catching
+var drive_carry := false  # DRIVE filled and still held: that finger steers once the run is yours
+var fingers := {}  # every finger down and where (x), even one the page took (the DRIVE button)
 
 
 func _ready() -> void:
@@ -378,6 +409,7 @@ func _ready() -> void:
 	var car_id := String(cfg.get_value("dev", "car", "evo"))
 	var car: Dictionary = CARS.get(car_id, CARS["evo"])
 	hd = Vehicles.handling(car_id if CARS.has(car_id) else "evo")
+	car_spec = Vehicles.SPECS.get(car_id, Vehicles.SPECS["evo"])
 	var pap: Dictionary = PAPERS.get(String(cfg.get_value("dev", "paper", "white")), PAPERS["white"])
 	var jump: Dictionary = JUMPS.get(String(cfg.get_value("dev", "jump", "off")), JUMPS["off"])
 	if jump.has("district"):
@@ -1509,10 +1541,19 @@ func _process(delta: float) -> void:
 	match state:
 		"home":
 			start_page.update(delta)
+			if _input_side() != 0 and start_page.mode == "swap" and overlay == null:
+				start_page.garage.hurry()  # held during a swap: the new car is yours at once
 			home_hold = home_hold + delta if _input_side() != 0 and start_page.mode == "home" and overlay == null else 0.0
+			if home_hold > 0.0 and launch_t >= 0.0:
+				home_hold = HOLD_TO_START  # (DRIVE still held from the close look: it pulls away at once, no wait)
+			elif launch_t >= START_CATCH + 0.3 and not carry_hold and touches.is_empty() and overlay == null:
+				_launch_end()  # (let go before it pulled away: the revs fall away)
+				drive_carry = false
 			if home_hold >= HOLD_TO_START:  # held a side: the car breaks off its tricks for the start line
 				state = "intro"
 				start_page.begin_exit(road[2])
+				_launch_end()
+				launch_go = 0.0  # (pulling away: the engine revs up and eases into the car's own, no tyre chirp)
 		"intro":
 			_intro(delta)
 		"play":
@@ -1561,6 +1602,8 @@ func _input_side() -> int:
 		t += 1
 	for id in touches:
 		t += -1 if float(touches[id]) < view.x * 0.5 else 1
+	if carry_hold and touches.is_empty():
+		t += 1
 	if hold_lock:  # the hold that started the run is not steering: ignored until it is let go
 		if t != 0:
 			return 0
@@ -1572,11 +1615,16 @@ func _unhandled_input(event: InputEvent) -> void:
 	var page := state == "home" and start_page != null
 	if event is InputEventScreenTouch:
 		if event.pressed:
+			fingers[event.index] = event.position.x
+		else:
+			fingers.erase(event.index)
+		if event.pressed:
 			if page and start_page.tap(get_viewport().get_canvas_transform().affine_inverse() * event.position):
 				return  # the gear or a setting: not a hold to start
 			touches[event.index] = event.position.x
 		else:
 			touches.erase(event.index)
+			carry_hold = false
 			if page:
 				start_page.release()
 	elif event is InputEventScreenDrag:
@@ -1584,6 +1632,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			start_page.drag(get_viewport().get_canvas_transform().affine_inverse() * event.position)
 		if touches.has(event.index):
 			touches[event.index] = event.position.x
+		if fingers.has(event.index):
+			fingers[event.index] = event.position.x
 
 
 func _notification(what: int) -> void:
@@ -1592,6 +1642,8 @@ func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED]:
 		if state == "home" and start_page != null:
 			start_page.release()  # (a hold on the garage's stub ends when the app is left)
+		carry_hold = false  # (a finger held from DRIVE: its lift may never arrive once the app is left)
+		fingers.clear()
 		_bank_coins()
 		if state == "play" and overlay == null:
 			_pause(true)
@@ -1692,7 +1744,9 @@ func apply_dev(key: String, value: Variant) -> void:
 		"car":
 			var car: Dictionary = CARS.get(String(value), CARS["evo"])
 			hd = Vehicles.handling(String(value) if CARS.has(String(value)) else "evo")
+			car_spec = Vehicles.SPECS.get(String(value), Vehicles.SPECS["evo"])
 			car_tex = load(car["sheet"])
+			_load_engine(String(value) if CARS.has(String(value)) else "evo")
 			car_px = int(car["px"])
 			if not car_len_px.has(car["sheet"]):
 				car_len_px[car["sheet"]] = _painted_width(car_tex.get_image(), car_px)
@@ -1811,12 +1865,22 @@ func _jolt() -> float:
 
 # ---------------------------------------------------------------- the paper
 
+## Where the tyres touch the page (rear right, rear left, front right, front left): from the car's own
+## measures, and seen as its picture is, from 30 degrees off overhead (the ground squeezed to cos 30 up and
+## down the screen), so the marks run right under the tyres drawn, whichever way it faces.
 func _wheels() -> Array:
+	var m: float = hd["CAR_LEN"] / float(car_spec.get("len", 4.5))  # (page units per metre)
+	var tr: float = float(car_spec.get("tr", 0.73)) * m
+	var fa: float = float(car_spec.get("fa", 1.27)) * m
+	var ra: float = float(car_spec.get("ra", -1.31)) * m
 	var f := Vector2.from_angle(heading)
 	var r := f.orthogonal()
-	var back: Vector2 = pos - f * hd["CAR_LEN"] * 0.32
-	var front: Vector2 = pos + f * hd["CAR_LEN"] * 0.3
-	return [back + r * 13.0, back - r * 13.0, front + r * 13.0, front - r * 13.0]
+	var out := []
+	for o in [f * ra + r * tr, f * ra - r * tr, f * fa + r * tr, f * fa - r * tr]:
+		var v: Vector2 = (o as Vector2).rotated(-cam_rot)
+		v.y *= SHEET_TILT_COS
+		out.append(pos + v.rotated(cam_rot))
+	return out
 
 
 ## Graphite skids whenever it slides; past a hard slide the tyres start ripping the paper itself.
@@ -1864,7 +1928,7 @@ func _marks() -> void:
 				t["w"] = ww
 				if clock - rip_t > 0.3:  # the paper keeps tearing: a fresh rip every so often
 					rip_t = clock
-					_play("rip", -9.0, rng.randf_range(0.82, 0.9))  # low and steady: a higher pitch screeched
+					_play("rip", -13.0, rng.randf_range(0.82, 0.9))  # low and steady: a higher pitch screeched
 				if rng.randf() < 0.6:  # torn bits of paper kick up
 					flakes.append({"p": w, "v": Vector2.from_angle(vdir + PI + rng.randf_range(-1.0, 1.0)) * rng.randf_range(40, 120), "t": clock, "a": rng.randf() * TAU, "s": rng.randf_range(2.5, 5.0)})
 				if tp.size() >= MARK_POINTS:  # carry on seamlessly in a fresh piece
@@ -1943,18 +2007,63 @@ func _sound_setup() -> void:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		shots.append(p)
-	var eng: Dictionary = ENGINES.get(String(_load().get_value("dev", "engine", "generic")), ENGINES["generic"])
-	engine_bov = eng["bov"]
-	for layer in eng["layers"]:
-		var p := AudioStreamPlayer.new()
-		var st: AudioStreamOggVorbis = (load(layer[0]) as AudioStreamOggVorbis).duplicate()
-		st.loop = true
-		p.stream = st
-		p.volume_db = -80.0
-		add_child(p)
-		p.play()
-		engine_layers.append([p, float(layer[1])])
+	_load_engine(String(_load().get_value("dev", "car", "evo")))
 	_radio()
+
+
+## The engine sound for a car: its own loops (players only play while they're heard: see _engine).
+## DRIVE has filled in the close look: that car's engine takes over here, blipping and holding its revs.
+func launch(car_id: String) -> void:
+	_load_engine(car_id)
+	if starter == null:
+		starter = AudioStreamPlayer.new()
+		add_child(starter)
+	var start := "res://sounds/engines/%s/start.wav" % car_id
+	if Game.sound_on and ResourceLoader.exists(start):  # (a car without one: its engine just comes in)
+		starter.stream = load(start)
+		starter.volume_db = -6.0
+		starter.play()
+	drive_carry = true
+	launch_t = 0.0
+	launch_go = -1.0
+	shift_t = -9.0  # (on the throttle)
+
+
+func _launch_end() -> void:
+	if launch_t >= 0.0:
+		launch_t = -1.0
+		launch_go = 0.0
+
+
+func _load_engine(car_id: String) -> void:
+	if car_id == engine_id and not engine_layers.is_empty():
+		return  # (already this car's: its loops play on without a break)
+	engine_id = car_id
+	for l in engine_layers:
+		for k in 2:
+			if l[k] != null:
+				(l[k] as Node).queue_free()
+	engine_layers.clear()
+	var eng: Dictionary = ENGINES.get(car_id, ENGINES["generic"])
+	if eng.has("rpm"):
+		for r in eng["rpm"]:
+			var on := AudioStreamPlayer.new()
+			on.stream = load("res://sounds/engines/%s/on_%d.wav" % [car_id, r])
+			add_child(on)
+			var off := AudioStreamPlayer.new()
+			off.stream = load("res://sounds/engines/%s/off_%d.wav" % [car_id, r])
+			add_child(off)
+			engine_layers.append([on, off, float(r)])
+		engine_top = float(eng["rpm"][eng["rpm"].size() - 1])
+	else:
+		for layer in eng["layers"]:
+			var p := AudioStreamPlayer.new()
+			var st: AudioStreamOggVorbis = (load(layer[0]) as AudioStreamOggVorbis).duplicate()
+			st.loop = true
+			p.stream = st
+			add_child(p)
+			engine_layers.append([p, null, float(layer[1])])
+		engine_top = 7800.0
 
 
 ## The music is a session-long radio (radio.gd) on the root, so it carries on across runs.
@@ -1996,14 +2105,14 @@ func _squeal(delta: float) -> void:
 	# The scrub: tyres just starting to slide, a rubbery skid; it steps back as the squeal takes over.
 	var sw := smoothstep(0.06, 0.3, slip) * (1.0 - 0.6 * smoothstep(0.4, 0.9, slip)) * spd if on and USE_SCRUB else 0.0
 	scrub_vol = move_toward(scrub_vol, sw, delta * 4.0)
-	scrub.volume_db = linear_to_db(maxf(scrub_vol, 0.0001)) - 10.0
+	scrub.volume_db = linear_to_db(maxf(scrub_vol, 0.0001)) - 15.0
 	scrub.pitch_scale = 0.9 + 0.15 * clampf(speed / hd["SPEED"], 0.0, 1.0) + w
 	# The squeal: a real drift. It comes in at the pace of the slide and tails off slower as grip returns.
 	var want := smoothstep(0.15, 0.9, slip) * spd if on else 0.0  # the original squeal, at the quieter level
 	if state == "home":
 		want *= 0.5  # the tricks at the meet, a little further off
 	squeal_vol = move_toward(squeal_vol, want, delta * 3.0)
-	squeal.volume_db = linear_to_db(maxf(squeal_vol, 0.0001)) - 11.0
+	squeal.volume_db = linear_to_db(maxf(squeal_vol, 0.0001)) - 16.0
 	squeal.pitch_scale = 0.85 + 0.3 * clampf(slip / 1.2, 0.0, 1.0)
 	# The chirp: the moment the tyres let go, a short bark from a random bit of the recording.
 	if USE_CHIRP and on and chirp_slip < 0.28 and slip >= 0.28 and speed > 100.0 and clock - chirp_t > 0.8:
@@ -2014,7 +2123,7 @@ func _squeal(delta: float) -> void:
 	chirp_slip = slip
 	if chirp_left > 0.0:
 		chirp_left -= delta
-		chirp.volume_db = linear_to_db(maxf(chirp_left / CHIRP_LEN, 0.0001)) - 13.0
+		chirp.volume_db = linear_to_db(maxf(chirp_left / CHIRP_LEN, 0.0001)) - 18.0
 		if chirp_left <= 0.0:
 			chirp.stop()
 
@@ -2043,29 +2152,59 @@ func _engine(delta: float) -> void:
 	else:
 		want = IDLE_RPM * 1.2  # crashed: off the throttle, settling to idle
 	want = minf(want, 7800.0)
+	if launch_t >= 0.0:  # the starter cranks (its own sound), it catches: a blip, then held ready to launch
+		launch_t += delta
+		var lt := launch_t - START_CATCH
+		want = IDLE_RPM if lt < 0.0 else maxf(want, LAUNCH_RPM + 1900.0 * exp(-pow((lt - 0.18) / 0.12, 2.0)))
+	elif launch_go >= 0.0:  # pulling away: the held revs ease into the car's own
+		launch_go += delta
+		var k := 1.0 - smoothstep(0.0, 1.0, launch_go)
+		want = maxf(want, LAUNCH_RPM * k)
+		if k <= 0.0:
+			launch_go = -1.0
 	rpm += (want - rpm) * (1.0 - exp(-delta * 9.0))
 	var lift := smoothstep(0.0, 0.18, clock - shift_t)  # throttle lifts for the change, then back on
 	var load_k := 1.0 if _driving() else (0.6 if state == "home" else 0.5)
 	if state == "home" and start_page != null and start_page.mode == "look":
 		load_k *= 0.25  # (the trick car goes quiet while you look at a car close up: its own engine revs)
+	if launch_t >= 0.0 or launch_go >= 0.0:
+		load_k = 1.0  # (the car you're about to drive: full voice, from the close look to the line)
 	var vol := (0.55 + 0.45 * clampf((rpm - IDLE_RPM) / (SHIFT_RPM - IDLE_RPM), 0.0, 1.0)) * lerpf(0.55, 1.0, lift) * load_k
+	if launch_t >= 0.0:
+		vol *= smoothstep(0.0, 0.12, launch_t - START_CATCH)  # (silent while the starter cranks: it comes in as it catches)
 	if not Game.sound_on:
 		vol = 0.0
-	# Each layer plays nearest the revs it was recorded at, fading into its neighbours.
+	# The car's own revs: the game's 1000 to 7800 spread over its range (the R34 screams higher than the 2JZ).
+	var er := 1000.0 + (rpm - 1000.0) * (engine_top - 1000.0) / 6800.0
+	# On the throttle, or off it (lifting for a change, crashed): its full-throttle and throttle-shut loops
+	var on_k := lift if (_driving() or state == "home") else 0.0
+	# Each layer plays nearest the revs it was recorded at, fading into its neighbours (equal power); only the
+	# ones heard are playing (two at most at any revs, each on and off).
 	var n := engine_layers.size()
 	for k in n:
-		var p: AudioStreamPlayer = engine_layers[k][0]
-		var base: float = engine_layers[k][1]
+		var base: float = engine_layers[k][2]
 		var w := 1.0
 		if n > 1:
-			var below: float = engine_layers[k - 1][1] if k > 0 else -INF
-			var above: float = engine_layers[k + 1][1] if k < n - 1 else INF
-			if rpm < base and k > 0:
-				w = clampf((rpm - below) / (base - below), 0.0, 1.0)
-			elif rpm > base and k < n - 1:
-				w = clampf((above - rpm) / (above - base), 0.0, 1.0)
-		p.volume_db = linear_to_db(maxf(vol * sqrt(w), 0.0001)) - 10.0  # equal-power fade
-		p.pitch_scale = clampf(rpm / base, 0.35, 3.0)
+			var below: float = engine_layers[k - 1][2] if k > 0 else -INF
+			var above: float = engine_layers[k + 1][2] if k < n - 1 else INF
+			if er < base and k > 0:
+				w = clampf((er - below) / (base - below), 0.0, 1.0)
+			elif er > base and k < n - 1:
+				w = clampf((above - er) / (above - base), 0.0, 1.0)
+		for side in 2:
+			var p: AudioStreamPlayer = engine_layers[k][side]
+			if p == null:
+				continue
+			var t_k: float = (on_k if side == 0 else 1.0 - on_k) if engine_layers[k][1] != null else 1.0
+			var g := vol * sqrt(w) * sqrt(t_k)
+			if g < 0.003:
+				if p.playing:
+					p.stop()
+				continue
+			if not p.playing:
+				p.play(randf() * p.stream.get_length())  # (layers never start in step: no phasing)
+			p.volume_db = linear_to_db(g) - 10.0
+			p.pitch_scale = clampf(er / base, 0.5, 2.0)
 
 
 # ---------------------------------------------------------------- scoring and hits
@@ -2247,6 +2386,12 @@ func _intro(delta: float) -> void:
 		state = "play"
 		slip_v = start_page.driver.slip_v
 		hold_lock = true  # still holding from the start: no drift (and no scrub) until that hold is let go
+		if drive_carry and carry_hold:  # (but DRIVE held all the way from the close look: that finger steers now,
+			for i in fingers:  # as any hold in the run does; it was never a hold on the page)
+				touches[i] = fingers[i]
+			carry_hold = false
+			hold_lock = false
+		drive_carry = false
 		prev_y = pos.y
 		pause_btn.visible = true
 		start_page.leave()
@@ -2471,9 +2616,9 @@ func _draw_top(n: Node2D) -> void:
 	var up := clampf(car_z - _ground(pos), 0.0, 30.0) if airborne else 0.0  # off the ground over a crest (never more than a hop)
 	var sz := Vector2.ONE * car_px * car_scale * (1.0 - 0.07 * _jolt()) * depth.scale_for(up * 3.0)
 	n.draw_set_transform(pos + Vector2(-6, 8).rotated(cam_rot) + Vector2(0.55, 0.8) * up * 2.5, rest)
-	n.draw_texture_rect_region(car_tex, Rect2(-sz * 0.5, sz), src, Color(0.1, 0.08, 0.05, 0.28 / (1.0 + up * 0.05)))
+	n.draw_texture_rect_region(car_tex, Rect2(-sz * 0.5, sz), src, Color(0.1, 0.08, 0.05, 0.28 / (1.0 + up * 0.05) * car_fade))
 	n.draw_set_transform(pos, rest)
-	n.draw_texture_rect_region(car_tex, Rect2(-sz * 0.5, sz), src)
+	n.draw_texture_rect_region(car_tex, Rect2(-sz * 0.5, sz), src, Color(1, 1, 1, car_fade))
 	n.draw_set_transform(Vector2.ZERO)
 	var font: Font = Game.title_font
 	for w in words:

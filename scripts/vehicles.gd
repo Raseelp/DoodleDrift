@@ -7,12 +7,14 @@ extends RefCounted
 
 ## mass kg, power hp, drive ("rwd", "awd", "fwd"; "awd_r" = rear-biased all-wheel), length / width /
 ## wheelbase m, top speed km/h, 0-100 km/h s, share of the weight on the front axle.
+## Measured from each car's own model (where its tyres touch the ground), for its tyre marks: "tr" the
+## tyres' centre lines either side of the middle, "fa" / "ra" the front and rear axles from the centre, m.
 const SPECS := {
-	"evo": {"mass": 1420.0, "hp": 280.0, "drive": "awd", "len": 4.50, "wid": 1.81, "wb": 2.65, "top": 250.0, "t100": 5.0, "front": 0.60},
-	"s14": {"mass": 1240.0, "hp": 300.0, "drive": "rwd", "len": 4.50, "wid": 1.73, "wb": 2.525, "top": 245.0, "t100": 5.2, "front": 0.55},
-	"r34": {"mass": 1560.0, "hp": 330.0, "drive": "awd_r", "len": 4.60, "wid": 1.785, "wb": 2.665, "top": 250.0, "t100": 4.9, "front": 0.56},
-	"supra": {"mass": 1570.0, "hp": 320.0, "drive": "rwd", "len": 4.52, "wid": 1.81, "wb": 2.55, "top": 250.0, "t100": 4.6, "front": 0.53},
-	"polestar": {"mass": 2350.0, "hp": 600.0, "drive": "awd", "len": 4.585, "wid": 1.958, "wb": 2.742, "top": 250.0, "t100": 4.2, "front": 0.50},
+	"evo": {"mass": 1420.0, "hp": 280.0, "drive": "awd", "len": 4.50, "wid": 1.81, "wb": 2.65, "top": 250.0, "t100": 5.0, "front": 0.60, "tr": 0.734, "fa": 1.269, "ra": -1.308},
+	"s14": {"mass": 1240.0, "hp": 300.0, "drive": "rwd", "len": 4.50, "wid": 1.73, "wb": 2.525, "top": 245.0, "t100": 5.2, "front": 0.55, "tr": 0.853, "fa": 1.335, "ra": -1.292},
+	"r34": {"mass": 1560.0, "hp": 330.0, "drive": "awd_r", "len": 4.60, "wid": 1.785, "wb": 2.665, "top": 250.0, "t100": 4.9, "front": 0.56, "tr": 0.747, "fa": 1.326, "ra": -1.301},
+	"supra": {"mass": 1570.0, "hp": 320.0, "drive": "rwd", "len": 4.52, "wid": 1.81, "wb": 2.55, "top": 250.0, "t100": 4.6, "front": 0.53, "tr": 0.851, "fa": 1.297, "ra": -1.261},
+	"polestar": {"mass": 2350.0, "hp": 600.0, "drive": "awd", "len": 4.585, "wid": 1.958, "wb": 2.742, "top": 250.0, "t100": 4.2, "front": 0.50, "tr": 0.918, "fa": 1.319, "ra": -1.153},
 }
 
 ## The garage: what each costs in confetti (placeholders until the gameplay plan sets them) and how it is
