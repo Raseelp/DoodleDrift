@@ -1746,7 +1746,7 @@ func _sea(la: float, lb: float, fade: float, side_override := 0.0) -> void:
 		taper.append_array(back)
 		if Geometry2D.is_polygon_clockwise(taper):
 			taper.reverse()  # (the outline the cuts below expect: not a hole)
-		outer = [taper] if not Geometry2D.triangulate_polygon(taper).is_empty() else []
+		outer.assign([taper] if not Geometry2D.triangulate_polygon(taper).is_empty() else [])
 	var reach_box := Rect2(own[0], Vector2.ZERO)
 	for q in own:
 		reach_box = reach_box.expand(q)
