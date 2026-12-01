@@ -11,6 +11,7 @@ extends Node
 ## any other tap back.
 
 const DrawNode = preload("res://scripts/draw_node.gd")
+const Garage = preload("res://scripts/garage.gd")
 const PENCIL := Color(0.19, 0.19, 0.24, 0.88)
 const SOFT := Color(0.19, 0.19, 0.24, 0.45)
 const RED := Color(0.78, 0.2, 0.17, 0.9)
@@ -22,6 +23,7 @@ const M := 76.0 / 4.5  # one metre: the Evo is 76 long
 const START_Y := 40.0  # the start line
 const PAGE_W := 700.0  # how much of the page the home camera shows across
 const STATS_Y := 105.0  # the stats block, just below the start line
+const STATS_RECT := Rect2(-PAGE_W * 0.5, STATS_Y - 40.0, PAGE_W, 180.0)  # (their own picture)
 const MEET_TOP := 238.0  # the meet, below the stats, down to the title
 const MEET_MIN := 380.0  # the meet needs this much height; a short screen moves the road up instead
 const LOBE := 62.0  # the radius of each donut / figure-of-eight loop
@@ -29,21 +31,23 @@ const LOBE_X := 120.0
 const GEAR_R := 30.0
 const PANEL_W := 255.0  # the settings, written to the right of the page, beside the gear
 const ROW := 64.0  # a settings row (about 48 dp to tap on a phone at the settings zoom)
-const MAX_MARKS := 2600  # trick marks kept per tyre; past that the oldest wear away
+const MAX_MARKS := 700  # trick marks kept per tyre (about two laps); past that the oldest wear away
+const MARK_FADE := 350.0  # the oldest this many points of a tyre's marks fade in, so they wear away softly
+const MARK_TONE := 0.6  # the trick marks a little lighter than the run's skids (the drawn rings under them stay)
 
 ## Set when the page is drawn again after a change in the settings, so the new page starts where the old
 ## one was looking (the settings) and pans home: no visible jump.
 static var reopen_from_settings := false
 
 var g: Node  # drift.gd
-var art: Node2D  # everything still: drawn once, into `bake` (an image), so it costs nothing per frame
-var bake: SubViewport
+var stats_shown: Sprite2D  # the car's name and stats, drawn once into their own small image (they change with the car)
 var art_rect := Rect2()
 var art_scale := 1.5  # image pixels per world unit: the screen's own, so it is as sharp on every phone
 var shown: Sprite2D
 ## Finished images of the still drawing, kept between visits to the start page: it is only drawn again when
 ## something on it changes (the car, the best run, the screen's shape).
 static var baked := {}
+static var baked_stats := {}
 var trick_marks: Node2D  # the chosen car's fresh tyre marks
 var crowd: Node2D  # the people (they turn to watch)
 var shade: Node2D  # night
@@ -51,7 +55,8 @@ var hint: Node2D  # the "hold" handwriting
 var panel: Node2D  # the settings
 var sky: Node2D  # the drone, above everything
 var hint_t := 0.0
-var mode := "home"  # home, settings, exit, gone
+var mode := "home"  # home, settings, look (a garage car's note), swap (cars changing places), exit, gone
+var garage: RefCounted  # the cars parked at the meet, to look at, buy and drive (garage.gd)
 var home_cam := Vector2(0, 70)
 var settings_cam := Vector2(370, 300)
 var panel_top := 0.0  # the "settings" heading, level with the gear
@@ -137,7 +142,14 @@ func setup(game: Node) -> void:
 	shown.scale = Vector2.ONE / art_scale
 	g.world.add_child(shown)
 	g.world.move_child(shown, g.road_layer.get_index() + 1)  # pencil on the page, under skids and the car
+	stats_shown = Sprite2D.new()
+	stats_shown.centered = false
+	stats_shown.position = STATS_RECT.position
+	stats_shown.scale = Vector2.ONE / art_scale
+	g.world.add_child(stats_shown)
+	g.world.move_child(stats_shown, shown.get_index() + 1)
 	_bake_art()
+	_bake_stats()
 	trick_marks = _layer(_draw_marks)
 	g.world.move_child(trick_marks, shown.get_index() + 1)
 	crowd = _layer(_draw_crowd)
@@ -150,6 +162,8 @@ func setup(game: Node) -> void:
 	panel.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED  # for the rubbed-out patch of paper behind it
 	g.world.move_child(panel, hint.get_index() + 1)
 	sky = _layer(_draw_sky)  # last: above the car
+	garage = Garage.new()
+	garage.setup(self)
 	_make_shade()
 	driver.set_path(_trick_path(), true)
 	driver.spins = _spins
@@ -176,7 +190,7 @@ func _layer(fn: Callable) -> Node2D:
 
 
 func _settings_zoom() -> float:
-	return minf(g.view.x / 560.0, g.view.y / 1000.0)  # (room for all 12 rows on a 16:9 screen too)
+	return minf(g.view.x / 560.0, g.view.y / 1150.0)  # (room for all 14 rows on a 16:9 screen too)
 
 
 ## Every frame on the start page: the car keeps doing tricks, the crowd watches, the hint writes itself.
@@ -184,9 +198,13 @@ func update(delta: float) -> void:
 	if mode == "gone":
 		return
 	hint_t += delta
-	driver.step(delta)
-	_place_car(delta)
+	if mode == "swap":
+		garage.swap_step(delta)  # (it drives the cars itself)
+	else:
+		driver.step(delta)
+		_place_car(delta)
 	hint.queue_redraw()
+	garage.update(delta)
 
 
 ## Hold: from wherever it is, the car heads for the start line on one sweeping line through the stats.
@@ -239,51 +257,76 @@ func _redraw_art() -> void:
 	_bake_art()
 
 
+## The stats, for the car you drive now: only their small picture is drawn again (the whole page's took
+## a slow frame, about 50 ms on a PC, right as the cars changed places).
+func _redraw_stats() -> void:
+	_bake_stats()
+
+
 ## What the still drawing shows, so a kept image is only reused when it would look the same.
 func _art_key() -> String:
 	var cfg := _cfg()
-	return "%s|%s|%s|%d|%d|%d" % [g.view, art_rect, String(cfg.get_value("dev", "car", "evo")),
-		int(cfg.get_value("best", "score", 0)), int(cfg.get_value("best", "dist", 0)), int(cfg.get_value("best", "combo", 1))]
+	# (not the screen's size itself: on a phone it changes once the bars hide, maybe while this is drawn,
+	# and the drawing doesn't depend on it; art_rect, made from it, is here)
+	return "%s|%d|%d|%d" % [art_rect, int(cfg.get_value("best", "score", 0)), int(cfg.get_value("best", "dist", 0)), int(cfg.get_value("best", "combo", 1))]
+
+
+func _stats_key() -> String:
+	return "%s|%s" % [art_scale, String(_cfg().get_value("dev", "car", "evo"))]
 
 
 ## Shows the still drawing: a kept image if there is one, else draws it once into an image (a frame later
 ## the image is copied out and kept, and the drawing setup is let go).
 func _bake_art() -> void:
-	var key := _art_key()
-	if baked.has(key):
-		shown.texture = baked[key]
+	_bake(shown, art_rect, _draw_art, _art_key, baked)
+
+
+func _bake_stats() -> void:
+	_bake(stats_shown, STATS_RECT, func(n: Node2D) -> void: _stats(n, g.ui_font()), _stats_key, baked_stats)
+
+
+func _bake(sprite: Sprite2D, rect: Rect2, fn: Callable, key_fn: Callable, cache: Dictionary) -> void:
+	var key: String = key_fn.call()
+	if cache.has(key):
+		sprite.texture = cache[key]
 		return
-	if bake == null:
-		bake = SubViewport.new()
-		bake.transparent_bg = true
-		bake.size = Vector2i(art_rect.size * art_scale)
-		add_child(bake)  # in the tree first: its canvas exists only from then
-		bake.canvas_transform = Transform2D(0.0, Vector2.ONE * art_scale, 0.0, -art_rect.position * art_scale)
-		art = DrawNode.new()
-		art.draw_fn = _draw_art
-		bake.add_child(art)
-	art.queue_redraw()
-	bake.render_target_update_mode = SubViewport.UPDATE_ONCE
-	shown.texture = bake.get_texture()
+	var vp := SubViewport.new()
+	vp.transparent_bg = true
+	vp.size = Vector2i(rect.size * art_scale)
+	add_child(vp)  # in the tree first: its canvas exists only from then
+	vp.canvas_transform = Transform2D(0.0, Vector2.ONE * art_scale, 0.0, -rect.position * art_scale)
+	var dn := DrawNode.new()
+	dn.draw_fn = fn
+	vp.add_child(dn)
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	sprite.texture = vp.get_texture()
 	await RenderingServer.frame_post_draw
-	if not is_inside_tree() or bake == null or key != _art_key():
-		return  # gone, or changed again meanwhile (that change baked its own)
-	var tex := ImageTexture.create_from_image(bake.get_texture().get_image())
-	baked.clear()  # keep only the latest: each is several MB of graphics memory
-	baked[key] = tex
-	shown.texture = tex
-	var old := bake  # let go of the drawing setup: the drawing first, the image surface a frame later
-	bake = null
-	art.queue_free()
-	art = null
+	if not is_inside_tree() or not is_instance_valid(vp):
+		return  # (the page has gone, taking it with it)
+	if sprite.texture == vp.get_texture():  # (not if a newer drawing has replaced it meanwhile)
+		var tex := ImageTexture.create_from_image(vp.get_texture().get_image())
+		if key == key_fn.call():
+			cache.clear()  # keep only the latest: each is several MB of graphics memory
+			cache[key] = tex
+		sprite.texture = tex
+	dn.queue_free()  # let go of the drawing setup: the drawing first, the image surface a frame later
 	await get_tree().process_frame
-	if is_instance_valid(old):  # (the page may have gone meanwhile, taking it with it)
-		old.queue_free()
+	if is_instance_valid(vp):
+		vp.queue_free()
+
+
+## The page is going (a run, a rebuild): the garage and its close look hold each other, so the link is
+## broken here or neither would ever be let go (with the close look's sky, textures and crowd).
+func _exit_tree() -> void:
+	if garage != null:
+		garage.showroom = null
 
 
 ## The run has started properly: the page stops moving and stays on the paper.
 func leave() -> void:
 	mode = "gone"
+	_set_coins()
+	garage.showroom.dispose()  # (the close look's 3D, let go for the run)
 	panel.queue_redraw()
 	hint.queue_redraw()
 	crowd.queue_redraw()
@@ -439,6 +482,7 @@ class Driver:
 	var grip := 220.0  # how hard it may corner: speed = sqrt(grip * radius)
 	var end_speed := -1.0  # an open path is arrived at about this fast
 	var accel := 150.0
+	var slide_k := 1.0  # how much the turns swing the tail out (less pulling away from a standstill)
 
 	func set_path(p: PackedVector2Array, loop: bool) -> void:
 		pts = p
@@ -534,7 +578,7 @@ class Driver:
 				s = at_s
 				v = 0.0
 				hold = stops[i][1]
-		var want := clampf(curv(s) * v * 0.55, -1.15, 1.15)
+		var want := clampf(curv(s) * v * 0.55 * slide_k, -1.15, 1.15)
 		slip_v += ((want - slip) * 24.0 - slip_v * 7.0) * delta
 		slip += slip_v * delta
 		if closed:
@@ -555,7 +599,12 @@ func tap(wp: Vector2) -> bool:
 			cam_pos = settings_cam
 			cam_zoom = _settings_zoom()
 			return true
-		return false
+		return garage.tap_home(wp)
+	if mode == "look":
+		garage.tap_look(wp)
+		return true  # while a note is open, nothing starts a run
+	if mode == "swap":
+		return true  # (nor while the cars change places)
 	if mode != "settings":
 		return false
 	for h in hits:
@@ -568,6 +617,9 @@ func tap(wp: Vector2) -> bool:
 
 
 func drag(wp: Vector2) -> void:
+	if mode == "look":
+		garage.drag(wp)  # (a swipe round the car)
+		return
 	if mode == "settings" and drag_key == "hold":
 		for h in hits:
 			if h["key"] == "hold":
@@ -576,10 +628,12 @@ func drag(wp: Vector2) -> void:
 
 func release() -> void:
 	drag_key = ""
+	if garage:
+		garage.release()
 
 
 func _panel_rect() -> Rect2:
-	return Rect2(panel_x - 30.0, panel_top - 70.0, PANEL_W + 60.0, ROW * 12.0 + 140.0)  # (12 rows now)
+	return Rect2(panel_x - 30.0, panel_top - 70.0, PANEL_W + 60.0, ROW * 14.0 + 150.0)  # (14 rows now)
 
 
 ## Back to the start page: the writing stays and the camera pans home. A handling change needs the road
@@ -587,6 +641,7 @@ func _panel_rect() -> Rect2:
 func _close() -> void:
 	Sfx.tap()
 	picking = false
+	_set_coins()  # (a typed amount is kept, and its box goes, however the settings are left)
 	if rebuild:
 		reopen_from_settings = true
 		g.home_requested.emit()
@@ -606,7 +661,7 @@ func _use(h: Dictionary, wp: Vector2) -> void:
 				if key == "music":
 					g._radio()
 			else:
-				_set_dev(key, not bool(_cfg().get_value("dev", key, true)))
+				_set_dev(key, not bool(_cfg().get_value("dev", key, key != "own_all")))
 		"cycle":
 			Sfx.tap()
 			if key == "jump":  # too many to step through: open the list
@@ -621,6 +676,9 @@ func _use(h: Dictionary, wp: Vector2) -> void:
 		"slider":
 			drag_key = key
 			_slide(h, wp)
+		"input":
+			Sfx.tap()
+			_type_coins()
 		"pick":
 			Sfx.tap()
 			_set_dev("jump", key)
@@ -633,6 +691,47 @@ func _use(h: Dictionary, wp: Vector2) -> void:
 		"pick_back":
 			Sfx.tap()
 			picking = false
+	panel.queue_redraw()
+
+
+## Dev: the confetti you have, typed in (the phone's number pad comes up); saved when you press done or
+## tap away.
+var coin_edit: LineEdit
+
+
+func _type_coins() -> void:
+	if coin_edit != null and is_instance_valid(coin_edit):
+		return
+	coin_edit = LineEdit.new()
+	coin_edit.text = str(int(_cfg().get_value("total", "coins", 0)))
+	coin_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
+	coin_edit.select_all_on_focus = true
+	coin_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	coin_edit.placeholder_text = "0"
+	coin_edit.add_theme_font_size_override("font_size", 44)
+	coin_edit.size = Vector2(g.view.x * 0.6, 84)
+	coin_edit.position = Vector2(g.view.x * 0.2, g._top() + 120.0)
+	g.ui.add_child(coin_edit)
+	coin_edit.grab_focus()
+	coin_edit.text_submitted.connect(func(_t): _set_coins())
+	coin_edit.focus_exited.connect(_set_coins)
+
+
+func _set_coins() -> void:
+	if coin_edit == null or not is_instance_valid(coin_edit):
+		return
+	var digits := ""
+	for ch in coin_edit.text:
+		if ch >= "0" and ch <= "9":
+			digits += ch
+	var e := coin_edit
+	coin_edit = null
+	e.queue_free()
+	if digits == "":
+		return
+	var cfg := _cfg()
+	cfg.set_value("total", "coins", clampi(int(digits.left(9)), 0, 999999999))
+	cfg.save(_c("SAVE"))
 	panel.queue_redraw()
 
 
@@ -656,7 +755,7 @@ func _cfg() -> ConfigFile:
 
 ## Saved straight away and applied live where the page allows (drift.gd apply_dev); handling waits for
 ## the page to be drawn again.
-func _set_dev(key: String, value: Variant) -> void:
+func _set_dev(key: String, value: Variant, art_now := true) -> void:
 	var cfg := _cfg()
 	cfg.set_value("dev", key, value)
 	cfg.save(_c("SAVE"))
@@ -664,8 +763,10 @@ func _set_dev(key: String, value: Variant) -> void:
 		rebuild = true
 	else:
 		g.apply_dev(key, value)
-	if key == "car":
-		_redraw_art()  # the stats belong to the car
+	if key == "car" and art_now:
+		_redraw_stats()  # the stats belong to the car
+	if (key == "car" or key == "own_all") and garage:
+		garage.refresh()
 
 
 ## One of drift.gd's constants (read through its script, not the node).
@@ -845,7 +946,6 @@ func _draw_art(n: Node2D) -> void:
 	var hw: float = g.widths[0] * 0.5
 	_stroke(n, [Vector2(-hw + 6, START_Y), Vector2(-hw * 0.3, START_Y + 2.0), Vector2(hw * 0.3, START_Y - 1.5), Vector2(hw - 6, START_Y + 1.0)], 3.2, PENCIL, 1)
 	_stroke(n, [Vector2(-hw + 12, START_Y + 10), Vector2(hw - 14, START_Y + 11)], 1.8, SOFT, 2)
-	_stats(n, font)
 	_meet(n, font)
 	_gear(n)
 	_write(n, font, "Doodle Drift", Vector2(0, title_y), 103, -0.03, 3)
@@ -856,15 +956,19 @@ func _draw_art(n: Node2D) -> void:
 ## The chosen car's name, and its stats as pencil bars in two columns across the page, hatched in.
 func _stats(n: Node2D, font: Font) -> void:
 	var cars_c: Dictionary = _c("CARS")
-	var car: Dictionary = cars_c.get(String(_cfg().get_value("dev", "car", "evo")), cars_c["evo"])
+	var car_id := String(_cfg().get_value("dev", "car", "evo"))
+	if not cars_c.has(car_id):
+		car_id = "evo"
+	var car: Dictionary = cars_c[car_id]
+	var h: Dictionary = load("res://scripts/vehicles.gd").handling(car_id)
 	var x0 := -PAGE_W * 0.46
 	_write_left(n, font, String(car["name"]), Vector2(x0, STATS_Y + 14.0), 38, -0.02, 60)
 	_stroke(n, _wave(Vector2(x0, STATS_Y + 24.0), Vector2(x0 + 150.0, STATS_Y + 21.0), 2.0, 2.0), 1.8, PENCIL, 59)
 	var rows := [
-		["top speed", float(_c("SPEED")) / 400.0],
-		["pull", float(_c("ACCEL")) / 200.0],
-		["grip", float(_c("GRIP")) / 10.0],
-		["drift", float(_c("FLOW_ANGLE")[1]) / 70.0],
+		["top speed", float(h["SPEED"]) / 400.0],
+		["pull", float(h["ACCEL"]) / 200.0],
+		["grip", float(h["GRIP"]) / 10.0],
+		["drift", float(h["FLOW_ANGLE"][1]) / 70.0],
 	]
 	for i in rows.size():
 		var cx := x0 + (i % 2) * (PAGE_W * 0.48)
@@ -891,6 +995,8 @@ func _meet(n: Node2D, font: Font) -> void:
 		var o := pad + Vector2(170, 95)
 		_stroke(n, [o + Vector2(-60, side * 11.0), o + Vector2(0, side * 11.0 + 1.0), o + Vector2(60, side * 11.0)], 4.6, Color(RUBBER, 0.32), 40 + int(side))
 	for i in cars.size():
+		if i in Garage.SPOTS:
+			continue  # (the garage's cars park there: garage.gd)
 		var c: Dictionary = cars[i]
 		_show_car(n, c["p"], c["ang"], 400 + i * 70, c["opts"])
 	for lp in [Vector2(-335, MEET_TOP + 6), Vector2(335, MEET_TOP + 6), Vector2(-335, meet_bot - 6)]:
@@ -1014,7 +1120,7 @@ func _draw_marks(n: Node2D) -> void:
 	var col: Color = g.inks.skid_col()
 	for k in 4:
 		var runs: Array = marks[k]
-		var strength := 1.0 if k < 2 else 0.6
+		var strength := (1.0 if k < 2 else 0.6) * MARK_TONE
 		var w := 6.0 if k < 2 else 4.5
 		var idx := 0
 		for r in runs:
@@ -1022,14 +1128,16 @@ func _draw_marks(n: Node2D) -> void:
 			if pts.size() < 2:
 				idx += pts.size()
 				continue
-			if idx > 160:
-				n.draw_polyline(pts, Color(col, col.a * strength), w, false)
-			else:
+			var fade_n := clampi(int(MARK_FADE) - idx + 1, 0, pts.size())  # (only the part still fading in needs its own colours)
+			if fade_n > 1:
+				var head := pts.slice(0, fade_n)
 				var cols := PackedColorArray()
-				cols.resize(pts.size())
-				for i in pts.size():
-					cols[i] = Color(col, col.a * strength * smoothstep(0.0, 160.0, float(idx + i)))
-				n.draw_polyline_colors(pts, cols, w, false)
+				cols.resize(head.size())
+				for i in head.size():
+					cols[i] = Color(col, col.a * strength * smoothstep(0.0, MARK_FADE, float(idx + i)))
+				n.draw_polyline_colors(head, cols, w, false)
+			if fade_n < pts.size():
+				n.draw_polyline(pts.slice(maxi(fade_n - 1, 0)), Color(col, col.a * strength), w, false)
 			idx += pts.size()
 
 
@@ -1172,6 +1280,8 @@ func _panel(n: Node2D) -> void:
 		["toggle", "music", "music", _game_on("music")],
 		["toggle", "vibration", "vibration", _game_on("vibration")],
 		["cycle", "car", "car", "CARS", "evo"],
+		["toggle", "own all cars", "own_all", bool(cfg.get_value("dev", "own_all", false))],
+		["input", "tap to type", "coins"],
 		["cycle", "paper", "paper", "PAPERS", "white"],
 		["cycle", "handling (applies when you close)", "handling", "HANDLING", "flow"],
 		["cycle", "music track", "music", "MUSIC_CHOICES", "shuffle"],
@@ -1198,6 +1308,15 @@ func _panel(n: Node2D) -> void:
 				_write_left(n, font, String(cur["name"]), Vector2(x0 + 6.0, y + 6.0), 23, -0.01, sd + 1)
 				var ax := Vector2(x1 - 6.0, y - 4.0)
 				_stroke(n, [ax + Vector2(-8, -9), ax, ax + Vector2(-8, 9)], 2.2, PENCIL, sd + 2)
+				rect = Rect2(x0 - 10.0, y - 44.0, x1 - x0 + 20.0, ROW + 6.0)
+				y += 10.0
+			"input":
+				_write_left(n, font, r[1], Vector2(x0, y - 22.0), 18, 0.0, sd)
+				n.draw_texture_rect(g._tex("handful"), Rect2(Vector2(x0 + 2.0, y - 16.0), Vector2(26, 26)), false)  # (the confetti icon)
+				_write_left(n, font, "%d" % int(cfg.get_value("total", "coins", 0)), Vector2(x0 + 34.0, y + 6.0), 23, -0.01, sd + 1)
+				var bx := Rect2(x1 - 34.0, y - 16.0, 28.0, 22.0)  # a little pencilled box: you write in it
+				_stroke(n, [bx.position, Vector2(bx.end.x, bx.position.y), bx.end, Vector2(bx.position.x, bx.end.y), bx.position + Vector2(1, -1)], 1.6, PENCIL, sd + 2)
+				_stroke(n, [bx.position + Vector2(6, 15), bx.position + Vector2(22, 5)], 1.4, PENCIL, sd + 3)
 				rect = Rect2(x0 - 10.0, y - 44.0, x1 - x0 + 20.0, ROW + 6.0)
 				y += 10.0
 			"slider":

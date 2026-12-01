@@ -265,7 +265,10 @@ func _draw_crash(n: Node2D, tt: float) -> void:
 	for k in 3:
 		var sx := cx + (k - 1) * note.x * 0.31
 		_centred(n, font, String(stats[k][0]), sx, ry + 58.0, 38, rv, PENCIL)
-		_centred(n, font, String(stats[k][1]), sx, ry + 86.0, 20, rv, grey)
+		if k == 2:  # confetti: its icon (the handful from the counter), not the word
+			n.draw_texture_rect(g._tex("handful"), Rect2(Vector2(sx - 15.0, ry + 64.0), Vector2(30, 30)), false, Color(1, 1, 1, rv))
+		else:
+			_centred(n, font, String(stats[k][1]), sx, ry + 86.0, 20, rv, grey)
 	# hold to drive again: the one thing to do, underlined as you hold (after a moment)
 	var hy := y0 + 420.0
 	var hold_text := "hold to drive again"

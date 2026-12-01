@@ -26,7 +26,12 @@ const PauseNote = preload("res://scripts/pause_note.gd")
 ## Cars: a sheet of 64 baked headings (8 x 8, first picture facing right, then clockwise).
 const CARS := {
 	"evo": {"name": "Red Evo", "sheet": "res://cars/evo.png", "px": 192},
+	"s14": {"name": "Silvia S14", "sheet": "res://cars/s14.png", "px": 192},
+	"r34": {"name": "Skyline R34", "sheet": "res://cars/r34.png", "px": 192},
+	"supra": {"name": "Supra MK4", "sheet": "res://cars/supra.png", "px": 192},
+	"polestar": {"name": "Polestar 1", "sheet": "res://cars/polestar.png", "px": 192},
 }
+const Vehicles = preload("res://scripts/vehicles.gd")
 ## Papers: seamless textures, no printed lines.
 const PAPERS := {
 	"white": {"name": "White printer", "tex": "res://paper/white.jpg"},
@@ -215,6 +220,7 @@ var prev_best := 0  # best score before this run
 var car_tex: Texture2D
 var car_px := 192
 var car_scale := 1.0
+var hd: Dictionary = Vehicles.handling("evo")  # the driven car's handling, from its real specs (vehicles.gd)
 
 # The road: centre points, their widths, running length
 var road := PackedVector2Array()
@@ -317,6 +323,9 @@ var merged_from := 0
 const STAMP_HOLD := 0.8  # a stamp sits this long, then slides into the total
 var best_combo := 1
 var coins_got := 0
+var coins_banked := 0  # of coins_got, how many are already in the saved total
+var coins_base := 0  # the saved total when the run started (the counter shows it plus this run's)
+var bank_t := 0.0
 var dist := 0.0
 var on_road := true
 var touches := {}
@@ -359,11 +368,16 @@ var shift_t := -9.0
 func _ready() -> void:
 	rng.randomize()
 	view = get_viewport_rect().size
+	# (on a phone the screen grows once the system bars hide, after this: kept up to date, or anything placed
+	# from it, like the close look's car over its parked sprite, sits off by the difference)
+	get_viewport().size_changed.connect(func() -> void: view = get_viewport_rect().size)
 	var cfg := _load()
 	hold_delay = float(cfg.get_value("dev", "hold", DEFAULT_HOLD))
 	flow = String(cfg.get_value("dev", "handling", "flow")) != "classic"
 	road_k = FLOW_ROAD if flow else 1.0
-	var car: Dictionary = CARS.get(String(cfg.get_value("dev", "car", "evo")), CARS["evo"])
+	var car_id := String(cfg.get_value("dev", "car", "evo"))
+	var car: Dictionary = CARS.get(car_id, CARS["evo"])
+	hd = Vehicles.handling(car_id if CARS.has(car_id) else "evo")
 	var pap: Dictionary = PAPERS.get(String(cfg.get_value("dev", "paper", "white")), PAPERS["white"])
 	var jump: Dictionary = JUMPS.get(String(cfg.get_value("dev", "jump", "off")), JUMPS["off"])
 	if jump.has("district"):
@@ -377,7 +391,7 @@ func _ready() -> void:
 	car_px = int(car["px"])
 	if not car_len_px.has(car["sheet"]):
 		car_len_px[car["sheet"]] = _painted_width(car_tex.get_image(), car_px)
-	car_scale = CAR_LEN / maxf(8.0, float(car_len_px[car["sheet"]]))
+	car_scale = hd["CAR_LEN"] / maxf(8.0, float(car_len_px[car["sheet"]]))
 	_build(load(pap["tex"]))
 	street.force_feature = String(jump.get("feature", ""))
 	street.force_landmark = String(jump.get("landmark", ""))
@@ -407,6 +421,7 @@ func _ready() -> void:
 	if not start_home:  # a quick restart: no empty paper below the start line, it begins at the screen's bottom
 		cam_goal_pos.y = minf(cam_goal_pos.y, _restart_floor())
 		cam.position = cam_goal_pos
+		coins_base = int(_load().get_value("total", "coins", 0))  # (the counter: what you have plus this run's)
 	if start_home:
 		state = "home"
 		pause_btn.visible = false
@@ -1512,6 +1527,10 @@ func _process(delta: float) -> void:
 			speed = move_toward(speed, 0.0, 300.0 * delta)
 			pos += Vector2.from_angle(vdir) * speed * delta
 	_effects(delta)
+	bank_t += delta
+	if bank_t > 1.0:
+		bank_t = 0.0
+		_bank_coins()
 	crowd.update(delta)
 	if start_page != null and start_page.mode == "gone":
 		start_page.after(delta)  # the drone heads back to the pit
@@ -1520,6 +1539,8 @@ func _process(delta: float) -> void:
 	_squeal(delta)
 	_engine(delta)
 	_follow(delta)
+	if state == "home" and start_page != null and start_page.garage != null:
+		start_page.garage.showroom.late_update()  # (the close look's 3D camera, after the page's camera has moved)
 	_levels(delta)
 	depth.update(delta, cam.get_screen_center_position(), _ground(pos))
 	depth.tidy(lens[0] - 600.0)
@@ -1569,6 +1590,9 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		_back()
 	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED]:
+		if state == "home" and start_page != null:
+			start_page.release()  # (a hold on the garage's stub ends when the app is left)
+		_bank_coins()
 		if state == "play" and overlay == null:
 			_pause(true)
 		elif state == "play" and overlay is PauseNote and overlay.phase in ["slowing", "resuming"]:
@@ -1602,21 +1626,21 @@ func _steer_flow(delta: float) -> void:
 	same_t = same_t + delta if side != 0 and side == held_side else 0.0
 	held_side = side
 	var s := wrapf(heading - vdir, -PI, PI)
-	var ang := lerpf(FLOW_ANGLE[0], FLOW_ANGLE[1], smoothstep(0.0, 1.2, hold_t))
+	var ang := lerpf(hd["FLOW_ANGLE"][0], hd["FLOW_ANGLE"][1], smoothstep(0.0, 1.2, hold_t))
 	ang += FLOW_DEEP[0] * smoothstep(FLOW_DEEP[1], FLOW_DEEP[2], same_t)  # deeper slide = tighter line, more scrub
 	var want := steer * deg_to_rad(ang) * smoothstep(0.0, 90.0, speed)  # no swinging the nose round while standing still
-	slip_v += ((want - s) * FLOW_SPRING - slip_v * FLOW_DAMP) * delta
+	slip_v += ((want - s) * hd["FLOW_SPRING"] - slip_v * hd["FLOW_DAMP"]) * delta
 	s = clampf(s + slip_v * delta, -1.35, 1.35)
 	if absf(s) >= 1.35:
 		slip_v = 0.0
-	vdir += FLOW_TURN * sin(s) * inks.grip_mul(pos) * minf(1.0, speed / 150.0) * delta  # no pivoting on the spot
+	vdir += hd["FLOW_TURN"] * sin(s) * inks.grip_mul(pos) * minf(1.0, speed / 150.0) * delta  # no pivoting on the spot
 	var old := heading
 	heading = vdir + s
 	yaw = wrapf(heading - old, -PI, PI) / maxf(delta, 0.0001)
 	slip = absf(s)
 	drift_amt = clampf(slip / 0.7, 0.0, 1.0)
 	if slip > 0.15 and speed > DRIFT_FLOOR:  # the tyres scrub like the classic drift: deeper slide, more speed lost, so the line tightens
-		speed = maxf(DRIFT_FLOOR, speed - SCRUB * sin(minf(slip, 1.4)) * delta)
+		speed = maxf(DRIFT_FLOOR, speed - hd["SCRUB"] * sin(minf(slip, 1.4)) * delta)
 
 
 func _steer_classic(delta: float) -> void:
@@ -1626,15 +1650,15 @@ func _steer_classic(delta: float) -> void:
 	var want := 0.0
 	if side != 0:
 		want = 1.0 if hold_t >= hold_delay else 0.35
-	drift_amt += (want - drift_amt) * (1.0 - exp(-delta * (DRIFT_IN if want > drift_amt else DRIFT_OUT)))
+	drift_amt += (want - drift_amt) * (1.0 - exp(-delta * (hd["DRIFT_IN"] if want > drift_amt else hd["DRIFT_OUT"])))
 	var s := wrapf(heading - vdir, -PI, PI)
 	# The catch only works on a car that is actually sliding: in a light turn the tyres grip, the path
 	# bends with the nose, and nothing pulls the nose back (that made a tap pivot the car on the spot).
 	var catch := clampf(absf(s) / 0.5, 0.0, 1.0) * (1.0 - drift_amt)
-	var yaw_want := steer * TURN * lerpf(SLIDE_TURN, 1.0, drift_amt) - s * ALIGN * catch
-	yaw += (yaw_want - yaw) * (1.0 - exp(-delta * YAW_LAG))
+	var yaw_want: float = steer * hd["TURN"] * lerpf(SLIDE_TURN, 1.0, drift_amt) - s * hd["ALIGN"] * catch
+	yaw += (yaw_want - yaw) * (1.0 - exp(-delta * hd["YAW_LAG"]))
 	heading += yaw * delta
-	var grip := lerpf(GRIP, SLIDE_GRIP, drift_amt * drift_amt)  # grip holds through a light turn, goes in the drift
+	var grip := lerpf(hd["GRIP"], SLIDE_GRIP, drift_amt * drift_amt)  # grip holds through a light turn, goes in the drift
 	grip *= inks.grip_mul(pos)  # crayon wax, wet ink
 	s = wrapf(heading - vdir, -PI, PI)
 	vdir += s * (1.0 - exp(-delta * grip))  # the travel bends towards the nose, harder the more grip
@@ -1643,7 +1667,7 @@ func _steer_classic(delta: float) -> void:
 		vdir = heading - signf(s) * 1.35
 	slip = absf(wrapf(heading - vdir, -PI, PI))
 	if slip > 0.15 and speed > DRIFT_FLOOR:  # the tyres scrub: a long drift drops a gear, the exit pulls back up
-		speed = maxf(DRIFT_FLOOR, speed - SCRUB * sin(minf(slip, 1.4)) * delta)
+		speed = maxf(DRIFT_FLOOR, speed - hd["SCRUB"] * sin(minf(slip, 1.4)) * delta)
 
 
 ## The lowest the camera's centre may sit on a quick restart: with the start line just above the screen's
@@ -1667,11 +1691,12 @@ func apply_dev(key: String, value: Variant) -> void:
 			paper.texture = load(PAPERS.get(String(value), PAPERS["white"])["tex"])
 		"car":
 			var car: Dictionary = CARS.get(String(value), CARS["evo"])
+			hd = Vehicles.handling(String(value) if CARS.has(String(value)) else "evo")
 			car_tex = load(car["sheet"])
 			car_px = int(car["px"])
 			if not car_len_px.has(car["sheet"]):
 				car_len_px[car["sheet"]] = _painted_width(car_tex.get_image(), car_px)
-			car_scale = CAR_LEN / maxf(8.0, float(car_len_px[car["sheet"]]))
+			car_scale = hd["CAR_LEN"] / maxf(8.0, float(car_len_px[car["sheet"]]))
 		"hold":
 			hold_delay = float(value)
 		"depth":
@@ -1698,15 +1723,15 @@ func _move(delta: float) -> void:
 		_bank_chain()  # a broken chain still counts
 	# Off the line the paper drags: the car eases down (never stops) so it can be steered back, and picks up
 	# again gently once it's back between the lines.
-	var cruise := SPEED if on_road else OFF_SPEED
+	var cruise: float = hd["SPEED"] if on_road else OFF_SPEED
 	if on_road and not airborne:  # downhill a little faster, uphill a little slower
 		var fwd := Vector2.from_angle(vdir)
 		var grade := (_ground(pos + fwd * 16.0) - _ground(pos - fwd * 16.0)) / 32.0
 		cruise = maxf(OFF_SPEED, cruise - grade * SLOPE_K)
 	if speed < cruise:
-		if speed < STRONG_PULL or not on_road:
-			speed = move_toward(speed, minf(cruise, STRONG_PULL) if on_road else cruise, ACCEL * delta)
-		if on_road and speed >= STRONG_PULL - 0.01:
+		if speed < hd["STRONG_PULL"] or not on_road:
+			speed = move_toward(speed, minf(cruise, hd["STRONG_PULL"]) if on_road else cruise, hd["ACCEL"] * delta)
+		if on_road and speed >= hd["STRONG_PULL"] - 0.01:
 			speed += (cruise - speed) * (1.0 - exp(-delta * TOP_EASE))
 	else:
 		speed += (cruise - speed) * (1.0 - exp(-delta * 0.7))
@@ -1789,8 +1814,8 @@ func _jolt() -> float:
 func _wheels() -> Array:
 	var f := Vector2.from_angle(heading)
 	var r := f.orthogonal()
-	var back := pos - f * CAR_LEN * 0.32
-	var front := pos + f * CAR_LEN * 0.3
+	var back: Vector2 = pos - f * hd["CAR_LEN"] * 0.32
+	var front: Vector2 = pos + f * hd["CAR_LEN"] * 0.3
 	return [back + r * 13.0, back - r * 13.0, front + r * 13.0, front - r * 13.0]
 
 
@@ -1847,7 +1872,7 @@ func _marks() -> void:
 					live_tear[k] = {"pts": PackedVector2Array([tp[tp.size() - 2], w]), "w": PackedFloat32Array([ww[ww.size() - 2], ww[ww.size() - 1]]), "seed": t["seed"] + 7.0, "joined": true}
 		elif live_tear[k] != null:
 			_still_tear(k, true)
-	fx.emit(get_process_delta_time(), [wheels[0], wheels[1]], vdir, speed, slip, SPEED, skid_on[0], ripping)
+	fx.emit(get_process_delta_time(), [wheels[0], wheels[1]], vdir, speed, slip, hd["SPEED"], skid_on[0], ripping)
 
 
 func _still_skid(k: int) -> void:
@@ -1965,14 +1990,14 @@ func _play(kind: String, db: float, pitch := 1.0, vary := true) -> void:
 ## pitched the harder it slides.
 func _squeal(delta: float) -> void:
 	var on := (_driving() or state == "home") and Game.sound_on
-	var spd := clampf(speed / SPEED, 0.3, 1.0)
+	var spd := clampf(speed / hd["SPEED"], 0.3, 1.0)
 	wob += delta
 	var w := sin(wob * 1.7) * 0.025 + sin(wob * 4.3 + 1.0) * 0.015
 	# The scrub: tyres just starting to slide, a rubbery skid; it steps back as the squeal takes over.
 	var sw := smoothstep(0.06, 0.3, slip) * (1.0 - 0.6 * smoothstep(0.4, 0.9, slip)) * spd if on and USE_SCRUB else 0.0
 	scrub_vol = move_toward(scrub_vol, sw, delta * 4.0)
 	scrub.volume_db = linear_to_db(maxf(scrub_vol, 0.0001)) - 10.0
-	scrub.pitch_scale = 0.9 + 0.15 * clampf(speed / SPEED, 0.0, 1.0) + w
+	scrub.pitch_scale = 0.9 + 0.15 * clampf(speed / hd["SPEED"], 0.0, 1.0) + w
 	# The squeal: a real drift. It comes in at the pace of the slide and tails off slower as grip returns.
 	var want := smoothstep(0.15, 0.9, slip) * spd if on else 0.0  # the original squeal, at the quieter level
 	if state == "home":
@@ -2021,6 +2046,8 @@ func _engine(delta: float) -> void:
 	rpm += (want - rpm) * (1.0 - exp(-delta * 9.0))
 	var lift := smoothstep(0.0, 0.18, clock - shift_t)  # throttle lifts for the change, then back on
 	var load_k := 1.0 if _driving() else (0.6 if state == "home" else 0.5)
+	if state == "home" and start_page != null and start_page.mode == "look":
+		load_k *= 0.25  # (the trick car goes quiet while you look at a car close up: its own engine revs)
 	var vol := (0.55 + 0.45 * clampf((rpm - IDLE_RPM) / (SHIFT_RPM - IDLE_RPM), 0.0, 1.0)) * lerpf(0.55, 1.0, lift) * load_k
 	if not Game.sound_on:
 		vol = 0.0
@@ -2092,14 +2119,14 @@ func _score(delta: float) -> void:
 			_bank_chain()
 	_clips()
 	for c in coins:
-		if not c["got"] and pos.distance_to(c["p"]) < CAR_R + 12.0:
+		if not c["got"] and pos.distance_to(c["p"]) < hd["CAR_R"] + 12.0:
 			c["got"] = true
 			things_dirty = true
 			coins_got += 1  # confetti is collected for later (the garage), not score
 			pop_t = clock
 			chads_up.append({"p": c["p"], "v": c["v"], "a": c["a"], "t": clock, "dir": Vector2.from_angle(vdir).rotated(rng.randf_range(-0.6, 0.6))})
 			_play("coin", -6.0)
-		elif not c["got"] and int(c["f"]) == 0 and pos.distance_to(c["p"]) < CAR_R + 70.0:
+		elif not c["got"] and int(c["f"]) == 0 and pos.distance_to(c["p"]) < hd["CAR_R"] + 70.0:
 			c["f"] = 1  # the car's wind nudges it once: it turns a little on the page and settles flat
 			c["a"] = float(c["a"]) + rng.randf_range(-0.5, 0.5)
 			things_dirty = true
@@ -2111,8 +2138,8 @@ func _score(delta: float) -> void:
 func _clips() -> void:
 	var f := Vector2.from_angle(heading)
 	var r := f.orthogonal()
-	var front := pos + f * CAR_LEN * 0.5
-	var back := pos - f * CAR_LEN * 0.5
+	var front: Vector2 = pos + f * hd["CAR_LEN"] * 0.5
+	var back: Vector2 = pos - f * hd["CAR_LEN"] * 0.5
 	var nose := [front, front + r * 13.0, front - r * 13.0]
 	var tails := [back + r * 13.0, back - r * 13.0]
 	var body := nose + tails + [pos + r * 13.0, pos - r * 13.0]  # anything of the car touching a cone tips it
@@ -2223,6 +2250,7 @@ func _intro(delta: float) -> void:
 		prev_y = pos.y
 		pause_btn.visible = true
 		start_page.leave()
+		coins_base = int(_load().get_value("total", "coins", 0))
 
 
 func _follow(delta: float) -> void:
@@ -2514,12 +2542,12 @@ func _draw_hud(n: Node2D) -> void:
 	chads_fly = in_air
 	# confetti: hidden until the first piece, then always shown; it pops each time one comes in
 	var pt := clock - pop_t
-	if coins_got > 0:
+	if coins_base + coins_got > 0:
 		var pop := sin(clampf(pt / 0.28, 0.0, 1.0) * PI) if pt < 0.28 else 0.0
 		var a := 1.0
 		var isz := 34.0 * (1.0 + 0.32 * pop)
 		n.draw_texture_rect(_tex("handful"), Rect2(ic - Vector2(isz, isz) * 0.5, Vector2(isz, isz)), false, Color(1, 1, 1, a))
-		_text(n, font, "%d" % (coins_got - pending), ic + Vector2(22, 10), int(28 + 6 * pop), Color(ink, 0.7 * a))
+		_text(n, font, "%d" % (coins_base + coins_got - pending), ic + Vector2(22, 10), int(28 + 6 * pop), Color(ink, 0.7 * a))
 	# the chain being driven, top centre: points, the grace running out, the combo and its meter in red
 	if chain_on and chain_pts >= 1.0:
 		var flying := 0
@@ -2691,6 +2719,8 @@ func _back() -> void:
 				_stay()
 			elif start_page.mode == "settings":
 				start_page._close()
+			elif start_page.mode == "look":
+				start_page.garage.close()
 			else:
 				overlay = _panel("QUIT?", ["Do you want to quit?"], [["Quit", func(): get_tree().quit()], ["Stay", _stay]])
 
@@ -2814,11 +2844,24 @@ func _save() -> void:
 	cfg.set_value("best", "score", maxi(int(cfg.get_value("best", "score", 0)), int(score)))
 	cfg.set_value("best", "combo", maxi(int(cfg.get_value("best", "combo", 0)), best_combo))
 	cfg.set_value("best", "dist", maxi(int(cfg.get_value("best", "dist", 0)), int(dist)))
-	cfg.set_value("total", "coins", int(cfg.get_value("total", "coins", 0)) + coins_got)
+	cfg.set_value("total", "coins", int(cfg.get_value("total", "coins", 0)) + coins_got - coins_banked)
+	coins_banked = coins_got
+	cfg.save(SAVE)
+
+
+## Confetti is one wallet across every run: what's picked up goes into the saved total within a second, so
+## nothing is lost to a crash, a restart, going home, or the app being closed.
+func _bank_coins() -> void:
+	if coins_got <= coins_banked:
+		return
+	var cfg := _load()
+	cfg.set_value("total", "coins", int(cfg.get_value("total", "coins", 0)) + coins_got - coins_banked)
+	coins_banked = coins_got
 	cfg.save(SAVE)
 
 
 func _exit_tree() -> void:
+	_bank_coins()
 	if get_tree().node_added.is_connected(_on_node_added):
 		get_tree().node_added.disconnect(_on_node_added)
 	get_tree().paused = false
