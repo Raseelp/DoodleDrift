@@ -9,6 +9,7 @@ var pivot: Node3D
 
 func _init():
 	var a := OS.get_cmdline_user_args()
+	var skip := drop_parts(a)
 	var src: String = a[0]
 	var out: String = a[1]
 	var tilt := deg_to_rad(float(a[2]))
@@ -52,6 +53,7 @@ func _init():
 		quit()
 		return
 	var model: Node3D = doc.generate_scene(st)
+	remove_parts(model, skip)
 	pivot = Node3D.new()
 	vp.add_child(pivot)
 	var holder := Node3D.new()
@@ -131,3 +133,28 @@ func _aabb(n: Node) -> AABB:
 		else:
 			out = out.merge(b)
 	return out
+
+
+## Parts of a model left out (`skip=a,b` among the args: any part whose path holds one of these), e.g. a floor
+## slab a model was posed on. Takes the skip= arg out of the list, so the others keep their places.
+static func drop_parts(a: PackedStringArray) -> Array:
+	var out: Array = []
+	for i in range(a.size() - 1, -1, -1):
+		if a[i].begins_with("skip="):
+			out = Array(a[i].substr(5).split(",", false))
+			a.remove_at(i)
+	return out
+
+
+static func remove_parts(model: Node, skip: Array) -> void:
+	if skip.is_empty():
+		return
+	for m in model.find_children("*", "MeshInstance3D", true, false):
+		var path := String(model.get_path_to(m))
+		for s in skip:
+			if path.contains(String(s)):
+				m.get_parent().remove_child(m)
+				m.free()
+				print("SKIPPED ", path)
+				break
+

@@ -2,7 +2,10 @@ extends Node
 ## Starts Doodle Drift: home is the start line of a fresh page (drift.gd with start_home), and a run goes
 ## straight on from there. "Drive again" starts a new run directly.
 
-const Drift = preload("res://scripts/drift.gd")
+## (the game itself is loaded once the loading page is up, not before this starts: preloaded here it, and all it
+## loads, came in before anything could be drawn, a blank screen for seconds on a phone's first start)
+var Drift: GDScript
+var Garage: GDScript
 
 var current: Node
 
@@ -13,6 +16,15 @@ func _ready() -> void:
 		b.main = self
 		add_child(b)
 		return
+	# the loading page first, drawn before anything heavy starts (the page and the cars behind it)
+	var cover := CanvasLayer.new()
+	cover.layer = 120
+	add_child(cover)
+	var page := Loading.new()
+	page.main = self
+	cover.add_child(page)
+	await get_tree().process_frame
+	await get_tree().process_frame
 	show_home()
 
 
@@ -21,6 +33,9 @@ func show_home() -> void:
 
 
 func start_run(home := false) -> void:
+	if Drift == null:
+		Drift = load("res://scripts/drift.gd")
+		Garage = load("res://scripts/garage.gd")
 	var s: Node = Drift.new()
 	s.start_home = home
 	s.home_requested.connect(show_home)
@@ -146,3 +161,60 @@ func _swap(n: Node) -> void:
 		current.queue_free()
 	current = n
 	add_child.call_deferred(n)
+
+
+## The first start: the paper with the title and a pencil line filling as the cars are made ready behind it
+## (garage.gd), then it fades away. Taps don't reach the page under it until then.
+class Loading extends Control:
+	var main: Node
+	var t := 0.0
+	var shown := 0.0  # the line, eased towards how far it has got
+	var going := -1.0  # fading out since
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		# (sized from the screen itself: on a phone a full-rect anchor isn't laid out yet on its first frames, so it
+		# was 0 x 0 and drew nothing)
+		size = get_viewport_rect().size
+		get_viewport().size_changed.connect(func() -> void: size = get_viewport_rect().size)
+
+	func _process(delta: float) -> void:
+		t += delta
+		var gr: RefCounted = null
+		var d: Node = main.current
+		if d != null and is_instance_valid(d) and d.get("start_page") != null:
+			gr = d.start_page.garage
+		var gs: GDScript = main.Garage
+		var got := 0.0
+		if gs != null and gs.started:
+			got = gs.boot_progress(gr)
+		shown = move_toward(shown, got, delta * 1.5)
+		if going < 0.0 and gs != null and gs.started and not gs.booting and shown >= 0.999 or going < 0.0 and t > 40.0:
+			going = 0.0
+		if going >= 0.0:
+			going += delta
+			modulate.a = 1.0 - smoothstep(0.0, 0.45, going)
+			if going > 0.45:
+				get_parent().queue_free()
+				return
+		queue_redraw()
+
+	func _draw() -> void:
+		var v := get_viewport_rect().size
+		draw_rect(Rect2(Vector2.ZERO, v), Color(0.97, 0.965, 0.95))
+		var font: Font = Game.title_font
+		var fs := maxi(16, int(v.x / 11.0))
+		var tw := font.get_string_size("Doodle Drift", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		draw_string(font, Vector2((v.x - tw) * 0.5, v.y * 0.45), "Doodle Drift", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.2, 0.2, 0.24))
+		# a pencil line drawn across, as far as it has got
+		var a := Vector2(v.x * 0.25, v.y * 0.52)
+		var b := Vector2(v.x * 0.75, v.y * 0.52)
+		draw_line(a, b, Color(0.2, 0.2, 0.24, 0.12), 3.0)
+		var end := a.lerp(b, shown)
+		var pts := PackedVector2Array()
+		for i in 25:
+			var p := a.lerp(end, i / 24.0)
+			pts.append(p + Vector2(0, sin(i * 1.7) * 0.8))
+		if shown > 0.01:
+			draw_polyline(pts, Color(0.2, 0.2, 0.24, 0.85), 3.0, true)
+

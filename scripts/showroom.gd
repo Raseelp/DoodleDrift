@@ -58,12 +58,14 @@ var glint: OmniLight3D
 var heads: Array = []  # [unused, glow]
 var marks: MeshInstance3D  # rubber on the floor
 var cars := {}  # id -> its 3D car, made once and kept (hidden when not looked at)
+static var warmed_ids := {}  # cars already drawn once this session (warm_now)
 static var scenes := {}  # id -> its loaded model (kept across runs: the start page is made again after each)
 var anchors3d := {}  # where the call-outs point on the car being looked at
 var sw_from := ""  # the arrows: the car driving off, the one driving in, how far along (0..1), which way
 var sw_to := ""
 var sw_t := 0.0
 var sw_screech := false
+var sw_wait := 0  # an arrow pressed for a car still loading (not warmed up yet): it changes once it's in
 var sw_dims := [Vector3.ZERO, Vector3.ZERO]  # (length, height, width) of each, the framing eased between them
 var write_from := 0.0  # the details are written in from this moment, over write_len seconds
 var write_len := 1.2
@@ -168,6 +170,7 @@ func open(car_id: String, parked: Dictionary) -> void:
 	ready3d = false
 	sw_from = ""
 	sw_to = ""
+	sw_wait = 0
 	swing_c = INF
 	if not puffs.is_empty():
 		_clear_skids()
@@ -187,6 +190,7 @@ func close() -> void:
 		g._play("studio_out", -9.0, 1.0, false)
 	opening = false
 	signing = false
+	sw_wait = 0
 	riser.stop()
 
 
@@ -238,10 +242,14 @@ func _take(car_id: String) -> bool:
 func warm_now(ids: Array) -> void:
 	_build()
 	var made: Array = []
+	for car_id in ids:  # (the models not loaded yet all start loading at once, on their own threads)
+		var path := "res://cars/models/%s.scn" % car_id
+		if not scenes.has(car_id) and ResourceLoader.exists(path) and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			ResourceLoader.load_threaded_request(path, "", true)
 	for car_id in ids:
 		var path := "res://cars/models/%s.scn" % car_id
 		if not scenes.has(car_id) and ResourceLoader.exists(path):
-			var got := ResourceLoader.load(path)
+			var got := ResourceLoader.load_threaded_get(path)  # (waits for it)
 			if got is PackedScene:
 				scenes[car_id] = got
 		if scenes.has(car_id) and not cars.has(car_id):
@@ -251,6 +259,18 @@ func warm_now(ids: Array) -> void:
 		if cars.has(car_id):
 			made.append(cars[car_id])
 		warm.erase(car_id)
+	# (once all of these have been drawn this session, their textures and shaders are ready: back home after
+	# a run they're only made again, hidden, not drawn again, which was a ~140 ms frame each time)
+	var fresh := false
+	for car_id in ids:
+		if not warmed_ids.has(car_id):
+			fresh = true
+		warmed_ids[car_id] = true
+	if not fresh:
+		for c in made:
+			(c as Node3D).visible = false
+		_textures()
+		return
 	for i in made.size():  # side by side in front of the camera, so each one is really drawn
 		(made[i] as Node3D).position = Vector3(0, 0, (i - (made.size() - 1) * 0.5) * 2.6)
 		(made[i] as Node3D).visible = true
@@ -355,6 +375,7 @@ func warm_step() -> void:
 	warm_frames += 1
 	if warm_frames > 2:
 		c.visible = false
+		warmed_ids[warming] = true  # (drawn once: back home after a run it's only made again, not drawn)
 		warm.erase(warming)
 		warming = ""
 
@@ -657,6 +678,10 @@ func update(delta: float) -> void:
 		az_v *= exp(-delta * 2.6)
 	if p >= 1.0:
 		az_user = wrapf(az_user, -PI, PI)
+	if sw_wait != 0 and sw_to == "":
+		var ids: Array = Vehicles.ORDER
+		if _take(ids[(ids.find(id) + sw_wait + ids.size()) % ids.size()]):
+			switch_car(sw_wait)
 	if sw_to != "":
 		_switch_step(delta)
 	if not puffs.is_empty():
@@ -970,13 +995,16 @@ var arrow_y := 0.0  # where the arrows sit, beside the car
 ## off ahead, the next drives in from behind it and pulls up where it stood.
 func switch_car(side: int) -> void:
 	if not opening or p < 1.0 or sw_to != "" or signing or (bought_t >= 0.0 and bought_t < 1.6):
+		sw_wait = 0  # (a waiting press is dropped, not made later by surprise)
 		return
 	var ids: Array = Vehicles.ORDER
 	var i := ids.find(id)
 	var next: String = ids[(i + side + ids.size()) % ids.size()]
-	if not cars.has(next) and not _take(next):  # (every car is loaded at the start: this is a fallback)
+	if not cars.has(next) and not _take(next):  # (most are ready by now: one still loading changes once it's in)
 		_request(next)
+		sw_wait = side
 		return
+	sw_wait = 0
 	g._play("swoosh", -5.0)
 	sw_from = id
 	sw_to = next

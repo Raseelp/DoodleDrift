@@ -4,6 +4,8 @@ extends SceneTree
 ## textures shrunk and stored as lossy WebP, the car turned to face +x, its wheels on y = 0, centred, and
 ## scaled to its real length in metres.
 ## args: <glb path> <out .scn> <real length m> [triangle budget] [paint grey: black paint shown as this]
+## (and anywhere among them, skip=a,b: parts whose path holds one of these are left out, e.g. a floor slab;
+## flip: the model's nose points the other way, so it's turned round to face +x like the rest)
 
 var fills: Array = []
 var packed := {}  # source texture (and how it's used) -> its packed copy
@@ -13,6 +15,10 @@ var atlas := false  # the whole car on one texture sheet: kept large, or the car
 func _init():
 	PortableCompressedTexture2D.set_keep_all_compressed_buffers(true)  # (outside the editor the WebP data is dropped after use: it wasn't saved)
 	var a := OS.get_cmdline_user_args()
+	var skip := drop_parts(a)
+	var flip := a.has("flip")  # (a model whose nose points the other way: turned round)
+	if flip:
+		a.remove_at(a.find("flip"))
 	var src: String = a[0]
 	var out: String = a[1]
 	var real_len := float(a[2])
@@ -31,6 +37,7 @@ func _init():
 		quit()
 		return
 	var model: Node3D = doc.generate_scene(st)
+	remove_parts(model, skip)
 	root.add_child(model)
 	await process_frame
 	var mis: Array = model.find_children("*", "MeshInstance3D", true, false)
@@ -48,6 +55,8 @@ func _init():
 	var fix := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * k), Vector3.ZERO)
 	if not along_x:
 		fix = Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3.ZERO) * fix
+	if flip:
+		fix = Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO) * fix
 	fix = fix * Transform3D(Basis.IDENTITY, -Vector3(c.x, box.position.y, c.z))
 	# group every part's surfaces by material, baked into place
 	var groups := {}  # material -> SurfaceTool
@@ -257,3 +266,28 @@ func _shrink(m: Material, paint: float) -> Material:
 		b.clearcoat = 0.9
 		b.clearcoat_roughness = 0.06
 	return b
+
+
+## Parts of a model left out (`skip=a,b` among the args: any part whose path holds one of these), e.g. a floor
+## slab a model was posed on. Takes the skip= arg out of the list, so the others keep their places.
+static func drop_parts(a: PackedStringArray) -> Array:
+	var out: Array = []
+	for i in range(a.size() - 1, -1, -1):
+		if a[i].begins_with("skip="):
+			out = Array(a[i].substr(5).split(",", false))
+			a.remove_at(i)
+	return out
+
+
+static func remove_parts(model: Node, skip: Array) -> void:
+	if skip.is_empty():
+		return
+	for m in model.find_children("*", "MeshInstance3D", true, false):
+		var path := String(model.get_path_to(m))
+		for s in skip:
+			if path.contains(String(s)):
+				m.get_parent().remove_child(m)
+				m.free()
+				print("SKIPPED ", path)
+				break
+

@@ -35,7 +35,7 @@ def hybrid(x, sr, rpm):
 
 def main(render):
     os.makedirs(GAME, exist_ok=True)
-    for car in ['evo', 's14', 'r34', 'supra', 'polestar']:
+    for car in ['evo', 's14', 'r34', 'polestar', 'mustang', 'shelby', 'datsun']:
         src = glob.glob(os.path.join(render, car, '*', 'manifest.json'))[0]
         m = json.load(open(src))
         base = os.path.dirname(src)
@@ -55,7 +55,7 @@ def main(render):
                 continue
             sr, x = wavfile.read(os.path.join(base, c['files']['wav']))
             x = x.astype(np.float64) / 32768.0
-            if car in ('evo', 'supra'):  # a gentle roll-off above 9 kHz: the last of the turbo's air hiss
+            if car in ('evo',):  # a gentle roll-off above 9 kHz: the last of the turbo's air hiss
                 x = sosfiltfilt(butter(2, 9000, btype='low', fs=sr, output='sos'), x)
             if car == 'polestar':
                 rpm = float(c['rpm']['mean']) if isinstance(c.get('rpm'), dict) else 1000.0

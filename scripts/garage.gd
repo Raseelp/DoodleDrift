@@ -1,13 +1,13 @@
 extends RefCounted
 ## The garage, at the night meet on the start page (UI phase 4). The cars you aren't driving are parked in
-## four of the meet's spots. Tap one and you go in for
+## six of the meet's spots. Tap one and you go in for
 ## a close look at the real car, in 3D (showroom.gd): its details written round it, swipe to walk round
 ## it, hold the line to sign for it, or "drive this" for one you own (it becomes the car doing tricks, and
 ## the one you had takes its spot).
 ## Saved in drift.cfg: [garage] owned, parked; the confetti in [total] coins; the driven car in [dev] car.
 
 const Vehicles = preload("res://scripts/vehicles.gd")
-const SPOTS := [1, 2, 5, 8]  # which of the meet's parking spots (start_page.gd _build_meet) hold your garage
+const SPOTS := [1, 2, 5, 8, 0, 3]  # which of the meet's parking spots (start_page.gd _build_meet) hold your garage (the rest are the meet's own cars)
 const PAPER := Color(0.985, 0.978, 0.955)
 const Showroom = preload("res://scripts/showroom.gd")
 
@@ -17,7 +17,13 @@ var park: Node2D  # the parked cars (under the night shade)
 var parked: Array = []  # ids, one per spot
 var look := ""  # the car being looked at ("" = none)
 var lens := {}  # sheet -> painted width
-var sheets := {}  # id -> its sprite sheet
+## The game's first start: the cars warm up one at a time behind the loading page (main.gd), each one's first
+## draw (and, after an install, its shaders being built) hidden there rather than a blank screen or a stall on
+## the home screen.
+static var started := false  # (a garage has been set up this session)
+static var booting := false
+static var boot_total := 1
+static var sheets := {}  # id -> its sprite sheet (kept for the session: loaded again from disk each time home was built, ~70 ms on a PC)
 var showroom: RefCounted  # the close look at a car, in 3D
 var pending_drive := ""  # "drive this", waiting for the close look to finish closing
 
@@ -30,8 +36,26 @@ func setup(start_page: Node) -> void:
 	g.world.move_child(park, sp.crowd.get_index() + 1)  # (over the crowd: nobody stands on a car; under the night shade)
 	showroom = Showroom.new(self)
 	refresh()
-	showroom.warm_now(parked + [current()])  # (before the page's first frame: nothing to load or compile when a car is tapped; the car you drive too, as the arrows go round all of them)
+	# nothing to load or compile when a car is tapped: every car is drawn once first. The first time this session
+	# that's one at a time behind the loading page (all at once it was a blank screen for seconds, much longer
+	# right after an install, with no shaders built yet; as the home screen sat still, a stall each); after
+	# that they're only made again
+	if not started:
+		showroom.warm_now([current()])
+		showroom.prepare(parked)
+		boot_total = maxi(1, parked.size())
+		booting = true
+	else:
+		showroom.warm_now(parked + [current()])
+	started = true
 	refresh()
+
+
+## How far the first start's warm-up has got, 0..1 (the loading page's pencil line).
+static func boot_progress(gr: RefCounted) -> float:
+	if gr == null or not booting:
+		return 1.0
+	return 1.0 - float(gr.showroom.warm.size()) / float(boot_total)
 
 
 ## The garage as saved: who is parked where, who is yours.
@@ -72,16 +96,26 @@ func _cfg_now() -> ConfigFile:
 
 func _saved() -> void:
 	_cfg_f = -1
+	me_id = ""
+
+
+## The car you drive, remembered until the save is written again (asked every frame by contacts: read from the
+## save each time, that was the save file parsed every frame on the home screen, ~1 ms on a PC).
+var me_id := ""
+func driven() -> String:
+	if me_id == "":
+		me_id = current()
+	return me_id
 
 
 func current() -> String:
-	var id := String(_cfg_now().get_value("dev", "car", "evo"))
-	return id if Vehicles.SPECS.has(id) else "evo"
+	var id := String(_cfg_now().get_value("dev", "car", Vehicles.STARTER))
+	return id if Vehicles.SPECS.has(id) else Vehicles.STARTER
 
 
 func owns(id: String) -> bool:
 	var cfg: ConfigFile = _cfg_now()
-	if id == "evo" or id == current() or bool(cfg.get_value("dev", "own_all", false)):
+	if id == Vehicles.STARTER or id == current() or bool(cfg.get_value("dev", "own_all", false)):
 		return true
 	return (cfg.get_value("garage", "owned", []) as Array).has(id)
 
@@ -212,10 +246,13 @@ func update(delta: float) -> void:
 		return
 	g.car_fade = 1.0
 	# sitting at home: the parked cars are made ready for a close look, one at a time
+	var was_idle := idle
 	idle = idle + delta if sp.mode == "home" else 0.0
-	if idle > 1.2:
-		showroom.prepare(parked + [current()])  # (any car parked since, after a swap)
+	if idle > 1.2 and was_idle <= 1.2:  # (once each time it settles: every frame it read the save each time)
+		showroom.prepare(parked + [driven()])  # (any car parked since, after a swap)
 	showroom.warm_step()
+	if booting and showroom.warm.is_empty() and showroom.warming == "":
+		booting = false
 
 
 ## True if it went through (the close look only stamps it OWNED then).
@@ -485,7 +522,7 @@ func parking_step(delta: float) -> void:
 ## burst of rubber and dust and a puff of smoke where they meet. Nothing is pushed: they just carry on.
 func contacts() -> void:
 	var cars_at: Array = []  # [key, centre, heading, half length, half width]
-	var me := current()
+	var me := driven()
 	cars_at.append(["me", Vector2(g.pos), float(g.heading)] + _half(me))
 	for k in parked.size():
 		var id: String = parked[k]
@@ -550,7 +587,7 @@ func obstacles(skip := -1) -> Array:
 ## A car's half length and half width on the page.
 func _half(id: String) -> Array:
 	var L := float(Vehicles.handling(id)["CAR_LEN"])
-	var v: Dictionary = Vehicles.SPECS.get(id, Vehicles.SPECS["evo"])
+	var v: Dictionary = Vehicles.SPECS.get(id, Vehicles.SPECS[Vehicles.STARTER])
 	return [L * 0.48, L * float(v["wid"]) / float(v["len"]) * 0.48]
 
 

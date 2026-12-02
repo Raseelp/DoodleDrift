@@ -229,6 +229,7 @@ func on_block(from: int) -> void:
 	labels = labels.filter(func(lb): return float(lb[0]) > end_len)
 	for lb in lbs:
 		piece["tasks"].append(func(): _label(piece["jobs"], float(lb[0]), String(lb[1])))
+	piece["tasks"].append(func(): piece["booked"] = true)  # (all its ground is booked by now: see booking())
 	piece["tasks"].append(func(): _finish(piece))
 	queue.append(piece)
 	if g.clock < 0.1 or not spread:  # the start of a run: everything now, before the first frame shows
@@ -237,6 +238,15 @@ func on_block(from: int) -> void:
 
 
 var queue: Array = []  # pieces still being laid out, in order
+
+
+## Whether a piece still has ground to book (its sea, side roads, landmarks, plots): the road waits for it.
+func booking() -> bool:
+	for pc in queue:
+		if not pc.get("booked", false):
+			return true
+	return false
+
 var _more: Array = []  # steps a step adds (one per plot), run right after it
 const BUDGET_US := 3000  # time per frame for laying out
 
@@ -1211,6 +1221,8 @@ func _plots(jobs: Array, a: int, b: int, side: float, cfg: Dictionary, gaps: Arr
 		# as deep as it can be without running into a plot already laid (on the inside of a bend they fan
 		# in towards each other), a side road, the start page's writing or the road elsewhere; else left empty
 		var depth := rng.randf_range(pr[2], pr[3])
+		if d == "docks" and side == sea_side(lens[i0]):  # on the quay: never past the waterfront (the sea there
+			depth = minf(depth, QUAY - (back - KERB) - 10.0)  # comes up to it; a plot past it left a notch in the water)
 		var poly := PackedVector2Array()
 		var ok := false
 		for tries in 3:
@@ -1597,6 +1609,12 @@ func _railway(i: int, side: float, la: float, lb: float) -> bool:
 			continue
 		total += run.size()
 		Kit4.rail_line(lj, run, _nrm(i) * side, rng)  # double broad-gauge track with overhead masts
+		var ends: Array = Kit4.depot(lj, run, _nrm(i) * side, true, rng) + Kit4.depot(lj, run, _nrm(i) * side, false, rng)
+		for foot: PackedVector2Array in ends:  # an engine shed at each end: the line stops somewhere real
+			var fb := Rect2(foot[0], Vector2.ZERO)
+			for q in foot:
+				fb = fb.expand(q)
+			bands.append({"poly": foot, "box": fb, "side": side, "a": la, "b": lb + 800.0, "district": "railway"})
 		for k in range(0, run.size() - 1, 20):  # the tracks' ground is taken: nothing is built on it, no line crosses it
 			var ch := run.slice(k, mini(k + 21, run.size()))
 			var e0 := Kit4.shifted(ch, _nrm(i) * side, -TRACK_CLEAR)
@@ -1641,6 +1659,8 @@ func _railway(i: int, side: float, la: float, lb: float) -> bool:
 			Kit4.station(lj, part, out, rng)
 			plots.append({"poly": area, "box": box, "side": side, "a": la, "b": lb + 800.0, "district": "station"})
 	plots.append_array(bands)
+	for bd in bands:  # and the road still to come keeps off the line, its ends and sheds (it used to run up to them)
+		_solid(bd["poly"], g.lens[b] + 3000.0)
 	var pc := {"jobs": lj, "end_len": g.lens[b] + 600.0}
 	_more.append(func(): _finish(pc))
 	return true
@@ -1772,14 +1792,14 @@ func _sea(la: float, lb: float, fade: float, side_override := 0.0) -> void:
 		for pl in parts:
 			next += _clip_whole(pl, c, 0)
 		parts = next
-	# each piece's water ends on a line square to the road at its two ends, so neighbouring pieces meet
-	# exactly; where the docks begin the rounded end is kept (the sea curves in there)
+	# each piece's water ends on a line square to the road at its far end; its start is not cut (the water
+	# already there is taken off below instead), so neighbouring pieces meet exactly however the road bends.
+	# Cut square at both ends, the pieces fanned apart on the outside of every bend (white wedges with straight
+	# edges in the sea) and overlapped on the inside (water drawn twice, darker).
 	var reach := front + SEA_FAR + 60.0
 	var ends: Array = []
 	if fade >= 0.0 and (district_at(g.lens[b] + 20.0) == "docks" or b >= g.road.size() - 2):  # (the docks go on: meet the next piece square)
 		ends.append([b, 1.0])
-	if la - _chapter_start(la) > 60.0:
-		ends.append([a, -1.0])
 	for en in ends:
 		var k: int = en[0]
 		var t := Vector2.from_angle(g._dir_at(k)) * float(en[1])  # pointing away from the piece
@@ -1798,7 +1818,7 @@ func _sea(la: float, lb: float, fade: float, side_override := 0.0) -> void:
 			var q: Vector2 = pl[vi]
 			var best := INF
 			var bi := a
-			for k in range(maxi(0, a - 10), mini(n, b + 11), 3):
+			for k in range(maxi(0, a - 130), mini(n, b + 11), 3):  # (back as far as its rounded start reaches)
 				var dd := q.distance_squared_to(road[k])
 				if dd < best:
 					best = dd
@@ -1812,6 +1832,16 @@ func _sea(la: float, lb: float, fade: float, side_override := 0.0) -> void:
 				break
 		if votes > 0 or probe_in:
 			sea.append(pl)
+	# minus the water already there (the pieces before) and anything already built (plots, landmarks, the
+	# railway): each piece fills only what its band reaches that is still open ground
+	for old in plots:
+		if not (old["box"] as Rect2).intersects(reach_box):
+			continue
+		var next: Array = []
+		for pl in sea:
+			next += _clip_whole(pl, old["poly"], 0)
+		sea = next
+	sea = sea.filter(func(pl): return not Geometry2D.is_polygon_clockwise(pl) and Kit3._area(pl) >= 400.0)
 	if sea.is_empty():
 		return
 	var coast := PackedVector2Array()  # the waterfront line itself, for the quay wall and the berths

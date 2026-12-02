@@ -16,7 +16,7 @@ run/main_scene="res://main.tscn"
 run/max_fps=60
 config/quit_on_go_back=false
 config/features=PackedStringArray("4.7")
-boot_splash/bg_color=Color(0.113725, 0.164706, 0.192157, 1)
+boot_splash/bg_color=Color(0.97, 0.965, 0.95, 1)
 boot_splash/show_image=false
 config/icon="res://art/icon.png"
 

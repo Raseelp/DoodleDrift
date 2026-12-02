@@ -102,8 +102,12 @@ TURBOS = {
         )
     )
 ''', 6500),
-    # Toyota 2JZ-GTE: as bundled (sequential twin turbos)
-    'supra': ('forced-induction/toyota_2jz_gte.mr', None, None, 6800),
+    # Ford Mustang GT (drift build): a big naturally aspirated cross-plane V8, the LS standing in for the Coyote
+    'mustang': ('atg-video-2/07_gm_ls.mr', 'Ford 5.0 V8 (Mustang GT)', None, 6500),
+    # Shelby GT500: the supercharged V8
+    'shelby': ('forced-induction/gm_ls_supercharged.mr', 'Ford 5.8 supercharged V8 (Shelby GT500)', None, 6500),
+    # Datsun 240K GT: a carburettor-era straight six (the M52's six standing in for the L-series)
+    'datsun': ('bmw/M52B28.mr', 'Nissan L-series straight six (240K GT)', None, 6500),
 }
 
 
@@ -117,10 +121,7 @@ TWEAKS = {
             ('sound-library/smooth/smooth_35.wav', '../es/sound-library/new/mild_exhaust.wav')],
     'polestar': [('audio_volume: 0.5 * 0.1,', 'audio_volume: 1.0,'),
                  ('name: "Mitsubishi 4G63 EVO Tune",', 'name: "Mitsubishi 4G63 EVO Tune",\n        jitter: 0.2,\n        noise: 0.05,')],
-    'supra': [('name: "Toyota 2JZ-GTE",', 'name: "Toyota 2JZ-GTE",\n        jitter: 0.3,\n        noise: 0.1,'),
-              ('            whistle_pitch: 1,', '            whistle_pitch: 1,\n            compressor_inlet: "airbox",'),
-              # (a muffler, not an open pipe: the bundled one let the turbo's air hiss straight through)
-              ('impulse_response: ir_lib.minimal_muffling_01', 'impulse_response: ir_lib.mild_exhaust_0')],
+    'datsun': [('name: "BMW M52B28",', 'name: "BMW M52B28",\n        jitter: 0.3,\n        noise: 0.1,')],
 }
 
 

@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bhm3xco2p1i70"
-path="res://.godot/imported/r34.png-49799f6a6ed5a80d362d6e69d4f59ac3.ctex"
+path.s3tc="res://.godot/imported/r34.png-49799f6a6ed5a80d362d6e69d4f59ac3.s3tc.ctex"
+path.etc2="res://.godot/imported/r34.png-49799f6a6ed5a80d362d6e69d4f59ac3.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://cars/r34.png"
-dest_files=["res://.godot/imported/r34.png-49799f6a6ed5a80d362d6e69d4f59ac3.ctex"]
+dest_files=["res://.godot/imported/r34.png-49799f6a6ed5a80d362d6e69d4f59ac3.s3tc.ctex", "res://.godot/imported/r34.png-49799f6a6ed5a80d362d6e69d4f59ac3.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

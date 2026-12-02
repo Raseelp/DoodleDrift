@@ -24,12 +24,16 @@ const StartPage = preload("res://scripts/start_page.gd")
 const PauseNote = preload("res://scripts/pause_note.gd")
 
 ## Cars: a sheet of 64 baked headings (8 x 8, first picture facing right, then clockwise).
+## "painted": the car's length in the first picture, px (measured from the sheet: the sheets are kept
+## compressed on the graphics chip, so they're never read back to measure them in the game).
 const CARS := {
-	"evo": {"name": "Red Evo", "sheet": "res://cars/evo.png", "px": 192},
-	"s14": {"name": "Silvia S14", "sheet": "res://cars/s14.png", "px": 192},
-	"r34": {"name": "Skyline R34", "sheet": "res://cars/r34.png", "px": 192},
-	"supra": {"name": "Supra MK4", "sheet": "res://cars/supra.png", "px": 192},
-	"polestar": {"name": "Polestar 1", "sheet": "res://cars/polestar.png", "px": 192},
+	"evo": {"name": "Red Evo", "sheet": "res://cars/evo.png", "px": 192, "painted": 157},
+	"s14": {"name": "Silvia S14", "sheet": "res://cars/s14.png", "px": 192, "painted": 154},
+	"r34": {"name": "Skyline R34", "sheet": "res://cars/r34.png", "px": 192, "painted": 154},
+	"polestar": {"name": "Polestar 1", "sheet": "res://cars/polestar.png", "px": 192, "painted": 154},
+	"mustang": {"name": "Mustang GT", "sheet": "res://cars/mustang.png", "px": 192, "painted": 154},
+	"shelby": {"name": "Shelby GT500", "sheet": "res://cars/shelby.png", "px": 192, "painted": 154},
+	"datsun": {"name": "Datsun 240K", "sheet": "res://cars/datsun.png", "px": 192, "painted": 154},
 }
 const Vehicles = preload("res://scripts/vehicles.gd")
 ## Papers: seamless textures, no printed lines.
@@ -39,10 +43,6 @@ const PAPERS := {
 	"kraft": {"name": "Kraft brown", "tex": "res://paper/kraft.jpg"},
 	"recycled": {"name": "Recycled grey", "tex": "res://paper/recycled.jpg"},
 }
-const DEFAULT_HOLD := 0.15  # seconds a side is held before the car flicks into a drift
-## Handling models (dev "handling"). Flow: the car is always loose, a held side swings it into a slide that
-## settles at a steady angle and carries the car round; letting go or switching sides swings it back like a
-## pendulum. Classic: the older grip-then-hold-to-drift model. Flow roads are wider with bigger corners.
 ## Dev: how high the camera sits above the car (lower: the hills, bridges and decks feel stronger).
 ## Dev: graphics level. Low halves the tyre smoke, rubber, smudges and crumbs (their per-frame script cost
 ## on weaker phones); everything else looks the same.
@@ -103,13 +103,7 @@ const JUMPS := {
 static var jump_forced := false  # a jump held the district last run (so turning it off lets go of it)
 const SLOPE_K := 700.0  # speed (px/s) gained or lost per unit of slope (downhill faster, uphill slower)
 const GRAVITY := 300.0  # px/s²: pulls the car back down after a crest throws it
-const HANDLING := {"flow": {"name": "Flow (always drifting)"}, "classic": {"name": "Classic (hold to drift)"}}
-const FLOW_ROAD := 1.45  # how much wider and rounder the road is in flow mode
-const FLOW_TURN := 1.35  # how hard the slide bends the travel (rad/s at a full sideways slide)
-const FLOW_ANGLE := [32.0, 50.0]  # the settled slide angle (degrees): light hold .. held on
-const FLOW_DEEP := [18.0, 1.2, 3.5]  # held on the same side, the slide keeps deepening: + degrees, from .. to (s)
-const FLOW_SPRING := 22.0  # pendulum: how hard the car swings to the wanted angle
-const FLOW_DAMP := 6.5  # and how fast the swing settles (lower overshoots more)
+const FLOW_ROAD := 1.45  # how much wider and rounder the road is (made for the always-sliding handling)
 
 const SPEED := 330.0  # top speed: only reached on a long straight (the pull fades above STRONG_PULL)
 const STRONG_PULL := 250.0  # full acceleration up to here ...
@@ -123,16 +117,6 @@ const GEAR_TOP := [80.0, 145.0, 210.0, 280.0, 360.0]
 const IDLE_RPM := 1000.0
 const SHIFT_RPM := 7000.0  # changes up here ...
 const PULL_RPM := 3600.0  # ... and lands about here in the next gear
-const TURN := 2.7  # how fast the nose swings in a full drift (rad/s)
-const SLIDE_TURN := 0.45  # in the light slide before a drift, the nose swings this share of TURN
-const SLIDE_GRIP := 1.3  # full drift: the rear has let go and the car slides on the way it was going
-const GRIP := 6.0  # gripping: the tyres pull the travel round to where the nose points
-const ALIGN := 2.2  # gripping: the rear catches and swings the nose back towards the travel
-const YAW_LAG := 6.0  # the car's weight: how quickly the turn rate follows what's asked (1/s)
-const STEER_IN := 7.0  # a held side builds this fast (1/s) ...
-const STEER_OUT := 4.0  # ... and fades this fast once let go
-const DRIFT_IN := 4.5  # the slide deepens into a drift this fast (1/s) ...
-const DRIFT_OUT := 1.4  # ... and the rear regains grip this slowly once let go
 const CAR_LEN := 76.0
 const CAR_R := 17.0
 const STEP := 8.0  # road centre points this far apart
@@ -181,8 +165,10 @@ const ENGINES := {
 	"evo": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 7000, 7500]},  # 4G63T: 2.0 turbo four
 	"s14": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 7000]},  # SR20DET: 2.0 turbo four
 	"r34": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000]},  # RB26DETT: 2.6 twin turbo six
-	"supra": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6800]},  # 2JZ-GTE: 3.0 sequential twin turbo six
 	"polestar": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500]},  # 2.0 turbo four with an electric motor's whine
+	"mustang": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500]},  # a big cross-plane V8
+	"shelby": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500]},  # the same V8, supercharged
+	"datsun": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500]},  # a straight six
 	"generic": {"layers": [["res://sounds/engine_generic/loop_5.ogg", 3000.0]]},
 }
 ## The road's ink, per drawing style: texture, colour, width, chance a stroke is gone over again, chance of
@@ -216,7 +202,6 @@ var carry_hold := false  # a finger still down from holding DRIVE in the garage:
 var home_hold := 0.0  # how long a side has been held on the start page (a short hold starts the run)
 const HOLD_TO_START := 0.25
 var pause_btn: Button
-var hold_delay := DEFAULT_HOLD
 
 # The car
 var pos := Vector2.ZERO
@@ -225,11 +210,9 @@ var vdir := -PI * 0.5  # the way it is actually travelling
 var yaw := 0.0
 var speed := 0.0  # each run pulls away from a standstill
 var slip := 0.0
-var hold_t := 0.0
-var flow := true  # dev "handling" is flow
-var road_k := 1.0  # road size factor (FLOW_ROAD in flow mode)
-var slip_v := 0.0  # how fast the slide angle is swinging (flow)
-var same_t := 0.0  # how long the same side has been held (flow: a switch starts it again)
+var road_k := FLOW_ROAD  # road size factor
+var slip_v := 0.0  # how fast the slide angle is swinging (rad/s)
+var slide := Vehicles.new_slide()  # the drift's state (vehicles.gd slide_step)
 var held_side := 0
 var steer := 0.0  # the held side, eased: -1 left .. 1 right
 var drift_amt := 0.0  # 0 gripping .. 1 full drift, eased in and out
@@ -239,7 +222,7 @@ var prev_best := 0  # best score before this run
 var car_tex: Texture2D
 var car_px := 192
 var car_scale := 1.0
-var hd: Dictionary = Vehicles.handling("evo")  # the driven car's handling, from its real specs (vehicles.gd)
+var hd: Dictionary = Vehicles.handling(Vehicles.STARTER)  # the driven car's handling, from its real specs (vehicles.gd)
 
 # The road: centre points, their widths, running length
 var road := PackedVector2Array()
@@ -290,6 +273,7 @@ var skid_quiet := 0.0  # how long the car has been gripping with no side held; t
 const SKID_GRACE := 0.6
 var live_tear := [null, null]  # {pts, w, seed}
 var still_marks: Array = []
+var prune_jobs: Array = []  # (the clean-up behind the car still to do: _track does one a frame)
 var mark_bucket: Node2D
 var bucket_fns: Array = []  # {node, p}
 var world: Node2D  # everything on the paper (the 3D cameras film it; the screen hides it then)
@@ -403,13 +387,16 @@ func _ready() -> void:
 	# from it, like the close look's car over its parked sprite, sits off by the difference)
 	get_viewport().size_changed.connect(func() -> void: view = get_viewport_rect().size)
 	var cfg := _load()
-	hold_delay = float(cfg.get_value("dev", "hold", DEFAULT_HOLD))
-	flow = String(cfg.get_value("dev", "handling", "flow")) != "classic"
-	road_k = FLOW_ROAD if flow else 1.0
-	var car_id := String(cfg.get_value("dev", "car", "evo"))
-	var car: Dictionary = CARS.get(car_id, CARS["evo"])
-	hd = Vehicles.handling(car_id if CARS.has(car_id) else "evo")
-	car_spec = Vehicles.SPECS.get(car_id, Vehicles.SPECS["evo"])
+	_retired(cfg)
+	for k in CARS:
+		if not car_len_px.has(CARS[k]["sheet"]):
+			car_len_px[CARS[k]["sheet"]] = float(CARS[k]["painted"])
+	var car_id := String(cfg.get_value("dev", "car", Vehicles.STARTER))
+	if not CARS.has(car_id):
+		car_id = Vehicles.STARTER
+	var car: Dictionary = CARS[car_id]
+	hd = Vehicles.handling(car_id)
+	car_spec = Vehicles.SPECS[car_id]
 	var pap: Dictionary = PAPERS.get(String(cfg.get_value("dev", "paper", "white")), PAPERS["white"])
 	var jump: Dictionary = JUMPS.get(String(cfg.get_value("dev", "jump", "off")), JUMPS["off"])
 	if jump.has("district"):
@@ -723,7 +710,7 @@ const PHRASES := [
 ]
 
 
-var dbg := {"grow": 0, "grow_us": 0, "marks_us": 0}  # benchmark counters (scripts/bench.gd reads them)
+var dbg := {"grow": 0, "grow_us": 0, "marks_us": 0, "rushed": 0}  # benchmark counters (scripts/bench.gd reads them)
 
 
 func _grow_road() -> void:
@@ -732,6 +719,13 @@ func _grow_road() -> void:
 	while lens[lens.size() - 1] < _progress_len() + 2200.0:
 		if grown >= 1 and clock > 0.1 and Street.spread:
 			break  # one piece a frame while driving (it's laid far ahead), so a frame never does several
+		if street.booking() and lens[lens.size() - 1] > _progress_len() + 900.0:
+			break  # the pieces before still have ground to book (their sea, side roads, landmarks, plots): the next
+			# one waits for it, so its checks see all of it. Laid before, the road could end aimed at ground booked a
+			# moment later, boxed in (in the docks, by its own sea) and wind round in fallbacks. (Never so long the
+			# car could reach the end: 900 px ahead it goes on regardless, counted in dbg.)
+		if street.booking():
+			dbg["rushed"] += 1
 		grown += 1
 		if phrase_left <= 0:
 			phase = (phase + 1) % PHRASES.size()
@@ -757,29 +751,7 @@ func _grow_road() -> void:
 			fallbacks += 1
 			piece_w = 1.0
 			pending_corners.clear()
-			# turn back up the page; if that would run through the gear or the settings, turn hard away instead
-			var keep := road.size()
-			var dir0 := road_dir
-			var away := _away_from_no_road()
-			var turns := [wrapf(-PI * 0.5 - road_dir, -PI, PI) * 0.6, 0.0, away * 1.4, away * 2.4, -away * 1.4, -away * 2.4, away * 3.0, -away * 3.0]
-			# (the fallback keeps off what's built too: it used to run over rivers, bridges and buildings, and
-			# when every way was blocked it took the last one regardless, once straight through a dam's canyon.
-			# Now a way over something built is never taken while another isn't; the writing is the lesser harm)
-			var pick := -1
-			for strict in [true, false]:
-				for k in turns.size():
-					_lay([[120.0, 0.0, float(turns[k]) / 120.0]])
-					var bad: bool = _over_built(keep) or (strict and (_crosses_no_road(keep) or _heads_into_no_road() or _heads_into_built()))
-					road.resize(keep)
-					widths.resize(keep)
-					lens.resize(keep)
-					road_dir = dir0
-					if not bad:
-						pick = k
-						break
-				if pick >= 0:
-					break
-			_lay([[120.0, 0.0, float(turns[pick if pick >= 0 else turns.size() - 1]) / 120.0]])  # (none: as before, the last)
+			_fallback()
 		phrase_left -= 1
 		if placed and history[history.size() - 1] in ["bigbridge", "dam"]:
 			_wonder(history[history.size() - 1], start)
@@ -802,6 +774,47 @@ func _grow_road() -> void:
 		_place_things(start)
 		dbg["grow"] += 1
 	dbg["grow_us"] += Time.get_ticks_usec() - t0
+
+
+## When no block fits: a short, gentle piece. It never runs over the road already laid and never turns the
+## road back down the page, so a run of them can't wind into a knot. Best a way clear of anything built with
+## room to carry on, then any way clear of what's built, and only if every way is blocked the one over the
+## least of it. (It used to bend as tight as 40 px, check neither, and take the tightest bend when all were
+## blocked: in the docks each piece's own sea then blocked the next, and the road wound into a ball.)
+const FALL_LEN := 200.0
+const FALL_TURN := 1.0  # the most it turns over FALL_LEN (a radius of 200: hairpin tight, still drivable)
+
+
+func _fallback() -> void:
+	var keep := road.size()
+	var dir0 := road_dir
+	var up := wrapf(-PI * 0.5 - road_dir, -PI, PI)
+	var away := _away_from_no_road()
+	var turns := [clampf(up * 0.6, -FALL_TURN, FALL_TURN), 0.0, away * 0.5, -away * 0.5, away * FALL_TURN, -away * FALL_TURN]
+	var pick := 0
+	var best := INF
+	for k in turns.size():
+		_lay([[FALL_LEN, 0.0, float(turns[k]) / FALL_LEN]])
+		var cost := float(k)
+		if _hits_old_road(keep) or absf(wrapf(road_dir + PI * 0.5, -PI, PI)) > 1.9:
+			cost += 3e6
+		else:
+			var over := 0
+			for q in range(keep, road.size(), 3):
+				if street.blocks(road[q], widths[q] * 0.5):
+					over += 1
+			if over > 0:
+				cost += 2e6 + over * 10.0
+			elif _crosses_no_road(keep) or _heads_into_no_road() or _heads_into_built():
+				cost += 1e6
+		road.resize(keep)
+		widths.resize(keep)
+		lens.resize(keep)
+		road_dir = dir0
+		if cost < best:
+			best = cost
+			pick = k
+	_lay([[FALL_LEN, 0.0, float(turns[pick]) / FALL_LEN]])
 
 
 func _pick_block() -> String:
@@ -827,7 +840,7 @@ func _block_weight(kind: String, base: float, d: float) -> float:
 		base *= street.block_mul(kind)  # the district shapes the road
 	if kind == "decreasing":
 		return base * smoothstep(0.5, 0.9, d)  # late in a run only, and rare
-	if kind == "hairpin" and flow:
+	if kind == "hairpin":
 		return base * 0.4 * lerpf(0.6, 1.3, d)  # flow wants big sweepers; hairpins stay a rare treat
 	if kind in ["hairpin", "esses", "squeeze"]:
 		return base * lerpf(0.6, 1.3, d)
@@ -843,6 +856,34 @@ func _next_side() -> float:
 	if same_run >= 2:
 		return -last_side
 	return -last_side if rng.randf() < 0.75 else last_side
+
+
+## Whether road laid from `keep` on comes too close to the road before it (its own width apart).
+func _hits_old_road(keep: int) -> bool:
+	var lo := maxi(0, keep - 700)
+	var near_len := lens[keep - 1] - 500.0
+	# only the older points that could be near the new piece at all (its box, grown by the widest gap)
+	var nb := Rect2(road[keep], Vector2.ZERO)
+	var wmax := 0.0
+	for i in range(keep, road.size(), 2):
+		nb = nb.expand(road[i])
+		wmax = maxf(wmax, widths[i])
+	for j in range(lo, keep, 3):
+		wmax = maxf(wmax, widths[j])
+	nb = nb.grow(wmax * 1.95)  # the largest gap two points can need
+	var cand: Array[int] = []
+	for j in range(lo, keep, 3):
+		if lens[j] > near_len:
+			break
+		if nb.has_point(road[j]):
+			cand.append(j)
+	for i in range(keep, road.size(), 2):
+		var p := road[i]
+		for j in cand:
+			var gap := (widths[j] + widths[i]) * 0.95
+			if p.distance_squared_to(road[j]) < gap * gap:
+				return true
+	return false
 
 
 ## Builds a block and keeps it only if it stays clear of the road already laid and keeps heading up the
@@ -935,33 +976,8 @@ func _try_block(kind: String, attempt: int) -> bool:
 	var ok := absf(wrapf(road_dir - (-PI * 0.5), -PI, PI)) < 1.9
 	if ok and (_crosses_no_road(keep) or _heads_into_no_road()):  # never through the gear or the settings
 		ok = false  # writing (close by is fine); and not aimed straight at them, so it turns away in time
-	if ok:
-		var lo := maxi(0, keep - 700)
-		var near_len := lens[keep - 1] - 500.0
-		# only the older points that could be near the new piece at all (its box, grown by the widest gap)
-		var nb := Rect2(road[keep], Vector2.ZERO)
-		var wmax := 0.0
-		for i in range(keep, road.size(), 2):
-			nb = nb.expand(road[i])
-			wmax = maxf(wmax, widths[i])
-		for j in range(lo, keep, 3):
-			wmax = maxf(wmax, widths[j])
-		nb = nb.grow(wmax * 1.95)  # the largest gap two points can need
-		var cand: Array[int] = []
-		for j in range(lo, keep, 3):
-			if lens[j] > near_len:
-				break
-			if nb.has_point(road[j]):
-				cand.append(j)
-		for i in range(keep, road.size(), 2):
-			var p := road[i]
-			for j in cand:
-				var gap := (widths[j] + widths[i]) * 0.95
-				if p.distance_squared_to(road[j]) < gap * gap:
-					ok = false
-					break
-			if not ok:
-				break
+	if ok and _hits_old_road(keep):
+		ok = false
 	if ok and street != null:  # never over a side road
 		for i in range(keep, road.size(), 3):
 			if street.blocks(road[i], widths[i] * 0.5):
@@ -1511,27 +1527,34 @@ func _track() -> void:
 		var behind := lens[0]
 		while not corners.is_empty() and float(corners[0]["len"]) < behind:
 			corners.pop_front()
-		scrib.prune(behind)
-		inks.prune(behind)
-		street.prune(behind)
-		while not seams.is_empty() and float(seams[0]["len"]) < behind:
-			seams.pop_front()
-		while not page_bits.is_empty() and float(page_bits[0]["len"]) < behind:
-			(page_bits.pop_front()["node"] as Node).queue_free()
-		while not chunks.is_empty() and float(chunks[0]["end_len"]) < behind:
-			(chunks.pop_front()["node"] as Node).queue_free()
-		coins = coins.filter(func(c): return not c["got"] and Vector2(c["p"]).distance_to(pos) < 1500.0)
-		things_dirty = true
-		var keep: Array = []
-		var seen := _view_rect().grow(400.0)
-		for m in still_marks:
-			if seen.intersects(m["box"]):
-				keep.append(m)
-			else:
-				if m["node"] == mark_bucket:
-					mark_bucket = null
-				(m["node"] as Node).queue_free()
-		still_marks = keep
+		# the rest of the clean-up behind the car, one part a frame (all in one frame it stuttered the ride)
+		prune_jobs = [scrib.prune.bind(behind), inks.prune.bind(behind), street.prune.bind(behind), _prune_pages.bind(behind), _prune_marks]
+	if not prune_jobs.is_empty():
+		(prune_jobs.pop_front() as Callable).call()
+
+
+func _prune_pages(behind: float) -> void:
+	while not seams.is_empty() and float(seams[0]["len"]) < behind:
+		seams.pop_front()
+	while not page_bits.is_empty() and float(page_bits[0]["len"]) < behind:
+		(page_bits.pop_front()["node"] as Node).queue_free()
+	while not chunks.is_empty() and float(chunks[0]["end_len"]) < behind:
+		(chunks.pop_front()["node"] as Node).queue_free()
+
+
+func _prune_marks() -> void:
+	coins = coins.filter(func(c): return not c["got"] and Vector2(c["p"]).distance_to(pos) < 1500.0)
+	things_dirty = true
+	var keep: Array = []
+	var seen := _view_rect().grow(400.0)
+	for m in still_marks:
+		if seen.intersects(m["box"]):
+			keep.append(m)
+		else:
+			if m["node"] == mark_bucket:
+				mark_bucket = null
+			(m["node"] as Node).queue_free()
+	still_marks = keep
 
 
 # ---------------------------------------------------------------- loop
@@ -1654,72 +1677,38 @@ func _notification(what: int) -> void:
 			inks.save()
 
 
-## How a real drift goes, eased so no step is sudden. A held side first loads the car into a light slide
-## (the rear steps out a little and the nose eases round). Keep holding past `hold_delay` and the rear lets
-## go fully: the slide deepens into a drift, the nose swings hard while the car keeps travelling on its old
-## line. Let go and it unwinds the same way: the rear tyres slowly find grip again, they swing the nose back
-## towards the way the car is going (the "catch"), and the travel bends round until both line up.
-## Nothing jumps: the turn rate has weight (YAW_LAG), and the input and the drift both ease in and out.
+## The car's handling: the car is always loose, a held side swings it into a drift that settles at its angle
+## and carries the car round (deeper the longer it's held); letting go or switching sides swings it back like a
+## pendulum. How easily depends on the car (vehicles.gd: its tier and its character).
 func _drive(delta: float) -> void:
-	if flow:
-		_steer_flow(delta)
-	else:
-		_steer_classic(delta)
+	_steer(delta)
 	_move(delta)
 
 
-## Flow handling (after Absolute Drift): the slide angle is a damped spring towards a wanted angle, so it
-## settles steady in a held drift and swings through on a release or a side switch. The slide itself turns
-## the car's travel (more sideways = tighter line); throttle is always on, so speed mostly holds.
-func _steer_flow(delta: float) -> void:
+func _steer(delta: float) -> void:
 	var side := _input_side()
-	hold_t = hold_t + delta if side != 0 else 0.0
 	steer += (side - steer) * (1.0 - exp(-delta * (8.0 if side != 0 else 4.0)))
-	same_t = same_t + delta if side != 0 and side == held_side else 0.0
 	held_side = side
-	var s := wrapf(heading - vdir, -PI, PI)
-	var ang := lerpf(hd["FLOW_ANGLE"][0], hd["FLOW_ANGLE"][1], smoothstep(0.0, 1.2, hold_t))
-	ang += FLOW_DEEP[0] * smoothstep(FLOW_DEEP[1], FLOW_DEEP[2], same_t)  # deeper slide = tighter line, more scrub
-	var want := steer * deg_to_rad(ang) * smoothstep(0.0, 90.0, speed)  # no swinging the nose round while standing still
-	slip_v += ((want - s) * hd["FLOW_SPRING"] - slip_v * hd["FLOW_DAMP"]) * delta
-	s = clampf(s + slip_v * delta, -1.35, 1.35)
-	if absf(s) >= 1.35:
-		slip_v = 0.0
-	vdir += hd["FLOW_TURN"] * sin(s) * inks.grip_mul(pos) * minf(1.0, speed / 150.0) * delta  # no pivoting on the spot
+	var grip: float = inks.grip_mul(pos)
+	var pace := smoothstep(0.0, 90.0, speed)  # (no swinging the nose round standing still)
+	var b := wrapf(heading - vdir, -PI, PI)
 	var old := heading
-	heading = vdir + s
+	slide["b"] = b
+	slide["w"] = slip_v  # (a bump's kick, if one came)
+	var n := maxi(1, ceili(delta * 120.0))
+	var dt := delta / n
+	for k in n:
+		Vehicles.slide_step(hd, slide, side, pace, dt)
+		b = slide["b"]
+		# the drift bends the travel: the more sideways, the tighter the line (never pivoting on the spot)
+		vdir += hd["FLOW_TURN"] * sin(b) * grip * minf(1.0, speed / 150.0) * dt
+	slip_v = slide["w"]
+	heading = vdir + b
 	yaw = wrapf(heading - old, -PI, PI) / maxf(delta, 0.0001)
-	slip = absf(s)
+	slip = absf(b)
 	drift_amt = clampf(slip / 0.7, 0.0, 1.0)
-	if slip > 0.15 and speed > DRIFT_FLOOR:  # the tyres scrub like the classic drift: deeper slide, more speed lost, so the line tightens
-		speed = maxf(DRIFT_FLOOR, speed - hd["SCRUB"] * sin(minf(slip, 1.4)) * delta)
-
-
-func _steer_classic(delta: float) -> void:
-	var side := _input_side()
-	hold_t = hold_t + delta if side != 0 else 0.0  # switching sides without letting go keeps the drift
-	steer += (side - steer) * (1.0 - exp(-delta * (STEER_IN if side != 0 else STEER_OUT)))
-	var want := 0.0
-	if side != 0:
-		want = 1.0 if hold_t >= hold_delay else 0.35
-	drift_amt += (want - drift_amt) * (1.0 - exp(-delta * (hd["DRIFT_IN"] if want > drift_amt else hd["DRIFT_OUT"])))
-	var s := wrapf(heading - vdir, -PI, PI)
-	# The catch only works on a car that is actually sliding: in a light turn the tyres grip, the path
-	# bends with the nose, and nothing pulls the nose back (that made a tap pivot the car on the spot).
-	var catch := clampf(absf(s) / 0.5, 0.0, 1.0) * (1.0 - drift_amt)
-	var yaw_want: float = steer * hd["TURN"] * lerpf(SLIDE_TURN, 1.0, drift_amt) - s * hd["ALIGN"] * catch
-	yaw += (yaw_want - yaw) * (1.0 - exp(-delta * hd["YAW_LAG"]))
-	heading += yaw * delta
-	var grip := lerpf(hd["GRIP"], SLIDE_GRIP, drift_amt * drift_amt)  # grip holds through a light turn, goes in the drift
-	grip *= inks.grip_mul(pos)  # crayon wax, wet ink
-	s = wrapf(heading - vdir, -PI, PI)
-	vdir += s * (1.0 - exp(-delta * grip))  # the travel bends towards the nose, harder the more grip
-	s = wrapf(heading - vdir, -PI, PI)
-	if absf(s) > 1.35:  # never more than sideways
-		vdir = heading - signf(s) * 1.35
-	slip = absf(wrapf(heading - vdir, -PI, PI))
-	if slip > 0.15 and speed > DRIFT_FLOOR:  # the tyres scrub: a long drift drops a gear, the exit pulls back up
-		speed = maxf(DRIFT_FLOOR, speed - hd["SCRUB"] * sin(minf(slip, 1.4)) * delta)
+	if slip > 0.15 and speed > hd["FLOOR"]:  # a drift scrubs speed (deeper, more); let go and it pulls back up
+		speed = maxf(hd["FLOOR"], speed - hd["SCRUB"] * sin(minf(slip, 1.4)) * delta)
 
 
 ## The lowest the camera's centre may sit on a quick restart: with the start line just above the screen's
@@ -1742,17 +1731,16 @@ func apply_dev(key: String, value: Variant) -> void:
 		"paper":
 			paper.texture = load(PAPERS.get(String(value), PAPERS["white"])["tex"])
 		"car":
-			var car: Dictionary = CARS.get(String(value), CARS["evo"])
-			hd = Vehicles.handling(String(value) if CARS.has(String(value)) else "evo")
-			car_spec = Vehicles.SPECS.get(String(value), Vehicles.SPECS["evo"])
+			var cid := String(value) if CARS.has(String(value)) else Vehicles.STARTER
+			var car: Dictionary = CARS[cid]
+			hd = Vehicles.handling(cid)
+			car_spec = Vehicles.SPECS[cid]
 			car_tex = load(car["sheet"])
-			_load_engine(String(value) if CARS.has(String(value)) else "evo")
+			_load_engine(cid)
 			car_px = int(car["px"])
 			if not car_len_px.has(car["sheet"]):
 				car_len_px[car["sheet"]] = _painted_width(car_tex.get_image(), car_px)
 			car_scale = hd["CAR_LEN"] / maxf(8.0, float(car_len_px[car["sheet"]]))
-		"hold":
-			hold_delay = float(value)
 		"depth":
 			_set_depth(String(value))
 		"graphics":
@@ -1851,7 +1839,7 @@ func _seam_bump() -> void:
 			jolt_t = clock
 			jolt_k = 1.0 if drop else 0.5
 			speed *= 0.9 if drop else 0.97
-			yaw += rng.randf_range(-1.0, 1.0) * jolt_k
+			slip_v += rng.randf_range(-1.0, 1.0) * jolt_k * 1.5  # (a kick to the body's swing)
 			_play("bump", -2.0 if drop else -9.0, 0.75)
 			Game.vibrate(45 if drop else 15)
 	prev_y = pos.y
@@ -2007,7 +1995,7 @@ func _sound_setup() -> void:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		shots.append(p)
-	_load_engine(String(_load().get_value("dev", "car", "evo")))
+	_load_engine(String(_load().get_value("dev", "car", Vehicles.STARTER)))
 	_radio()
 
 
@@ -2235,7 +2223,7 @@ func _score(delta: float) -> void:
 		chain_grace = CHAIN_GRACE
 		swap_wait = false
 		var deg := rad_to_deg(slip)
-		var steep := smoothstep(CHAIN_DEG, 65.0, deg)  # flow drifts settle at 32-50 and deepen to ~68 when held
+		var steep := smoothstep(CHAIN_DEG, 65.0, deg)  # drifts settle at 30-60 and deepen when held
 		var angle := lerpf(0.4, 1.0, steep) * (1.0 - smoothstep(85.0, 100.0, deg))  # a shallow slide still pays 40%, most from 65; past 90 is a spin
 		var pace := clampf(speed / DRIFT_FLOOR, 0.2, 1.0)  # full pay at drift speed (a drift scrubs the car down to DRIFT_FLOOR); less only when crawling
 		var edge := absf(widths[progress_i] * 0.5 - pos.distance_to(road[progress_i]))
@@ -2976,6 +2964,51 @@ func _panel(title: String, lines: Array, buttons: Array) -> Control:
 		box.add_child(btn)
 	ui.add_child(o)
 	return o
+
+
+## The Supra left the garage (2026-12) and the Mustang took its place: a Supra you had (driving it, owning it,
+## parked) is the Mustang now, so nothing bought is lost.
+static func _retired(cfg: ConfigFile) -> void:
+	var changed := false
+	if String(cfg.get_value("dev", "car", "")) == "supra":
+		cfg.set_value("dev", "car", "mustang")
+		changed = true
+	for key in ["owned", "parked"]:
+		var arr: Array = (cfg.get_value("garage", key, []) as Array).duplicate()
+		var i := arr.find("supra")
+		if i < 0:
+			continue
+		if arr.has("mustang"):
+			arr.remove_at(i)
+		else:
+			arr[i] = "mustang"
+		cfg.set_value("garage", key, arr)
+		changed = true
+	# (2026-12) a cheaper car became the first car, free (the Polo, now the Datsun), and the Evo one to buy. A save
+	# from before (anything in it at all) started with the Evo: it keeps it, and drives it still if it never chose another
+	if not cfg.has_section_key("garage", "starter"):
+		if not cfg.get_sections().is_empty():
+			var owned: Array = (cfg.get_value("garage", "owned", []) as Array).duplicate()
+			if not owned.has("evo"):
+				owned.append("evo")
+			cfg.set_value("garage", "owned", owned)
+			if not cfg.has_section_key("dev", "car"):
+				cfg.set_value("dev", "car", "evo")
+		cfg.set_value("garage", "starter", Vehicles.STARTER)
+		changed = true
+	# (2026-12) the Polo and the Tiida left the garage: a save driving one drives the first car now, and they're
+	# struck off what it owns and where it parks
+	if String(cfg.get_value("dev", "car", "")) in ["polo", "tiida"]:
+		cfg.set_value("dev", "car", Vehicles.STARTER)
+		changed = true
+	for key in ["owned", "parked"]:
+		var arr: Array = cfg.get_value("garage", key, [])
+		var kept: Array = arr.filter(func(x) -> bool: return x != "polo" and x != "tiida")
+		if kept.size() != arr.size():
+			cfg.set_value("garage", key, kept)
+			changed = true
+	if changed:
+		cfg.save(SAVE)
 
 
 static func _load() -> ConfigFile:

@@ -921,6 +921,61 @@ static func rail_line(jobs: Array, run: PackedVector2Array, out: Vector2, r: Ran
 			jobs.append(["poly_c", PackedVector2Array([a, a + Kit.LIFT * 16.0]), 1.2, Color(PENCIL, 0.7)])
 
 
+## Where a line ends (`at_start`: its first end): a small engine shed over both tracks, their buffer stops inside,
+## a locomotive standing half out of it for repair, and a fitters' platform alongside with oil drums and a
+## parts crate. A line ends somewhere real, even if the camera ever sees it. Returns the ground it takes.
+static func depot(jobs: Array, run: PackedVector2Array, out: Vector2, at_start: bool, r: RandomNumberGenerator) -> Array:
+	var line := run.duplicate()
+	if at_start:
+		line.reverse()
+	var n := line.size()
+	if n < 20:
+		return []
+	var L := length_of(line)
+	var end := line[n - 1]
+	var t := (line[n - 1] - line[n - 9]).normalized()  # along the line, towards its end
+	var nv := t.orthogonal()
+	if nv.dot(out) < 0.0:
+		nv = -nv
+	# the locomotive on the outer track, its back half inside the shed (drawn first: the roof hides that half)
+	var outer := shifted(line, out, TRACKS * 0.5)
+	train(jobs, outer, L - 185.0, 0, r)
+	# the shed
+	var c := end - t * 62.0
+	var foot := Kit._obox(c, t, Vector2(68.0, TRACKS * 0.5 + 22.0))
+	Kit.shadow(jobs, foot, 28.0)
+	var roof := Kit.block(jobs, foot, 26.0, r, "plain")
+	jobs.append(["fill", roof, Color(0.8, 0.79, 0.76, 0.97)])
+	Kit.hatch(jobs, roof, 4.0, nv.angle(), Color(PENCIL, 0.22), 0.8)  # corrugated roof sheets
+	var rc := (roof[0] + roof[2]) * 0.5
+	jobs.append(["poly_c", PackedVector2Array([rc - t * 64.0, rc + t * 64.0]), 1.4, Color(PENCIL, 0.6)])  # the ridge
+	for k in 3:  # smoke vents along the ridge
+		var q := rc + t * (k - 1) * 36.0
+		jobs.append(["fill", Kit._obox(q, t, Vector2(5.0, 4.0)), Color(0.35, 0.35, 0.38, 0.8)])
+	Kit.hand(jobs, roof, r, 1.5, 0.9)
+	# its open doors at the mouth, folded back against the walls
+	var mouth := c - t * 68.0
+	for e: float in [-1.0, 1.0]:
+		var hinge := mouth + nv * e * (TRACKS * 0.5 + 22.0)
+		Kit.line(jobs, hinge, hinge - t * 22.0 + nv * e * 6.0, r, 2.0, 0.8)
+	# the fitters' platform beside it, on the far side from the road
+	var pc := end - t * 180.0 + nv * (TRACKS * 0.5 + 34.0)
+	var plat := Kit._obox(pc, t, Vector2(60.0, 10.0))
+	Kit.shadow(jobs, plat, 5.0)
+	var ptop := Kit.block(jobs, plat, 5.0, r, "plain")
+	jobs.append(["fill", ptop, Color(0.86, 0.85, 0.82, 0.97)])
+	Kit.hand(jobs, ptop, r, 1.0, 0.8)
+	for k in 3:  # oil drums
+		var q := pc + Kit.LIFT * 5.0 + t * (k * 12.0 - 46.0)
+		jobs.append(["disc", q, 4.5, Color(0.3, 0.34, 0.4, 0.85)])
+		jobs.append(["ring", q, 4.5, 1.0, Color(PENCIL, 0.8)])
+	var crate := Kit._obox(pc + Kit.LIFT * 5.0 + t * 30.0, t, Vector2(10.0, 7.0))
+	var ctop := Kit.block(jobs, crate, 8.0, r, "plain")
+	jobs.append(["fill", ctop, Color(0.72, 0.6, 0.42, 0.9)])
+	Kit.hand(jobs, ctop, r, 0.9, 0.8)
+	return [foot, plat]
+
+
 ## The point and direction at distance `d` along a line.
 static func along(line: PackedVector2Array, d: float) -> Array:
 	var acc := 0.0

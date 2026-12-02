@@ -25,7 +25,7 @@ AFTER_S = 0.7   # kept after it catches, fading out under the game's engine
 
 
 def main(src):
-    for car in ['evo', 's14', 'r34', 'supra', 'polestar']:
+    for car in ['evo', 's14', 'r34', 'polestar', 'mustang', 'shelby', 'datsun']:
         found = glob.glob(os.path.join(src, car, '*', 'telemetry', 'startup.csv'))
         if not found:
             found = glob.glob(os.path.join(src, car + '_*', '*', 'telemetry', 'startup.csv'))

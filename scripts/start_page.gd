@@ -10,6 +10,7 @@ extends Node
 ## The settings are written on the paper to the right, beside the gear; the gear moves the camera there,
 ## any other tap back.
 
+const Vehicles = preload("res://scripts/vehicles.gd")
 const DrawNode = preload("res://scripts/draw_node.gd")
 const Garage = preload("res://scripts/garage.gd")
 const PENCIL := Color(0.19, 0.19, 0.24, 0.88)
@@ -70,8 +71,7 @@ var start_cam := Vector2(0, 70)  # where it starts
 var start_zoom := 1.0
 var home_zoom := 1.0
 var hits: Array = []  # settings rows: {rect, kind, key, opts, def}
-var rebuild := false  # a change that needs the page drawn again (handling: the road itself changes)
-var drag_key := ""
+var rebuild := false  # a change that needs the page drawn again (a jump: the road itself changes)
 var title_y := 600.0
 var meet_bot := 600.0
 var pad := Vector2.ZERO  # the middle of the figure of eight
@@ -365,7 +365,7 @@ func _art_key() -> String:
 
 
 func _stats_key() -> String:
-	return "%s|%s" % [art_scale, String(_cfg().get_value("dev", "car", "evo"))]
+	return "%s|%s" % [art_scale, String(_cfg().get_value("dev", "car", Vehicles.STARTER))]
 
 
 ## Shows the still drawing: a kept image if there is one, else draws it once into an image (a frame later
@@ -728,14 +728,9 @@ func drag(wp: Vector2) -> void:
 	if mode == "look":
 		garage.drag(wp)  # (a swipe round the car)
 		return
-	if mode == "settings" and drag_key == "hold":
-		for h in hits:
-			if h["key"] == "hold":
-				_slide(h, wp)
 
 
 func release() -> void:
-	drag_key = ""
 	if garage:
 		garage.release()
 
@@ -781,9 +776,6 @@ func _use(h: Dictionary, wp: Vector2) -> void:
 			var ids := opts.keys()
 			var cur := ids.find(String(_cfg().get_value("dev", key, h["def"])))
 			_set_dev(key, ids[(cur + 1) % ids.size()])
-		"slider":
-			drag_key = key
-			_slide(h, wp)
 		"input":
 			Sfx.tap()
 			_type_coins()
@@ -843,13 +835,6 @@ func _set_coins() -> void:
 	panel.queue_redraw()
 
 
-func _slide(h: Dictionary, wp: Vector2) -> void:
-	var r: Rect2 = h["rect"]
-	var v := snappedf(clampf((wp.x - r.position.x - 20.0) / (r.size.x - 40.0), 0.0, 1.0) * 0.6, 0.01)
-	_set_dev("hold", v)
-	panel.queue_redraw()
-
-
 func _game_on(key: String) -> bool:
 	match key:
 		"sound": return Game.sound_on
@@ -867,7 +852,9 @@ func _set_dev(key: String, value: Variant, art_now := true) -> void:
 	var cfg := _cfg()
 	cfg.set_value("dev", key, value)
 	cfg.save(_c("SAVE"))
-	if key == "handling" or key == "jump":
+	if garage:
+		garage._saved()  # (what it remembers of the save, the car you drive among it, is out of date now)
+	if key == "jump":
 		rebuild = true
 	else:
 		g.apply_dev(key, value)
@@ -1064,9 +1051,9 @@ func _draw_art(n: Node2D) -> void:
 ## The chosen car's name, and its stats as pencil bars in two columns across the page, hatched in.
 func _stats(n: Node2D, font: Font) -> void:
 	var cars_c: Dictionary = _c("CARS")
-	var car_id := String(_cfg().get_value("dev", "car", "evo"))
+	var car_id := String(_cfg().get_value("dev", "car", Vehicles.STARTER))
 	if not cars_c.has(car_id):
-		car_id = "evo"
+		car_id = Vehicles.STARTER
 	var car: Dictionary = cars_c[car_id]
 	var h: Dictionary = load("res://scripts/vehicles.gd").handling(car_id)
 	var x0 := -PAGE_W * 0.46
@@ -1360,8 +1347,8 @@ func _draw_hint(n: Node2D) -> void:
 			_write(n, font, "drift " + ("left" if side < 0 else "right"), Vector2(x, y + 66.0), 25, side * 0.04, sd + 4, fade * lab * 0.6)
 
 
-## The settings, written on the paper to the right of the page, beside the gear: ticks, choices you tap
-## through, a slider.
+## The settings, written on the paper to the right of the page, beside the gear: ticks, and choices you tap
+## through.
 ## Always there; drawn again only when something changes.
 func _panel(n: Node2D) -> void:
 	var font: Font = g.ui_font()
@@ -1387,13 +1374,11 @@ func _panel(n: Node2D) -> void:
 		["toggle", "sound", "sound", _game_on("sound")],
 		["toggle", "music", "music", _game_on("music")],
 		["toggle", "vibration", "vibration", _game_on("vibration")],
-		["cycle", "car", "car", "CARS", "evo"],
+		["cycle", "car", "car", "CARS", Vehicles.STARTER],
 		["toggle", "own all cars", "own_all", bool(cfg.get_value("dev", "own_all", false))],
 		["input", "tap to type", "coins"],
 		["cycle", "paper", "paper", "PAPERS", "white"],
-		["cycle", "handling (applies when you close)", "handling", "HANDLING", "flow"],
 		["cycle", "music track", "music", "MUSIC_CHOICES", "shuffle"],
-		["slider", "hold before drift (classic)", "hold"],
 		["cycle", "depth (camera height)", "depth", "DEPTHS", "normal"],
 		["cycle", "graphics", "graphics", "GRAPHICS", "high"],
 		["cycle", "jump to (applies when you close)", "jump", "JUMPS", "off"],
@@ -1427,17 +1412,6 @@ func _panel(n: Node2D) -> void:
 				_stroke(n, [bx.position + Vector2(6, 15), bx.position + Vector2(22, 5)], 1.4, PENCIL, sd + 3)
 				rect = Rect2(x0 - 10.0, y - 44.0, x1 - x0 + 20.0, ROW + 6.0)
 				y += 10.0
-			"slider":
-				var v := float(cfg.get_value("dev", "hold", _c("DEFAULT_HOLD")))
-				_write_left(n, font, "%s  %.2f s" % [r[1], v], Vector2(x0, y - 18.0), 18, 0.0, sd)
-				var a := Vector2(x0 + 10.0, y + 8.0)
-				var b := Vector2(x1 - 10.0, y + 8.0)
-				_stroke(n, [a, a.lerp(b, 0.5) + Vector2(0, 1.5), b], 2.0, PENCIL, sd + 1)
-				for k in 4:
-					var tx := a.lerp(b, k / 3.0)
-					_stroke(n, [tx + Vector2(0, -5), tx + Vector2(0.5, 5)], 1.3, SOFT, sd + 2 + k)
-				_stroke(n, _circle(a.lerp(b, v / 0.6), 9.0, 1.1, 0.3), 2.4, PENCIL, sd + 7)
-				rect = Rect2(x0 - 10.0, y - 30.0, x1 - x0 + 20.0, ROW)
 		hits.append({"rect": rect, "kind": r[0], "key": r[2], "opts": r[3] if r[0] == "cycle" else "", "def": r[4] if r[0] == "cycle" else ""})
 		y += ROW
 

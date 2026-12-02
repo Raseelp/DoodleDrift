@@ -43,6 +43,10 @@ func _process(delta: float) -> void:
 	var d: Node = main.current
 	if d == null or not d.is_inside_tree() or d.get("road") == null or d.road.size() < 3:
 		return
+	if d.street.force_plot != String(cfg.get_value("bench", "plot", "")):  # (optional: every plot this, as the dev jumps)
+		d.street.force_plot = String(cfg.get_value("bench", "plot", ""))
+	if d.street.force_feature != String(cfg.get_value("bench", "feature", "")):  # (and every set piece this)
+		d.street.force_feature = String(cfg.get_value("bench", "feature", ""))
 	if d.state != "play":  # crashed (or the page turned): start a fresh run and carry on
 		if d.state == "crashed":
 			main.start_run(false)

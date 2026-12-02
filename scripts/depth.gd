@@ -81,6 +81,7 @@ uniform vec2 riv_road[32];
 uniform vec2 riv_path[64];  // each river's course: 32 points (see street.gd _river_path)
 uniform vec4 seams[2];  // page edges near the camera: (y, x0, x1, step); the sheet ending there lies on top
 uniform vec3 holes[24];  // punched holes in that sheet: (x, y, radius)  // each river's road over the gorge: 16 points (the bridge follows it)
+uniform vec4 riv_box[2];  // each river's reach: its course's box grown by the gorge's width (outside, it cuts nothing)
 uniform int riv_n = 0;
 
 float road_dist(vec2 p, int base) {
@@ -133,10 +134,14 @@ void vertex() {
 	}
 	for (int i = 0; i < 2; i++) {
 		if (i >= riv_n) { break; }
+		// (outside its reach the cut is exactly 0: skipped, so the 46 segment distances below are only worked
+		// out near the river; on the phone every vertex on screen did them, and the gorge ran at ~45 fps)
+		if (w.x < riv_box[i].x || w.y < riv_box[i].y || w.x > riv_box[i].z || w.y > riv_box[i].w) { continue; }
 		vec2 c = riv_a[i].xy;
 		vec2 v = riv_a[i].zw;
 		vec2 vn = vec2(-v.y, v.x);
 		float prof = 1.0 - smoothstep(riv_b[i].y, riv_b[i].y + 110.0, path_dist(w, i * 32));
+		if (prof <= 0.0) { continue; }
 		float fade = smoothstep(0.0, 300.0, min(distance(w, riv_path[i * 32]), distance(w, riv_path[i * 32 + 31])));
 		float keep = %s;
 		h -= riv_b[i].x * prof * fade * keep;
@@ -366,9 +371,15 @@ func update(delta: float, focus: Vector2, car_ground: float) -> void:
 	var rc := PackedVector4Array()
 	var rl := PackedVector2Array()
 	var rp := PackedVector2Array()
+	var rbox := PackedVector4Array()
 	for k in 2:
 		if k < rv.size():
 			var r: Dictionary = rv[k]
+			var pb := Rect2(Vector2(r["path"][0]), Vector2.ZERO)
+			for q in (r["path"] as PackedVector2Array):
+				pb = pb.expand(q)
+			pb = pb.grow(float(r["hb"]) + 111.0)  # (where prof reaches 0)
+			rbox.append(Vector4(pb.position.x, pb.position.y, pb.end.x, pb.end.y))
 			ra.append(Vector4(r["c"].x, r["c"].y, r["v"].x, r["v"].y))
 			rb.append(Vector4(r["depth"], r["hb"], r["rn"].x, r["rn"].y))
 			rc.append(Vector4(r["road_half"], r["half_len"], 0, 0))
@@ -377,6 +388,7 @@ func update(delta: float, focus: Vector2, car_ground: float) -> void:
 		else:
 			ra.append(Vector4.ZERO)
 			rb.append(Vector4.ZERO)
+			rbox.append(Vector4.ZERO)
 			rc.append(Vector4.ZERO)
 			for q in 16:
 				rl.append(Vector2(1e7, 1e7))
@@ -427,6 +439,7 @@ func update(delta: float, focus: Vector2, car_ground: float) -> void:
 		m.set_shader_parameter("riv_c", rc)
 		m.set_shader_parameter("riv_road", rl)
 		m.set_shader_parameter("riv_path", rp)
+		m.set_shader_parameter("riv_box", rbox)
 		m.set_shader_parameter("seams", sv)
 		m.set_shader_parameter("holes", hv3)
 		m.set_shader_parameter("riv_n", mini(2, rv.size()))

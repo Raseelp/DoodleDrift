@@ -10,7 +10,11 @@ const DIRTY := Color("8f8a88")  # a crumb that picked up graphite
 const RUBBER := Color("1d1d21")
 
 var over := Node2D.new()
-var parts := {}  # per kind: a fixed ring of slots (null = empty), so a particle keeps its place in the buffer
+## Per kind, a fixed ring of slots, one packed array a field (life 0: an empty slot), so a particle keeps its place in
+## the buffer. (Each particle was a dictionary, looked up some 20 times a frame: 3 ms a frame on the phone in a drift.)
+## a, b: smoke and smudge the start and end size, rubber its radius, crumbs their length and width.
+const FIELDS := ["px", "py", "vx", "vy", "born", "life", "a", "b", "rot", "vr", "peak", "wake", "cr", "cg", "cb"]
+var soa := {}
 var head := {}  # the slot the next particle takes (the oldest one is replaced when all are taken)
 var alive := {}
 var mm := {}
@@ -25,8 +29,12 @@ static var sprites := {}  # made once per app run (about 34 ms on PC), not again
 func _init() -> void:
 	rng.randomize()
 	for kind in CAP:
-		parts[kind] = []
-		parts[kind].resize(CAP[kind])
+		var d := {}
+		for fld in FIELDS:
+			var arr := PackedFloat32Array()
+			arr.resize(CAP[kind])
+			d[fld] = arr
+		soa[kind] = d
 		head[kind] = 0
 		alive[kind] = 0
 	if sprites.is_empty():
@@ -110,104 +118,149 @@ func _rate(kind: String, per_sec: float, delta: float) -> int:
 
 
 func _push(kind: String, p: Dictionary) -> void:
-	var a: Array = parts[kind]
+	var d: Dictionary = soa[kind]
 	var i: int = head[kind]
-	if a[i] == null:
+	if (d["life"] as PackedFloat32Array)[i] <= 0.0:
 		alive[kind] += 1
-	p["born"] = now
-	a[i] = p
-	head[kind] = (i + 1) % a.size()
+	var at: Vector2 = p["p"]
+	var v: Vector2 = p["v"]
+	var col: Color = p.get("col", Color.WHITE)
+	var vals := {"px": at.x, "py": at.y, "vx": v.x, "vy": v.y, "born": now, "life": p["life"], "rot": p.get("rot", 0.0), "vr": p.get("vr", 0.0),
+		"peak": p.get("peak", 0.0), "wake": -1.0, "cr": col.r, "cg": col.g, "cb": col.b}
+	match kind:
+		"smoke", "smudge":
+			vals["a"] = p["s0"]
+			vals["b"] = p["s1"]
+		"rubber":
+			vals["a"] = p["r"]
+			vals["b"] = 0.0
+		_:
+			vals["a"] = p["l"]
+			vals["b"] = p["w"]
+	for fld in FIELDS:
+		var arr: PackedFloat32Array = d[fld]
+		d[fld] = PackedFloat32Array()  # (let go of the dictionary's hold first, so the write isn't a copy)
+		arr[i] = float(vals[fld])
+		d[fld] = arr
+	head[kind] = (i + 1) % int(CAP[kind])
 
 
 ## Called every frame in every state, so what is in the air settles and fades after a crash too.
 ## Only what changes on screen is written again: a bit that has stopped, and is not fading in or out, is skipped.
 func step(delta: float) -> void:
 	now += delta
-	for kind in parts:
+	for kind in CAP:
 		var m: MultiMesh = mm[kind]
 		if alive[kind] == 0:
 			if m.visible_instance_count != 0:
 				m.visible_instance_count = 0
 			continue
 		var floats: bool = kind == "smoke" or kind == "smudge"
+		var spins: bool = kind != "rubber"
 		var f := exp(-(1.6 if floats else 4.2) * delta)  # smoke floats, bits skid to a stop
 		var t_out := 1.5 if kind == "rubber" else 2.0
-		var a: Array = parts[kind]
+		var d: Dictionary = soa[kind]
+		# every field out of its dictionary for the frame (held only here, so writes don't copy), back at the end
+		var px: PackedFloat32Array = d["px"]
+		var py: PackedFloat32Array = d["py"]
+		var vx: PackedFloat32Array = d["vx"]
+		var vy: PackedFloat32Array = d["vy"]
+		var born: PackedFloat32Array = d["born"]
+		var life: PackedFloat32Array = d["life"]
+		var pa: PackedFloat32Array = d["a"]
+		var pb: PackedFloat32Array = d["b"]
+		var rot: PackedFloat32Array = d["rot"]
+		var vr: PackedFloat32Array = d["vr"]
+		var peak: PackedFloat32Array = d["peak"]
+		var wake: PackedFloat32Array = d["wake"]
+		var cr: PackedFloat32Array = d["cr"]
+		var cg: PackedFloat32Array = d["cg"]
+		var cb: PackedFloat32Array = d["cb"]
+		for fld in ["px", "py", "vx", "vy", "life", "rot", "wake"]:
+			d[fld] = PackedFloat32Array()
 		var b: PackedFloat32Array = bufs[kind]
+		bufs[kind] = PackedFloat32Array()
 		var wrote := false
-		for i in a.size():
-			var p = a[i]
-			if p == null:
+		var n: int = CAP[kind]
+		for i in n:
+			var lf := life[i]
+			if lf <= 0.0:
 				continue
-			if p.has("wake") and now < float(p["wake"]):
+			if now < wake[i]:
 				continue  # (at rest, not yet fading: nothing to do, not even its age)
-			var t: float = now - float(p["born"])
-			p["t"] = t
-			var life: float = p["life"]
-			if t >= life:
-				a[i] = null
+			var t := now - born[i]
+			var o := i * 12
+			if t >= lf:
+				life[i] = 0.0
 				alive[kind] -= 1
-				b[i * 12 + 11] = 0.0  # gone: see-through
+				b[o + 11] = 0.0  # gone: see-through
 				wrote = true
 				continue
-			var v: Vector2 = p["v"]
-			if floats or v.length_squared() > 0.25:
-				v *= f
-				p["v"] = v
-				p["p"] = Vector2(p["p"]) + v * delta
-				if p.has("vr"):
-					p["rot"] += p["vr"] * delta * minf(1.0, v.length() / 40.0 + (1.0 if floats else 0.0))
-			elif t > 0.05 and t < life - t_out:
-				p["wake"] = float(p["born"]) + life - t_out  # settled: skipped until its fade begins
+			var ux := vx[i]
+			var uy := vy[i]
+			if floats or ux * ux + uy * uy > 0.25:
+				ux *= f
+				uy *= f
+				vx[i] = ux
+				vy[i] = uy
+				px[i] += ux * delta
+				py[i] += uy * delta
+				if spins:
+					rot[i] += vr[i] * delta * minf(1.0, sqrt(ux * ux + uy * uy) / 40.0 + (1.0 if floats else 0.0))
+			elif t > 0.05 and t < lf - t_out:
+				wake[i] = born[i] + lf - t_out  # settled: skipped until its fade begins
 				continue
-			_write(kind, p, b, i * 12)
+			var r := 0.0
+			var sx := 1.0
+			var sy := 1.0
+			var c := Color.WHITE
+			match kind:
+				"smoke", "smudge":
+					var u := t / lf
+					sx = lerpf(pa[i], pb[i], 1.0 - (1.0 - u) * (1.0 - u))
+					sy = sx
+					r = rot[i]
+					c.a = peak[i] * _fade(t, lf, 0.25, lf * 0.6)
+				"rubber":
+					sx = pa[i] * 2.0
+					sy = sx
+					c = Color(RUBBER, 0.8 * _fade(t, lf, 0.05, 1.5))
+				_:
+					r = rot[i]
+					sx = pa[i]
+					sy = pb[i]
+					c = Color(cr[i], cg[i], cb[i], _fade(t, lf, 0.05, 2.0))
+			var cs := cos(r)
+			var sn := sin(r)
+			b[o] = cs * sx
+			b[o + 1] = -sn * sy
+			b[o + 2] = 0.0
+			b[o + 3] = px[i]
+			b[o + 4] = sn * sx
+			b[o + 5] = cs * sy
+			b[o + 6] = 0.0
+			b[o + 7] = py[i]
+			b[o + 8] = c.r
+			b[o + 9] = c.g
+			b[o + 10] = c.b
+			b[o + 11] = c.a
 			wrote = true
+		d["px"] = px
+		d["py"] = py
+		d["vx"] = vx
+		d["vy"] = vy
+		d["life"] = life
+		d["rot"] = rot
+		d["wake"] = wake
+		bufs[kind] = b
 		if wrote:  # (only sent to the GPU when something changed)
-			bufs[kind] = b
 			m.buffer = b
-		if m.visible_instance_count != a.size():
-			m.visible_instance_count = a.size()
+		if m.visible_instance_count != n:
+			m.visible_instance_count = n
 
 
-static func _fade(p: Dictionary, t_in: float, t_out: float) -> float:
-	var t: float = p["t"]
-	return smoothstep(0.0, t_in, t) * (1.0 - smoothstep(p["life"] - t_out, p["life"], t))
-
-
-static func _write(kind: String, p: Dictionary, b: PackedFloat32Array, o: int) -> void:
-	var at: Vector2 = p["p"]
-	var rot := 0.0
-	var sz := Vector2.ONE
-	var col := Color.WHITE
-	match kind:
-		"smoke", "smudge":
-			var u: float = p["t"] / p["life"]
-			var s := lerpf(p["s0"], p["s1"], 1.0 - (1.0 - u) * (1.0 - u))
-			rot = p["rot"]
-			sz = Vector2(s, s)
-			col.a = p["peak"] * _fade(p, 0.25, p["life"] * 0.6)
-		"rubber":
-			var d: float = p["r"] * 2.0
-			sz = Vector2(d, d)
-			col = Color(RUBBER, 0.8 * _fade(p, 0.05, 1.5))
-		"crumbs":
-			rot = p["rot"]
-			sz = Vector2(p["l"], p["w"])
-			col = Color(p["col"], _fade(p, 0.05, 2.0))
-	var c := cos(rot)
-	var sn := sin(rot)
-	b[o] = c * sz.x
-	b[o + 1] = -sn * sz.y
-	b[o + 2] = 0.0
-	b[o + 3] = at.x
-	b[o + 4] = sn * sz.x
-	b[o + 5] = c * sz.y
-	b[o + 6] = 0.0
-	b[o + 7] = at.y
-	b[o + 8] = col.r
-	b[o + 9] = col.g
-	b[o + 10] = col.b
-	b[o + 11] = col.a
+static func _fade(t: float, life: float, t_in: float, t_out: float) -> float:
+	return smoothstep(0.0, t_in, t) * (1.0 - smoothstep(life - t_out, life, t))
 
 
 # ---- the sprites, drawn once in code
