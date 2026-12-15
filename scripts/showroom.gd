@@ -771,8 +771,13 @@ func _sprite_match() -> Array:
 	# (nothing here is tied to the meet's layout or the screen: the spot is taken through whatever the parked
 	# cars are drawn under, then through the camera, to the screen as it is now)
 	var live: bool = spot.get("live", false)
-	var cz: float = g.cam.zoom.x * (1.0 if live else gr.park.global_transform.get_scale().x)
-	var at: Vector2 = (_spot_now()[0] - (g.cam.global_position + g.cam.offset)) * g.cam.zoom.x + g.view * 0.5
+	var cz: float = g.cam.zoom.x * g.depth.spread.x * (1.0 if live else gr.park.global_transform.get_scale().x)
+	var on: Vector2 = _spot_now()[0]
+	g.depth.focus_now = g.cam.get_screen_center_position()  # (this frame's: depth.gd takes it over a little later)
+	var at: Vector2 = g._on_screen(on)
+	# (the slant: nearer the eye it is drawn bigger)
+	var dy: float = (on - g.depth.focus_now).rotated(-g.cam_rot).y
+	cz *= g.depth.eye_d / maxf(g.depth.eye_d - dy * g.depth.pitch.x, 1.0)
 	var sheet := String(g.CARS[id]["sheet"])
 	var px := int(g.CARS[id]["px"])
 	var painted: float = gr.lens.get(sheet, float(g.car_len_px.get(sheet, px * 0.8)))
@@ -818,7 +823,7 @@ func _render_if_changed() -> void:
 func _pose() -> void:
 	var m := _sprite_match()
 	var e := _ease(smoothstep(0.06, 1.0, p))
-	var ang: float = _spot_now()[1]
+	var ang: float = _spot_now()[1] - g.cam_rot
 	var nose_az := PI * 0.5 - ang  # where the nose points, as the camera's angle round the car
 	var hero_az := nose_az + HERO_AZ
 	# the shorter way round; kept continuous frame to frame (the car you drive turns as it goes: wrapped

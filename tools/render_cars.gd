@@ -46,13 +46,17 @@ func _init():
 	fill.rotation = Vector3(deg_to_rad(-40), deg_to_rad(150), 0)
 	vp.add_child(fill)
 	# the model
-	var doc := GLTFDocument.new()
-	var st := GLTFState.new()
-	if doc.append_from_file(src, st) != OK:
-		print("FAIL load ", src)
-		quit()
-		return
-	var model: Node3D = doc.generate_scene(st)
+	var model: Node3D
+	if src.ends_with(".scn") or src.ends_with(".tscn"):  # (one of the game's own cars: tools/make_car.gd)
+		model = (load(src) as PackedScene).instantiate()
+	else:
+		var doc := GLTFDocument.new()
+		var st := GLTFState.new()
+		if doc.append_from_file(src, st) != OK:
+			print("FAIL load ", src)
+			quit()
+			return
+		model = doc.generate_scene(st)
 	remove_parts(model, skip)
 	pivot = Node3D.new()
 	vp.add_child(pivot)

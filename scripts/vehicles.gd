@@ -19,6 +19,17 @@ const SPECS := {
 	"datsun": {"mass": 1140.0, "hp": 130.0, "drive": "rwd", "len": 4.46, "wid": 1.625, "wb": 2.61, "top": 170.0, "t100": 11.0, "front": 0.54, "tr": 0.718, "fa": 1.384, "ra": -1.232},
 }
 
+## Where the right headlamp is on each car's own model (cars/models, "anchors"): ahead of the middle, up, out to the side, m.
+const LAMPS := {
+	"datsun": Vector3(2.007, 0.661, 0.613),
+	"evo": Vector3(2.023, 0.580, 0.606),
+	"s14": Vector3(2.025, 0.359, 0.711),
+	"r34": Vector3(2.070, 0.611, 0.619),
+	"mustang": Vector3(2.155, 0.394, 0.688),
+	"polestar": Vector3(2.063, 0.364, 0.705),
+	"shelby": Vector3(2.151, 0.804, 0.646),
+}
+
 ## The garage: what each costs in confetti (placeholders until the gameplay plan sets them) and how it is
 ## described on its note at the meet. Weakest first, each dearer than the last; the Datsun is everyone's first
 ## car (the Evo was until 2026-12: a player who had it keeps it, drift.gd _retired).

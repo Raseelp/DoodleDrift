@@ -9,6 +9,8 @@ extends Node2D
 ## a slide, and your skids come out in that ink for a while). The first time each appears, a handwritten
 ## note rides along beside the road and explains it, then fades. Everything is drawn as hand strokes.
 
+const Brush = preload("res://scripts/brush.gd")
+const Ink = preload("res://scripts/ink.gd")
 const DrawNode = preload("res://scripts/draw_node.gd")
 const SAVE := "user://drift.cfg"
 ## Switched off for now (the page felt crowded); the code stays so they can come back.
@@ -402,6 +404,7 @@ func _dot(c: Dictionary) -> void:
 	dots.append(d)  # in the list first, so boxes trimmed below keep clear of this cone too
 	var node := DrawNode.new()
 	node.draw_fn = func(cv: Node2D): _draw_dot(cv, d)
+	node.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED  # (the brush)
 	layer.add_child(node)
 	d["node"] = node
 	if not prev.is_empty() and gap < 420.0 and float(prev["out"]) == -inside:  # the same way again: a double apex
@@ -514,33 +517,9 @@ func _draw_dot(c: Node2D, d: Dictionary) -> void:
 	g.scrib._wobble_line(c, p - t * 14.0, p + t * 14.0, Color(0.95, 0.95, 0.9, 0.9), 4.0, r)
 	g.scrib._wobble_line(c, p - nrm * 8.0, p + nrm * 8.0, Color(0.95, 0.95, 0.9, 0.9), 4.0, r)
 	var cone := p + Vector2(r.randf_range(-3, 3), r.randf_range(-3, 3))
-	if d["tipped"]:  # knocked over: lying on its side, its base square kicked off behind it
-		var ta := float(d["tip"])
-		c.draw_set_transform(cone + Vector2.from_angle(ta) * 10.0, ta, Vector2.ONE)
-		var body := PackedVector2Array([Vector2(-9, -8), Vector2(14, -2.5), Vector2(14, 2.5), Vector2(-9, 8)])
-		c.draw_colored_polygon(body, Color(1.0, 0.5, 0.16))
-		c.draw_line(Vector2(-1, -6), Vector2(-1, 6), Color(0.97, 0.97, 0.95), 2.4)
-		body.append(body[0])
-		c.draw_polyline(body, Color(0.45, 0.18, 0.05, 0.8), 1.2)
-		c.draw_set_transform(cone - Vector2.from_angle(ta) * 8.0, ta + 0.7, Vector2.ONE)
-		var tb := PackedVector2Array([Vector2(-10, -10), Vector2(10, -10), Vector2(10, 10), Vector2(-10, 10), Vector2(-10, -10)])
-		c.draw_colored_polygon(tb, Color(0.95, 0.42, 0.12))
-		c.draw_polyline(tb, Color(0.45, 0.18, 0.05, 0.8), 1.4)
-		c.draw_set_transform(Vector2.ZERO)
+	Brush.cone(c, cone, Ink.away / tan(g.PITCH), float(d["tip"]) if d["tipped"] else INF)
+	if d["tipped"]:
 		return
-	c.draw_set_transform(cone + Vector2(-3, 5), 0.0, Vector2(1.0, 0.8))
-	c.draw_circle(Vector2.ZERO, 11.0, Color(0, 0, 0, 0.16), true, -1.0, false)
-	var rot := r.randf_range(-0.3, 0.3)
-	c.draw_set_transform(cone, rot, Vector2.ONE)
-	var base := PackedVector2Array([Vector2(-10, -10), Vector2(10, -10), Vector2(10, 10), Vector2(-10, 10), Vector2(-10, -10)])
-	c.draw_colored_polygon(base, Color(0.95, 0.42, 0.12))
-	c.draw_polyline(base, Color(0.45, 0.18, 0.05, 0.8), 1.4)
-	c.draw_set_transform(cone, 0.0, Vector2.ONE)
-	c.draw_circle(Vector2.ZERO, 7.5, Color(1.0, 0.5, 0.16))
-	c.draw_arc(Vector2.ZERO, 5.0, 0.0, TAU, 20, Color(0.97, 0.97, 0.95), 2.2)  # the reflective band
-	c.draw_circle(Vector2.ZERO, 2.2, Color(1.0, 0.62, 0.3))  # the cone's tip
-	c.draw_arc(Vector2.ZERO, 7.5, PI * 0.9, PI * 1.6, 10, Color(1, 1, 1, 0.35), 1.4)  # light on its side
-	c.draw_set_transform(Vector2.ZERO)
 	if d["hit"]:  # clipped: ticked off beside it in blue pen
 		var tk := cone + nrm * 22.0
 		g.scrib._hand_poly(c, PackedVector2Array([tk + Vector2(-7, -1), tk + Vector2(-2, 6), tk + Vector2(9, -9)]), Color(0.1, 0.18, 0.55, 0.85), 2.2, r)

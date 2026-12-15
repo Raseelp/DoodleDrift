@@ -40,7 +40,21 @@ static func _container_row(jobs: Array, f: Dictionary, r: RandomNumberGenerator,
 			var y1 := y + (cw if long else cl)
 			var stack := r.randi_range(1, 3)
 			var foot := Kit.rect(f, x, y, x1, y1)
-			Kit.shadow(jobs, foot, 7.0 * stack)
+			Kit.shadow(jobs, foot, (7.0 if Kit.old else 11.0) * stack)
+			if not Kit.old:
+				var paints: Array = []
+				for lvl in stack:
+					paints.append((BOX_TINTS[r.randi() % BOX_TINTS.size()] as Color).lightened(0.12))
+				Kit.stand(jobs, foot, 11.0 * stack, func(pen) -> void:
+					for lvl in stack:
+						pen.small_box(foot, 11.0 * lvl, 11.0 * (lvl + 1), 11, paints[lvl], paints[lvl], 1.5)
+					for k in range(1, 5):  # its ribs
+						var t := k / 5.0
+						var a := foot[0].lerp(foot[1], t) if long else foot[0].lerp(foot[3], t)
+						var b := foot[3].lerp(foot[2], t) if long else foot[1].lerp(foot[2], t)
+						pen.line(a, b, 11.0 * stack, 11.0 * stack, 0.8, pen.INK, 0.0))
+				x += (cl if long else cw) + (2.0 if r.randf() < 0.8 else 10.0)
+				continue
 			# each box in the stack stands on the one below: its walls show, its top lifted by its height
 			var lf := f
 			for lvl in stack:
@@ -69,10 +83,15 @@ static func yard(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
 	var d: float = f["d"] * r.randf_range(0.8, 0.98)
 	var gate := clampf(r.randf_range(0.2, 0.6) * w, 14.0, w - 48.0)  # (on a narrow yard the fence never doubles back)
 	var fence := PackedVector2Array([Kit.at(f, gate + 30.0, 4), Kit.at(f, w - 4, 4), Kit.at(f, w - 4, d), Kit.at(f, 4, d), Kit.at(f, 4, 4), Kit.at(f, gate, 4)])
-	jobs.append(["poly_c", fence, 1.0, Color(PENCIL, 0.55)])
+	if Kit.old:
+		jobs.append(["poly_c", fence, 1.0, Color(PENCIL, 0.55)])
 	for k in fence.size() - 1:  # posts
 		var a := fence[k]
 		var b := fence[k + 1]
+		if not Kit.old:
+			var out := (b - a).normalized().orthogonal()
+			Kit.stand(jobs, PackedVector2Array([a - out, b - out, b + out, a + out]), 15.0, func(pen) -> void: pen.fence(a, b, 15.0, 16.0, 2))
+			continue
 		var n := int(a.distance_to(b) / 14.0)
 		for j in n + 1:
 			jobs.append(["disc", a.lerp(b, float(j) / maxf(1.0, n)), 1.5, Color(PENCIL, 0.7)])
@@ -89,6 +108,14 @@ static func yard(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
 		taken.append(c)
 		var p := Kit.at(f, c.x, c.y)
 		var u: Vector2 = f["u"]
+		if not Kit.old:
+			jobs.append(["disc", p + Kit.SUN * 6.0, 13.0, Color(0.12, 0.12, 0.16, 0.1)])
+			var pick: int = [6, 9, 5, 7, 12, 13][r.randi() % 6]  # (ink.gd THINGS)
+			var paint: Color = {6: Color(0.86, 0.68, 0.44), 9: Color(0.94, 0.74, 0.28), 5: Color(0.6, 0.6, 0.64), 7: Color(0.8, 0.6, 0.42), 12: Color(0.36, 0.56, 0.78), 13: Color(0.84, 0.66, 0.44)}[pick]
+			Kit.prop(jobs, p, r.randf_range(36.0, 44.0) if pick != 12 else 30.0, Kit.THINGS, pick, paint)
+			if pick == 12:
+				Kit.prop(jobs, p + u * 13.0, 30.0, Kit.THINGS, 12, Color(0.86, 0.4, 0.3))
+			continue
 		match kind:
 			0:  # pallets, stacked
 				for s in r.randi_range(1, 3):
@@ -142,6 +169,13 @@ static func rocks(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
 	for k in r.randi_range(3, 7):
 		var c := Kit.at(f, r.randf_range(20.0, w - 20.0), r.randf_range(20.0, d - 20.0))
 		var rad := r.randf_range(8.0, 22.0)
+		if not Kit.old:
+			jobs.append(["disc", c + Kit.SUN * rad * 0.4, rad * 1.05, Color(0.12, 0.12, 0.16, 0.1)])
+			Kit.prop(jobs, c, rad * 3.2, Kit.THINGS, [0, 1, 2, 3, 15][r.randi() % 5], [Color(0.8, 0.76, 0.68), Color(0.7, 0.72, 0.76), Color(0.84, 0.72, 0.58)][r.randi() % 3])
+			for j in 2:
+				var q := c + Vector2.from_angle(r.randf() * TAU) * rad * r.randf_range(1.2, 1.9)
+				Kit.prop(jobs, q, r.randf_range(14.0, 22.0), Kit.THINGS, [3, 10, 11, 10][r.randi() % 4], Color(0.62, 0.7, 0.46))
+			continue
 		var stone := PackedVector2Array()
 		var n := r.randi_range(6, 9)
 		for j in n:

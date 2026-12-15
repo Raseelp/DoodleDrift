@@ -24,6 +24,7 @@ var g: Node
 var depth: Node
 var r := RandomNumberGenerator.new()
 var pending: Array = []  # [la, lb, side]: stretches of the pass waiting for the road beyond them
+var ranges: Array = []  # [from, to]: each unbroken run of hills, so that its two ends can fade into the paper
 var queue: Array = []  # [la, lb, side, col_from, col_stop]: building, a chunk a step (col_stop -1: to the end)
 var built: Array = []  # [area, box, node, la, lb, side, c0, c1]: each chunk drawn (redrawn if a road comes in)
 var near: Object  # the road near here (wonders.gd Near), rebuilt when the road has changed
@@ -52,6 +53,10 @@ func on_block(from: int) -> void:
 	if g.street.district_at((la + lb) * 0.5) == "pass" and not g.street._skipped((la + lb) * 0.5, (la + lb) * 0.5):
 		for side in [-1.0, 1.0]:
 			pending.append([la, lb, side])
+		if ranges.is_empty() or absf(float(ranges[-1][1]) - la) > 1.0:
+			ranges.append([la, lb])
+		else:
+			ranges[-1][1] = lb
 	var front: float = lens[n - 1]
 	while not pending.is_empty() and float(pending[0][1]) + AHEAD < front:
 		var p: Array = pending.pop_front()
@@ -232,7 +237,11 @@ func _build(la: float, lb: float, side: float, c0: int) -> int:
 		for dl in [-300.0, -200.0, -100.0, 0.0, 100.0, 200.0, 300.0]:
 			if g.street.district_at(lk + dl) == "pass" and not g.street._skipped(lk + dl, lk + dl):
 				ok += 1.0
-		ends.append(smoothstep(0.0, 7.0, ok))
+		var fade := smoothstep(0.0, 7.0, ok)
+		for rg: Array in ranges:
+			if lk >= float(rg[0]) - 1.0 and lk <= float(rg[1]) + 1.0:
+				fade *= smoothstep(0.0, 300.0, lk - float(rg[0])) * smoothstep(0.0, 300.0, float(rg[1]) - lk)
+		ends.append(fade)
 		var nrm := Vector2.from_angle(g._dir_at(k) + PI * 0.5) * side
 		var col: Array = []
 		for o in ROWS:
@@ -299,8 +308,8 @@ func _build(la: float, lb: float, side: float, c0: int) -> int:
 				for id in tri:
 					var q: Array = V[id[0]][id[1]]
 					var tone := 0.74 + 0.34 * float(q[5])
-					var hk := clampf(float(q[1]) / 140.0, 0.0, 1.0)  # graphite, deeper the higher it stands
-					var base := Color(0.95, 0.95, 0.94).lerp(Color(0.68, 0.68, 0.71), hk)
+					var hk := clampf(float(q[1]) / 140.0, 0.0, 1.0)  # grass low down, dry earth above it, stone at the top
+					var base := Color(0.82, 0.9, 0.7).lerp(Color(0.92, 0.8, 0.58), smoothstep(0.1, 0.55, hk)).lerp(Color(0.72, 0.7, 0.76), smoothstep(0.6, 1.0, hk))
 					cs.append(Color(base.r * tone, base.g * tone, base.b * tone, float(q[2])))
 				s.polyc(pts, hs, cs)
 				if amin < 0.2:

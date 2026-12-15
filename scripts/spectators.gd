@@ -7,7 +7,7 @@ extends Node2D
 
 const StartPage = preload("res://scripts/start_page.gd")
 const KINDS := ["stick", "blob", "cap", "hoodie", "stick", "hips", "cheer", "drink", "phone", "camera", "blob", "stick", "kid"]
-const DOODLE := Color(0.2, 0.2, 0.25, 0.85)
+const Brush = preload("res://scripts/brush.gd")
 const SEE := 650.0  # people this close to the car turn to watch it
 const DRAW := 1100.0  # only people this close are drawn
 
@@ -121,7 +121,7 @@ func update(delta: float) -> void:
 
 func _draw() -> void:
 	var car: Vector2 = g.pos
-	var all := PackedVector2Array()
+	var list: Array = []
 	for p in people:
 		var at: Vector2 = p["p"]
 		if at.distance_squared_to(car) > DRAW * DRAW:
@@ -129,9 +129,6 @@ func _draw() -> void:
 		var c := cos(float(p["look"]))
 		var fx := signf(c) * maxf(0.75, minf(1.0, absf(c) * 2.2)) if c != 0.0 else 1.0  # never thinner than this
 		var hype := float(p.get("hype", 0.0))
-		at += Vector2(0, -absf(sin(float(p["jump"]))) * 5.0 * hype)  # a little bounce
-		var segs: PackedVector2Array = p["cheer"] if hype > 0.5 and (p["cheer"] as PackedVector2Array).size() > 0 else p["segs"]
-		for v in segs:
-			all.append(at + Vector2(v.x * fx, v.y))
-	if all.size() > 1:
-		draw_multiline(all, DOODLE, 1.2)
+		at += Vector2(0, -absf(sin(float(p["jump"]))) * 5.0 * hype).rotated(g.cam_rot)  # a little bounce
+		list.append([at, fx, p["cheer"] if hype > 0.5 and (p["cheer"] as PackedVector2Array).size() > 0 else p["segs"], int(float(p["rate"]) * 100.0)])
+	Brush.people(self, list, g.cam_rot)  # (upright, however the place is turned)

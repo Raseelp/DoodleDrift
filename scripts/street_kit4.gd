@@ -74,6 +74,9 @@ static func homes(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
 
 
 static func _home(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
+	if not Kit.old:
+		_stand_home(jobs, f, r)
+		return
 	var w: float = f["w"]
 	var d: float = f["d"]
 	var lawn := Kit.rect(f, 3, 3, w - 3, d - 3)
@@ -165,11 +168,201 @@ static func _home(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
 		Kit.tree(jobs, Kit.at(f, tx, ty), r.randf_range(8.0, 14.0), r)
 
 
+static func _stand_home(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
+	var w: float = f["w"]
+	var d: float = f["d"]
+	var u: Vector2 = f["u"]
+	var nv: Vector2 = f["n"]
+	var lawn := Kit.rect(f, 3, 3, w - 3, d - 3)
+	Kit.fill(jobs, lawn, Color(GRASS, 0.2))
+	var round_: Array = [[Vector2(3, d - 3), Vector2(w - 3, d - 3)], [Vector2(3, 3), Vector2(3, d - 3)], [Vector2(w - 3, 3), Vector2(w - 3, d - 3)]]
+	var hedged := r.randf() < 0.5
+	var leaf: Color = Kit.LEAVES[r.randi() % 4]
+	for e: Array in round_:
+		var a := Kit.at(f, e[0].x, e[0].y)
+		var b := Kit.at(f, e[1].x, e[1].y)
+		Kit.stand(jobs, Kit._obox((a + b) * 0.5, (b - a).normalized(), Vector2(a.distance_to(b) * 0.5, 3.0)), 8.0, func(pen) -> void:
+			if hedged:
+				pen.hedge(a, b, 6.0, 8.0, leaf)
+			else:
+				pen.fence(a, b, 8.0, 7.0, 2))
+	var left := r.randf() < 0.5
+	var gw := 24.0
+	var hw := minf(w - gw - 22.0, r.randf_range(52.0, 78.0))
+	var hd := minf(d * 0.42, r.randf_range(44.0, 60.0))
+	var hy := r.randf_range(26.0, 40.0)
+	var hx := (w - hw - gw) * 0.5 + (gw if left else 0.0)
+	var gx := hx - gw if left else hx + hw
+	var dw := PackedVector2Array([Kit.at(f, gx + 3, 0), Kit.at(f, gx + gw - 3, 0), Kit.at(f, gx + gw - 3, hy + 4.0), Kit.at(f, gx + 3, hy + 4.0)])
+	jobs.append(["fill", dw, Color(0.82, 0.8, 0.76, 0.8)])
+	Kit.hand(jobs, dw, r, 0.9, 0.45)
+	jobs.append(["poly_c", PackedVector2Array([Kit.at(f, hx + hw * 0.5, 0), Kit.at(f, hx + hw * 0.5, hy)]), 3.0, Color(0.8, 0.76, 0.68, 0.9)])  # the path
+	if r.randf() < 0.6 and hy > 34.0:
+		Kit.car(jobs, Kit.at(f, gx + gw * 0.5, 19.0), nv.angle(), r)
+	var tint: Color = [Color(0.96, 0.9, 0.76), Color(0.93, 0.78, 0.62), Color(0.8, 0.88, 0.9), Color(0.95, 0.94, 0.9), Color(0.86, 0.56, 0.44)][r.randi() % 5]
+	var tile: Color = [Color(0.86, 0.46, 0.34), Color(0.56, 0.62, 0.72), Color(0.74, 0.52, 0.4), Color(0.5, 0.64, 0.56)][r.randi() % 4]
+	var h := minf(r.randf_range(18.0, 26.0), maxf(16.0, Kit.most))
+	var rise := minf(hw, hd) * 0.32
+	var house := Kit.rect(f, hx, hy, hx + hw, hy + hd)
+	var gar := Kit.rect(f, gx, hy + 4.0, gx + gw, hy + 36.0)
+	Kit.shadow(jobs, house, h + rise)
+	Kit.shadow(jobs, gar, 14.0)
+	Kit.stand(jobs, gar, 14.0, func(pen) -> void:
+		pen.box(gar, 0.0, 13.0, 9, tint, Color(0.86, 0.85, 0.8), 2.0)
+		if nv.dot(pen.away) > 0.0:  # its door
+			pen.panel(gar[0].lerp(gar[1], 0.14), gar[0].lerp(gar[1], 0.86), 0.0, 10.0, -nv, Color(0.7, 0.76, 0.8), 0.2, 1.4))
+	var hip: float = [1.0, 0.0, 0.0][r.randi() % 3]
+	var up := r.randf_range(0.2, 0.8)
+	var paint: Color = [Color(0.8, 0.3, 0.26), Color(0.3, 0.46, 0.66), Color(0.36, 0.56, 0.42)][r.randi() % 3]
+	Kit.stand(jobs, house, h + rise, func(pen) -> void:
+		pen.box(house, 0.0, h, 0, tint, tile, 2.4)
+		if nv.dot(pen.away) > 0.0:  # the front door
+			pen.panel(Kit.at(f, hx + hw * 0.5 - 4.0, hy), Kit.at(f, hx + hw * 0.5 + 4.0, hy), 0.0, 12.0, -nv, paint, 0.2, 1.6)
+		var eaves := Kit.rect(f, hx - 3.0, hy - 3.0, hx + hw + 3.0, hy + hd + 3.0)
+		pen.pitched(eaves, h - 1.0, rise, tile, hip, tint, 2.4)
+		var ch := Kit.at(f, hx + hw * up, hy + hd * 0.42)
+		pen.small_box(Kit._obox(ch, u, Vector2(4, 3.5)), h + rise * 0.5, h + rise + 9.0, 8, Color(0.82, 0.48, 0.38), Color(0.35, 0.32, 0.34), 1.6))
+	var by := hy + hd + 14.0
+	if by + 24.0 < d - 6.0:
+		jobs.append(["fill", Kit.rect(f, hx + 4, hy + hd + 2, hx + hw - 4, hy + hd + 12), Color(0.82, 0.8, 0.76, 0.7)])
+		var bx := r.randf_range(8.0, maxf(9.0, w - 46.0))
+		match r.randi() % 4:
+			0:  # a pool
+				var pool := Kit.rect(f, bx, by + 6, bx + 34, by + 22)
+				jobs.append(["fill", Kit.rect(f, bx - 4, by + 2, bx + 38, by + 26), Color(0.9, 0.87, 0.8, 0.8)])
+				jobs.append(["fill", pool, Color(POOL, 0.8)])
+				Kit.hand(jobs, pool, r, 1.4, 0.8)
+				for j in 3:
+					Kit.line(jobs, Kit.at(f, bx + 5 + j * 9, by + 10 + j * 3), Kit.at(f, bx + 12 + j * 9, by + 10 + j * 3), r, 1.2, 0.8, WHITE)
+			1:  # a shed
+				var sf := Kit.rect(f, bx, by + 4, bx + 18, by + 17)
+				Kit.shadow(jobs, sf, 12.0)
+				Kit.stand(jobs, sf, 15.0, func(pen) -> void:
+					pen.small_box(sf, 0.0, 10.0, 9, Color(0.76, 0.58, 0.4), Color(0.6, 0.46, 0.36), 1.6)
+					pen.pitched(sf, 10.0, 5.0, Color(0.6, 0.46, 0.38), 0.0, Color(0.76, 0.58, 0.4), 1.5, 11))
+			2:  # a trampoline
+				var tp := Kit.at(f, bx + 13, by + 14)
+				jobs.append(["disc", tp + Kit.SUN * 5.0, 11.0, Color(0.12, 0.12, 0.16, 0.1)])
+				Kit.stand(jobs, Kit._obox(tp, u, Vector2(11, 11)), 7.0, func(pen) -> void:
+					for j in 6:
+						pen.upright(tp + Vector2.from_angle(j * TAU / 6.0) * 10.0, 0.0, 6.0, 1.1, pen.across)
+					pen.disc(tp, 11.0, 6.0, Color(0.36, 0.56, 0.8))
+					pen.disc(tp, 8.5, 6.2, Color(0.28, 0.28, 0.34))
+					pen.trace(pen.ring(tp, 11.0, 14), [6.2], 1.6))
+			_:  # a washing line
+				var a := Kit.at(f, bx, by + 12)
+				var b := Kit.at(f, bx + 42, by + 12)
+				Kit.stand(jobs, Kit.rect(f, bx, by + 10, bx + 42, by + 14), 18.0, func(pen) -> void:
+					pen.upright(a, 0.0, 18.0, 1.4, pen.across)
+					pen.upright(b, 0.0, 18.0, 1.4, pen.across)
+					pen.stroke(a, b, 17.0, 17.0, pen.away * 0.8, 0.0)
+					for j in 4:
+						var q := a.lerp(b, 0.12 + j * 0.21)
+						pen.panel(q, q + u * 6.5, 7.0, 16.5, -nv if nv.dot(pen.away) > 0.0 else nv, (Kit2.BOX_TINTS[j] as Color).lightened(0.2), 0.0, 1.0))
+	for j in r.randi_range(1, 3):  # trees in the garden
+		var ty := r.randf_range(by, maxf(by + 1.0, d - 12.0)) if r.randf() < 0.7 else r.randf_range(8.0, 16.0)
+		Kit.tree(jobs, Kit.at(f, r.randf_range(10.0, w - 10.0) if ty > by else (gx + gw * 0.5 + (w * 0.5 if left else -w * 0.5)), ty), r.randf_range(9.0, 14.0), r)
+
+
 # ---------------------------------------------------------------- industry
+
+static func _stand_warehouse(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
+	var w: float = f["w"]
+	var d: float = f["d"]
+	var u: Vector2 = f["u"]
+	var nv: Vector2 = f["n"]
+	var back_seen := nv.dot(-LIFT.normalized()) > 0.0  # the loading side is the one you see
+	var y0 := 8.0 if back_seen else d * 0.32
+	var y1 := d * 0.66 if back_seen else d - 6.0
+	var foot := Kit.rect(f, 6.0, y0, w - 6.0, y1)
+	var h := minf(r.randf_range(26.0, 34.0), maxf(18.0, Kit.most))
+	var tint: Color = [Color(0.66, 0.78, 0.86), Color(0.92, 0.82, 0.62), Color(0.78, 0.84, 0.74), Color(0.88, 0.66, 0.54)][r.randi() % 4]
+	var roof: Color = [Color(0.82, 0.86, 0.88), Color(0.88, 0.84, 0.76), Color(0.78, 0.8, 0.78)][r.randi() % 3]
+	Kit.fill(jobs, Kit.rect(f, 6.0, y1 if back_seen else 3.0, w - 6.0, d - 4.0 if back_seen else y0), Color(0.82, 0.82, 0.8, 0.45))
+	Kit.shadow(jobs, foot, h)
+	var curved := r.randf() < 0.5
+	var out := nv if back_seen else -nv
+	var gaps: Array = []
+	var x := 16.0
+	while x + 14.0 < w - 8.0:
+		gaps.append(x)
+		x += r.randf_range(26.0, 34.0)
+	Kit.stand(jobs, foot, h + 12.0, func(pen) -> void:
+		pen.box(foot, 0.0, h, 11, tint, roof, 3.2)
+		for gap: float in gaps:  # roller doors along the loading side
+			var a := Kit.at(f, gap, y1 if back_seen else y0)
+			pen.panel(a, a + u * 15.0, 0.0, 15.0, out, Color(0.94, 0.93, 0.88), 0.1, 1.6)
+			for j in range(1, 4):
+				pen.level(a + out, a + u * 15.0 + out, j * 4.0, 0.6, out.angle())
+		if curved:
+			pen.barrel(foot, h, 11.0, roof, 2.6, int(w / 26.0), tint)
+		else:
+			pen.pitched(foot, h, 9.0, roof, 0.0, tint, 2.8, 11)
+			for j in int(w / 60.0):  # ventilators along the ridge
+				var q := Kit.at(f, (j + 0.5) * w / int(w / 60.0), (y0 + y1) * 0.5)
+				pen.small_box(Kit._obox(q, u, Vector2(8, 4)), h + 7.0, h + 14.0, 10, Color(0.7, 0.8, 0.86), Color(0.8, 0.86, 0.9), 1.6))
+	for gap: float in gaps:
+		var fits := y1 + 54.0 < d - 2.0 if back_seen else y0 - 54.0 > 2.0
+		if fits and r.randf() < 0.6:
+			var at := Kit.at(f, gap + 7.5, y1 + 24.0 if back_seen else y0 - 24.0)
+			var c1: Color = (Kit2.BOX_TINTS[r.randi() % 4] as Color).lightened(0.15)
+			var c2: Color = [Color(0.95, 0.94, 0.9), (Kit2.BOX_TINTS[r.randi() % 6] as Color).lightened(0.15)][r.randi() % 2]
+			Kit.fill(jobs, Kit._obox(at + Kit.SUN * 8.0, out, Vector2(24, 7)), Color(0.12, 0.12, 0.16, 0.1))
+			Kit.stand(jobs, Kit._obox(at, out, Vector2(24, 7)), 17.0, func(pen) -> void: pen.lorry(at, out, 0.0, c1, c2, 36.0))
+
+
+static func _stand_shed(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
+	var w: float = f["w"]
+	var d: float = f["d"]
+	var u: Vector2 = f["u"]
+	var nv: Vector2 = f["n"]
+	var ox := r.randf() < 0.5
+	var off_w := minf(46.0, w * 0.25)
+	var x0 := 6.0 + (off_w if ox else 0.0)
+	var x1 := w - 6.0 - (0.0 if ox else off_w)
+	var y0 := r.randf_range(14.0, 28.0)
+	var y1 := minf(y0 + d * r.randf_range(0.55, 0.8), d - 6.0)
+	var foot := Kit.rect(f, x0, y0, x1, y1)
+	var h := minf(r.randf_range(24.0, 32.0), maxf(18.0, Kit.most))
+	var office := Kit.rect(f, 6.0 if ox else x1, y0 + 4, (6.0 if ox else x1) + off_w, y0 + 4 + (y1 - y0) * 0.5)
+	Kit.shadow(jobs, foot, h + 8.0)
+	Kit.shadow(jobs, office, 24.0)
+	var tint: Color = [Color(0.86, 0.6, 0.46), Color(0.7, 0.8, 0.86), Color(0.9, 0.8, 0.58)][r.randi() % 3]
+	Kit.stand(jobs, foot, h + 10.0, func(pen) -> void:
+		pen.box(foot, 0.0, h, 11, tint, Color(0.86, 0.85, 0.8), 3.0)
+		var n := maxi(3, int((y1 - y0) / 20.0))
+		var step := (y1 - y0) / n
+		for j in n:  # the saw teeth, the far ones first: a glass face and a sloping roof each
+			var k := n - 1 - j if nv.dot(pen.away) > 0.0 else j
+			var ya := y0 + k * step
+			var yb := ya + step
+			var glass := ya if nv.dot(pen.away) > 0.0 else yb
+			var low := yb if nv.dot(pen.away) > 0.0 else ya
+			var a := Kit.at(f, x0, glass)
+			var b := Kit.at(f, x1, glass)
+			var a2 := Kit.at(f, x0, low)
+			var b2 := Kit.at(f, x1, low)
+			var l := (x1 - x0) / 200.0
+			var top := h + 12.0
+			pen.quad([a2, b2, b, a], [h, h, top, top], [Vector2(0, 0), Vector2(l, 0), Vector2(l, 0.1), Vector2(0, 0.1)], 11, Color(0.8, 0.78, 0.74), [0.35, 0.35, 0.15, 0.15])
+			pen.quad([a, b, b, a], [h, h, top, top], [Vector2(0, 0.5), Vector2(l * 0.8, 0.5), Vector2(l * 0.8, 0.45), Vector2(0, 0.45)], 1, Color(0.5, 0.72, 0.88), [0.2, 0.2, 0.0, 0.0])
+			for q: Vector2 in [a, b]:
+				pen.upright(q, h, top, 1.8, pen.across)
+			pen.line(a, b, top, top, 2.4)
+			pen.line(a, b, h, h, 1.6)
+			pen.line(a, a2, top, h, 1.6)
+			pen.line(b, b2, top, h, 1.6))
+	Kit.stand(jobs, office, 24.0, func(pen) -> void:
+		pen.box(office, 0.0, 24.0, 1, Color(0.66, 0.82, 0.92), Color(0.9, 0.88, 0.82), 2.6)
+		Kit._stand_roof(pen, office, 24.0, u, r))
+
 
 ## A distribution warehouse: long and low, its loading side lined with roller doors and trucks backed up to
 ## them, a barrel roof (curved ribs across it and a crown line along it) with skylight strips.
 static func warehouse(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
+	if not Kit.old:
+		_stand_warehouse(jobs, f, r)
+		return
 	var w: float = f["w"]
 	var d: float = f["d"]
 	var x0 := 6.0
@@ -220,6 +413,9 @@ static func warehouse(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> v
 ## A factory shed: a sawtooth roof whose steep faces are glazed (blue) and shallow ones hatched, roof vents,
 ## and a two-storey office block with windows on one end.
 static func shed(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
+	if not Kit.old:
+		_stand_shed(jobs, f, r)
+		return
 	var w: float = f["w"]
 	var d: float = f["d"]
 	var ox := r.randf_range(0.0, 1.0) < 0.5
@@ -252,68 +448,6 @@ static func shed(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
 	var oroof := Kit.block(jobs, office, 20.0, r, "glass")
 	jobs.append(["fill", oroof, PAPER])
 	Kit.hand(jobs, oroof, r, 1.3, 0.85)
-
-
-## A brick factory: a brick block with a flat roof, a boiler house beside it, a tall round chimney with a
-## band near the top and smoke, and a run of pipes on supports between them.
-static func factory(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
-	var w: float = f["w"]
-	var d: float = f["d"]
-	var foot := Kit.rect(f, 6, 16, w * 0.62, d * 0.8)
-	var h := r.randf_range(30.0, 40.0)
-	Kit.shadow(jobs, foot, h)
-	var roof := Kit.block(jobs, foot, h, r, "brick")
-	jobs.append(["fill", roof, PAPER])
-	Kit._flat(jobs, roof, r, true)
-	Kit.hand(jobs, roof, r, 1.7, 0.9)
-	var boil := Kit.rect(f, w * 0.68, d * 0.45, w - 8, d * 0.8)
-	Kit.shadow(jobs, boil, 22.0)
-	var broof := Kit.block(jobs, boil, 22.0, r, "brick")
-	jobs.append(["fill", broof, PAPER])
-	Kit.hand(jobs, broof, r, 1.4, 0.85)
-	var cpos := Kit.at(f, w * 0.8, d * 0.3)
-	var top := cylinder(jobs, cpos, 10.0, r.randf_range(60.0, 80.0), r, Color(0.7, 0.45, 0.38, 0.9))
-	jobs.append(["ring", top, 5.0, 1.0, Color(PENCIL, 0.8)])
-	var p := top
-	var drift := Vector2.from_angle(r.randf_range(-2.4, -1.9))
-	for k in 6:  # smoke
-		p += drift * (10.0 + k * 6.0)
-		jobs.append(["ring", p, 6.0 + k * 2.8, 1.0, Color(PENCIL, 0.28 - k * 0.035)])
-	var pa := Kit.at(f, w * 0.62, d * 0.55)
-	var pb := Kit.at(f, w * 0.68, d * 0.55)
-	for e: float in [-2.0, 2.0]:  # pipes
-		Kit.line(jobs, pa + Vector2(0, e), pb + Vector2(0, e), r, 1.2, 0.7)
-
-
-## Storage tanks as real drums: each a cylinder with seams, a domed top with radial seams and a vent, a
-## stair winding up its side; inside a low bund wall, joined by a pipe rack.
-static func tanks(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
-	var w: float = f["w"]
-	var d: float = f["d"]
-	var bund := Kit.rect(f, 6, 10, w - 6, d - 8)
-	jobs.append(["fill", bund, Color(0.86, 0.85, 0.82, 0.5)])
-	var broof := Kit.block(jobs, bund, 4.0, r, "plain")
-	Kit.hand(jobs, broof, r, 1.0, 0.6)
-	var n := clampi(int(w / 80.0), 1, 4)
-	var rad := minf(w / n * 0.34, d * 0.28)
-	var tops: Array = []
-	for k in n:
-		var c := Kit.at(f, (k + 0.5) * w / n, d * r.randf_range(0.5, 0.6))
-		var rr := rad * r.randf_range(0.8, 1.0)
-		var h := r.randf_range(30.0, 50.0)
-		var top := cylinder(jobs, c, rr, h, r)
-		tops.append(top)
-		for j in 8:
-			var a := j / 8.0 * TAU
-			Kit.line(jobs, top + Vector2.from_angle(a) * rr * 0.12, top + Vector2.from_angle(a) * rr * 0.92, r, 0.6, 0.3)
-		jobs.append(["ring", top, rr * 0.12, 1.0, Color(PENCIL, 0.7)])
-		var stair := PackedVector2Array()
-		for j in 8:  # the stair winding up the near side
-			var t := j / 7.0
-			stair.append(c + Vector2.from_angle(0.6 + t * 1.6) * rr + LIFT * h * t)
-		jobs.append(["poly_c", stair, 1.0, Color(PENCIL, 0.6)])
-	for k in tops.size() - 1:
-		Kit.line(jobs, tops[k], tops[k + 1], r, 2.0, 0.5)
 
 
 # ---------------------------------------------------------------- skyscrapers
@@ -451,8 +585,7 @@ static func stadium_parking(jobs: Array, f: Dictionary, r: RandomNumberGenerator
 				var lot := PackedVector2Array([Kit.at(f, x0, d * 0.2), Kit.at(f, x0, d * 0.8), Kit.at(f, x1, d * 0.8), Kit.at(f, x1, d * 0.2)])
 				Kit3._lot(jobs, lot, v, u, r)
 		2:
-			parking_garage(jobs, sub(f, 10, 6, w * 0.32, d * 0.115), r)
-			parking_garage(jobs, sub(f, w * 0.68 - 10, 6, w * 0.32, d * 0.115), r)
+			# (the two parking buildings themselves stand up: towers.gd garage)
 			var coach := Kit.rect(f, w * 0.3, d * 0.87, w * 0.7, d - 6)
 			Kit3._lot(jobs, coach, u, v, r)
 		_:
@@ -472,160 +605,71 @@ static func stadium_parking(jobs: Array, f: Dictionary, r: RandomNumberGenerator
 
 # ---------------------------------------------------------------- stadiums
 
-## A stadium complex in one of three sizes: small (a single tier, as before), big (two tiers and a roof over
-## the upper one) or huge (three tiers, a full roof ring on trusses and stair towers at the corners, like the
-## grand European grounds). The bowl stands up off the page (its outer wall shows), the stands are rings of
-## tiers with seat rows and walkways, gangways cut through; cricket grounds are round.
-static func stadium(jobs: Array, f: Dictionary, r: RandomNumberGenerator, kind: String) -> void:
+## What lies on the ground of a stadium in one of three sizes (one, two or three tiers; cricket grounds are round):
+## its parking, the paved ring round it, the pitch and its markings. The bowl is stood round it by towers.gd
+## stadium(), from what this returns. `garages`: where its parking buildings go, if it has them.
+static func stadium_ground(jobs: Array, f: Dictionary, r: RandomNumberGenerator, kind: String) -> Dictionary:
 	var w: float = f["w"]
 	var d: float = f["d"]
 	var u: Vector2 = f["u"]
 	var v: Vector2 = f["n"]
 	var size := r.randi_range(1, 3)
-	stadium_parking(jobs, f, r, r.randi() % 4)
+	var how := r.randi() % 4
+	stadium_parking(jobs, f, r, how)
 	var c := Kit.at(f, w * 0.5, d * 0.5)
-	var round := kind == "cricket"
 	var bh := d * 0.32
-	var bw := bh if round else minf(w * 0.4, bh * 1.4)
-	var rad := bh if round else bh * (0.55 if size == 3 else 0.4)
+	var bw := bh if kind == "cricket" else minf(w * 0.4, bh * 1.4)
+	var tier := 25.0
+	var rad := bh if kind == "cricket" else maxf(bh * 0.5, tier * size + 10.0)
 	var plaza := Kit2._round_rect(c, u, v, bw + 22.0, bh + 22.0, rad + 22.0)
 	jobs.append(["fill", plaza, Color(0.9, 0.89, 0.86, 0.6)])
 	jobs.append(["poly_c", closed(plaza), 1.0, Color(PENCIL, 0.5)])
-	var outer := Kit2._round_rect(c, u, v, bw, bh, rad)
-	var wall_h := 8.0 + size * 8.0
-	Kit.shadow(jobs, outer, wall_h + 20.0)
-	var lifted_outer := Kit.block(jobs, outer, wall_h, r, "plain")
-	var lc := c + LIFT * wall_h
-	jobs.append(["fill", lifted_outer, PAPER])
-	var tier_w := 22.0
-	var inner_r: Array = []
-	for t in size:  # each tier a ring of seats with a walkway line in front of it
-		var o := tier_w * t
-		var ring_o := Kit2._round_rect(lc, u, v, bw - o, bh - o, maxf(0.0, rad - o))
-		var ring_i := Kit2._round_rect(lc, u, v, bw - o - tier_w, bh - o - tier_w, maxf(0.0, rad - o - tier_w))
-		for part in _ring(ring_o, ring_i, lc, u):
-			Kit.hatch(jobs, part, 2.8 + t * 0.4, u.angle() + (0.0 if t % 2 == 0 else PI * 0.5), Color(PENCIL, 0.13), 0.7)
-		jobs.append(["poly_c", closed(ring_i), 1.0 if t < size - 1 else 1.4, Color(PENCIL, 0.6)])
-		inner_r = [bw - o - tier_w, bh - o - tier_w, maxf(0.0, rad - o - tier_w)]
-	var inner := Kit2._round_rect(lc, u, v, inner_r[0], inner_r[1], inner_r[2])
-	for k in 20:  # gangways cut through the stands
-		var a := k / 20.0 * TAU
-		var dirv := u * cos(a) + v * sin(a)
-		var cut := Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([lc, lc + dirv * 4000.0]), lifted_outer)
-		var cut2 := Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([lc, lc + dirv * 4000.0]), inner)
-		if not cut.is_empty() and not cut2.is_empty():
-			jobs.append(["poly_c", PackedVector2Array([cut2[0][cut2[0].size() - 1], cut[0][cut[0].size() - 1]]), 1.4, Color(0.95, 0.95, 0.93, 0.95)])
-	if size >= 2:  # the roof over the upper tier: a pale band on trusses
-		var roof_in := Kit2._round_rect(lc, u, v, bw - tier_w * (0.8 if size == 2 else 1.6), bh - tier_w * (0.8 if size == 2 else 1.6), maxf(0.0, rad - tier_w * 1.2))
-		for part in _ring(lifted_outer, roof_in, lc, u):
-			jobs.append(["fill", part, Color(0.9, 0.9, 0.92, 0.72)])
-		var tr := PackedVector2Array()
-		for k in 48:
-			var a := k / 48.0 * TAU
-			var dirv := u * cos(a) + v * sin(a)
-			var c1 := Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([lc, lc + dirv * 4000.0]), lifted_outer)
-			var c2 := Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([lc, lc + dirv * 4000.0]), roof_in)
-			if not c1.is_empty() and not c2.is_empty():
-				tr.append(c2[0][c2[0].size() - 1])
-				tr.append(c1[0][c1[0].size() - 1])
-		jobs.append(["multi_c", tr, 0.7, Color(PENCIL, 0.35)])
-		jobs.append(["poly_c", closed(roof_in), 1.3, Color(PENCIL, 0.7)])
-	jobs.append(["poly_c", closed(lifted_outer), 1.9, Color(PENCIL, 0.9)])
+	var inner_r: Array = [bw - tier * size, bh - tier * size, rad - tier * size]
+	var inner := Kit2._round_rect(c, u, v, inner_r[0], inner_r[1], inner_r[2])
 	# the ground
 	Kit.fill(jobs, inner, Color(GRASS, 0.32))
 	var pw: float = inner_r[0] - 10.0
 	var ph: float = inner_r[1] - 10.0
 	for k in 12:
 		if k % 2 == 0:
-			var s := Kit2._round_rect(lc + u * (-pw + (k + 0.5) * pw * 2.0 / 12.0), u, v, pw / 12.0, inner_r[1], 0.0)
+			var s := Kit2._round_rect(c + u * (-pw + (k + 0.5) * pw * 2.0 / 12.0), u, v, pw / 12.0, inner_r[1], 0.0)
 			for part in Geometry2D.intersect_polygons(s, inner):
 				jobs.append(["fill", part, Color(0.3, 0.5, 0.3, 0.16)])
 	var lc_col := Color(WHITE, 0.95)
 	match kind:
 		"football":
-			jobs.append(["poly_c", closed(Kit2._round_rect(lc, u, v, pw, ph, 0.0)), 1.1, lc_col])
-			jobs.append(["poly_c", PackedVector2Array([lc - v * ph, lc + v * ph]), 1.1, lc_col])
-			jobs.append(["ring", lc, ph * 0.26, 1.1, lc_col])
+			jobs.append(["poly_c", closed(Kit2._round_rect(c, u, v, pw, ph, 0.0)), 1.1, lc_col])
+			jobs.append(["poly_c", PackedVector2Array([c - v * ph, c + v * ph]), 1.1, lc_col])
+			jobs.append(["ring", c, ph * 0.26, 1.1, lc_col])
 			for e: float in [-1.0, 1.0]:
-				jobs.append(["poly_c", closed(Kit2._round_rect(lc + u * e * (pw - ph * 0.17), u, v, ph * 0.17, ph * 0.45, 0.0)), 1.0, lc_col])
-				jobs.append(["poly_c", closed(Kit2._round_rect(lc + u * e * (pw + 2.5), u, v, 2.5, ph * 0.08, 0.0)), 1.3, Color(PENCIL, 0.8)])
+				jobs.append(["poly_c", closed(Kit2._round_rect(c + u * e * (pw - ph * 0.17), u, v, ph * 0.17, ph * 0.45, 0.0)), 1.0, lc_col])
+				jobs.append(["poly_c", closed(Kit2._round_rect(c + u * e * (pw + 2.5), u, v, 2.5, ph * 0.08, 0.0)), 1.3, Color(PENCIL, 0.8)])
 		"american":
-			jobs.append(["poly_c", closed(Kit2._round_rect(lc, u, v, pw, ph, 0.0)), 1.1, lc_col])
+			jobs.append(["poly_c", closed(Kit2._round_rect(c, u, v, pw, ph, 0.0)), 1.1, lc_col])
 			for k in range(-5, 6):
 				var x := pw * k / 6.0
-				jobs.append(["poly_c", PackedVector2Array([lc + u * x - v * ph, lc + u * x + v * ph]), 0.8, lc_col])
+				jobs.append(["poly_c", PackedVector2Array([c + u * x - v * ph, c + u * x + v * ph]), 0.8, lc_col])
 			for e: float in [-1.0, 1.0]:
-				var ez := Kit2._round_rect(lc + u * e * pw * 11.0 / 12.0, u, v, pw / 12.0, ph, 0.0)
+				var ez := Kit2._round_rect(c + u * e * pw * 11.0 / 12.0, u, v, pw / 12.0, ph, 0.0)
 				jobs.append(["fill", ez, Color(RED if e < 0.0 else Color(0.24, 0.38, 0.66), 0.4)])
-				jobs.append(["poly_c", PackedVector2Array([lc + u * e * (pw + 3.0) - v * 8.0, lc + u * e * (pw + 3.0) + v * 8.0]), 1.6, Color(YELLOW, 0.95)])
+				jobs.append(["poly_c", PackedVector2Array([c + u * e * (pw + 3.0) - v * 8.0, c + u * e * (pw + 3.0) + v * 8.0]), 1.6, Color(YELLOW, 0.95)])
 		_:  # cricket: round, the rope, the inner circle, the square, sightscreens
 			var rope: Array = []
 			for k in 40:
 				var a := k / 40.0 * TAU
 				if k % 2 == 0:
-					rope.append(lc + (u * cos(a) + v * sin(a)) * (inner_r[1] - 8.0))
-					rope.append(lc + (u * cos(a + TAU / 40.0) + v * sin(a + TAU / 40.0)) * (inner_r[1] - 8.0))
+					rope.append(c + (u * cos(a) + v * sin(a)) * (inner_r[1] - 8.0))
+					rope.append(c + (u * cos(a + TAU / 40.0) + v * sin(a + TAU / 40.0)) * (inner_r[1] - 8.0))
 			jobs.append(["multi_c", PackedVector2Array(rope), 1.0, lc_col])
-			jobs.append(["ring", lc, inner_r[1] * 0.45, 1.0, lc_col])
-			var sq := Kit._obox(lc, u, Vector2(9.0, 22.0))
+			jobs.append(["ring", c, inner_r[1] * 0.45, 1.0, lc_col])
+			var sq := Kit._obox(c, u, Vector2(9.0, 22.0))
 			jobs.append(["fill", sq, Color(0.82, 0.7, 0.36, 0.45)])
 			for e: float in [-1.0, 1.0]:
-				var scr := Kit._obox(lc + v * e * (inner_r[1] - 18.0), u, Vector2(14.0, 2.5))
+				var scr := Kit._obox(c + v * e * (inner_r[1] - 18.0), u, Vector2(14.0, 2.5))
 				jobs.append(["fill", scr, WHITE])
 				Kit.hand(jobs, scr, r, 0.9, 0.7)
-	# scoreboard and floodlights, and on the huge ones stair towers at the corners
-	var sb := Kit._obox(lc - u * (inner_r[0] - 4.0), v, Vector2(16.0, 3.5))
-	jobs.append(["fill", sb, Color(0.2, 0.2, 0.24, 0.6)])
-	for e: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
-		if size == 3:  # (stair towers against the wall at the corners)
-			cylinder(jobs, c + u * e.x * (bw + 14.0) * 0.82 + v * e.y * (bh + 14.0) * 0.82, 9.0, wall_h + 6.0, r)
-		else:  # a mast on the plaza just outside the rounded corner, its lamps facing the pitch
-			var corner := c + u * e.x * (bw - rad) + v * e.y * (bh - rad)
-			var diag := (u * e.x + v * e.y).normalized()
-			var p := corner + diag * (rad + 14.0)
-			floodlight(jobs, p, (lc - p).normalized(), 76.0 if size == 2 else 64.0, r)
-
-
-## A floodlight mast standing `h` high at `p`: a tapering lattice tower (its legs and cross bracing, the
-## ladder side lit, the other shaded), its long shadow across the ground, and at the top a tilted frame of
-## lamps in rows facing `toward`, with a little walkway behind them.
-static func floodlight(jobs: Array, p: Vector2, toward: Vector2, h: float, r: RandomNumberGenerator) -> void:
-	var top := p + LIFT * h
-	var across := toward.orthogonal()
-	# shadow: the mast and its lamp frame laid along the ground away from the sun
-	var tip := p + SUN.normalized() * h * 0.9
-	jobs.append(["poly_c", PackedVector2Array([p, tip]), 3.0, Color(0.12, 0.12, 0.16, 0.1)])
-	jobs.append(["fill", Kit._obox(tip, across, Vector2(10.0, 3.0)), Color(0.12, 0.12, 0.16, 0.08)])
-	# the foot: a small concrete pad
-	var pad := Kit._obox(p, across, Vector2(5.0, 5.0))
-	jobs.append(["fill", pad, Color(0.84, 0.83, 0.8, 0.9)])
-	jobs.append(["poly_c", closed(pad), 0.8, Color(PENCIL, 0.5)])
-	# the lattice: two legs tapering from 4 px apart at the foot to 1.5 at the top, braced in a zigzag
-	var leg_a := PackedVector2Array([p - across * 4.0, top - across * 1.5])
-	var leg_b := PackedVector2Array([p + across * 4.0, top + across * 1.5])
-	jobs.append(["poly_c", leg_a, 1.2, Color(PENCIL, 0.85)])
-	jobs.append(["poly_c", leg_b, 1.2, Color(PENCIL, 0.6)])
-	var brace := PackedVector2Array()
-	var n := int(h / 7.0)
-	for k in n:
-		var t0 := float(k) / n
-		var t1 := float(k + 1) / n
-		var w0 := lerpf(4.0, 1.5, t0)
-		var w1 := lerpf(4.0, 1.5, t1)
-		var e0 := -1.0 if k % 2 == 0 else 1.0
-		brace.append(p.lerp(top, t0) + across * w0 * e0)
-		brace.append(p.lerp(top, t1) - across * w1 * e0)
-	jobs.append(["multi_c", brace, 0.6, Color(PENCIL, 0.45)])
-	# the lamp frame: a panel across the top, tilted towards the pitch, lamps in two rows
-	var head := top + toward * 2.0
-	var panel := PackedVector2Array([head - across * 10.0, head + across * 10.0, head + across * 10.0 + toward * 6.0 + LIFT * 3.0, head - across * 10.0 + toward * 6.0 + LIFT * 3.0])
-	jobs.append(["fill", panel, Color(0.3, 0.3, 0.34, 0.75)])
-	jobs.append(["poly_c", closed(panel), 1.0, Color(PENCIL, 0.9)])
-	for row in 2:
-		for k in 5:
-			var q := head - across * 8.0 + across * k * 4.0 + toward * (1.6 + row * 2.8) + LIFT * (0.6 + row * 1.4)
-			jobs.append(["disc", q, 1.1, Color(1.0, 0.93, 0.6, 0.95)])
-	jobs.append(["poly_c", PackedVector2Array([head - across * 11.0 - toward * 2.0, head + across * 11.0 - toward * 2.0]), 1.0, Color(PENCIL, 0.6)])  # the walkway behind
+	return {"c": c, "bw": bw, "bh": bh, "rad": rad, "size": size, "tier": tier, "h": [24.0, 40.0, 54.0][size - 1],
+		"garages": [sub(f, 10, 6, w * 0.32, d * 0.115), sub(f, w * 0.68 - 10, 6, w * 0.32, d * 0.115)] if how == 2 else []}
 
 
 # ---------------------------------------------------------------- airports
@@ -723,6 +767,9 @@ static func airport(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> voi
 	var term := front.duplicate()
 	term.append(Kit.at(f, tx1, ty1))
 	term.append(Kit.at(f, tx0, ty1))
+	if not Kit.old:
+		_stand_airport(jobs, f, r, layout, tx0, tx1, ty0, ty1, term)
+		return
 	Kit.shadow(jobs, term, 30.0)
 	var troof := Kit.block(jobs, term, 26.0, r, "glass")
 	jobs.append(["fill", troof, PAPER])
@@ -768,6 +815,89 @@ static func airport(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> voi
 		Kit.hand(jobs, hroof, r, 1.5, 0.85)
 	for k in 3:
 		cylinder(jobs, Kit.at(f, w - 70.0 - k * 26.0, maxf(ty0 - 70.0, d * 0.2 + 34.0 if layout == 1 else 0.0)), 10.0, 14.0, r)  # (clear of layout 1's taxiway)
+
+
+## The airport's buildings standing up: the terminal with its curved glass front, the piers with jet bridges and planes,
+## the car park, the control tower, hangars with curved roofs and the fuel tanks.
+static func _stand_airport(jobs: Array, f: Dictionary, r: RandomNumberGenerator, layout: int, tx0: float, tx1: float, ty0: float, ty1: float, term: PackedVector2Array) -> void:
+	var w: float = f["w"]
+	var d: float = f["d"]
+	var u: Vector2 = f["u"]
+	var nv: Vector2 = f["n"]
+	Kit.shadow(jobs, term, 34.0)
+	var glass := Color(0.62, 0.8, 0.9)
+	Kit.stand(jobs, Kit._around(term, u), 34.0, func(pen) -> void:
+		pen.prism(term, 0.0, 30.0, 1, glass, Color(0.93, 0.92, 0.87), 3.4)
+		for k in 6:  # roof lights
+			var sx := lerpf(tx0, tx1, (k + 0.5) / 6.0)
+			pen.small_box(Kit.rect(f, sx - 9, ty0 + 8, sx + 9, ty1 - 12), 30.0, 35.0, 10, glass, Color(0.7, 0.84, 0.92), 1.8)
+		for e: float in [0.0, 1.0]:
+			pen.line(term[0].lerp(term[term.size() - 1], 0.06 + 0.88 * e), term[12].lerp(term[13], 0.06 + 0.88 * e), 30.0, 30.0, 1.4))
+	for k in 3:
+		var px := lerpf(tx0, tx1, 0.17 + k * 0.33)
+		var pier := Kit.rect(f, px - 8, ty1, px + 8, ty1 + d * 0.1)
+		Kit.shadow(jobs, pier, 18.0)
+		Kit.stand(jobs, pier, 18.0, func(pen) -> void: pen.small_box(pier, 0.0, 18.0, 1, glass, Color(0.92, 0.91, 0.86), 2.2))
+		for s: float in [-1.0, 1.0]:
+			var gate := Kit.at(f, px + s * 8.0, ty1 + d * 0.065)
+			Kit.stand(jobs, Kit._obox(gate + u * s * 9.0, u, Vector2(10, 3)), 14.0, func(pen) -> void:
+				pen.small_box(Kit._obox(gate + u * s * 9.0, u, Vector2(10, 2.6)), 8.0, 14.0, 9, Color(0.88, 0.88, 0.84), Color(0.9, 0.9, 0.86), 1.5)
+				pen.upright(gate + u * s * 17.0, 0.0, 8.0, 2.0, pen.across))
+			if r.randf() < 0.75:
+				Kit3.plane(jobs, gate + u * s * 46.0, (u * s).angle() + PI, r, r.randf() < 0.3)
+	var lot := sub(f, tx0 - 220.0, ty0 + 6.0, 180.0, 90.0) if layout == 1 else sub(f, tx0 + 10.0, ty0 - 130.0, 220.0, 86.0)
+	if layout != 1:
+		for e: float in [0.0, 12.0]:
+			Kit.line(jobs, Kit.at(f, tx0 - 60.0, ty0 - 30.0 - e), Kit.at(f, tx1 + 60.0, ty0 - 30.0 - e), r, 1.3, 0.7)
+	_stand_decks(jobs, lot, r)
+	var tw := Kit.at(f, tx1 + 70.0, ty0 + 10.0)
+	Kit.shadow(jobs, Kit._obox(tw, u, Vector2(8, 8)), 80.0)
+	Kit.stand(jobs, Kit._obox(tw, u, Vector2(13, 13)), 116.0, func(pen) -> void:  # the control tower
+		var down: Vector2 = -pen.away
+		pen.drum(tw, 8.5, 0.0, 78.0, Color(0.94, 0.9, 0.8), Color(0.9, 0.88, 0.82), down, 2.6)
+		pen.drum(tw, 13.0, 78.0, 82.0, Color(0.86, 0.4, 0.32), Color(0.9, 0.5, 0.4), down, 2.0)
+		pen.drum(tw, 11.5, 82.0, 93.0, Color(0.34, 0.56, 0.74), Color(0.92, 0.9, 0.85), down, 2.2)
+		pen.drum(tw, 13.5, 93.0, 96.0, Color(0.92, 0.9, 0.85), Color(0.95, 0.94, 0.9), down, 2.0)
+		pen.upright(tw, 96.0, 118.0, 1.8, pen.across))
+	var hw := 80.0 if layout == 1 else 110.0
+	for k in 2:
+		var hx := 40.0 + k * (hw + 20.0)
+		var hang := Kit.rect(f, hx, ty0 - 10.0, hx + hw, ty1 + 30.0)
+		Kit.shadow(jobs, hang, 34.0)
+		var tint: Color = [Color(0.7, 0.8, 0.86), Color(0.9, 0.78, 0.56)][k]
+		Kit.stand(jobs, hang, 44.0, func(pen) -> void:
+			pen.box(hang, 0.0, 24.0, 11, tint, tint, 3.0)
+			pen.barrel(hang, 24.0, 20.0, Color(0.88, 0.88, 0.84), 2.6, 6, tint)
+			for e: float in [-1.0, 1.0]:  # its doors, at whichever end faces you
+				if (nv * e).dot(pen.away) < 0.0:
+					var m := Kit.at(f, hx + hw * 0.5, ty1 + 30.0 if e > 0.0 else ty0 - 10.0)
+					for q in 4:
+						pen.panel(m + u * hw * (q * 0.2 - 0.4), m + u * hw * (q * 0.2 - 0.2), 0.0, 23.0, nv * e, Color(0.8, 0.84, 0.86), 0.25, 1.5))
+	for k in 3:
+		var at := Kit.at(f, w - 70.0 - k * 26.0, maxf(ty0 - 70.0, d * 0.2 + 34.0 if layout == 1 else 0.0))
+		jobs.append(["disc", at + Kit.SUN * 12.0, 10.0, Color(0.12, 0.12, 0.16, 0.1)])
+		Kit.stand(jobs, Kit._obox(at, u, Vector2(10, 10)), 20.0, func(pen) -> void: pen.drum(at, 10.0, 0.0, 20.0, Color(0.94, 0.94, 0.92), Color(0.95, 0.95, 0.92), -pen.away, 2.0))
+
+
+## An open-decked car park, cars on its roof.
+static func _stand_decks(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
+	var w: float = f["w"]
+	var d: float = f["d"]
+	var u: Vector2 = f["u"]
+	var nv: Vector2 = f["n"]
+	var foot := Kit.rect(f, 4, 4, w - 4, d - 4)
+	Kit.shadow(jobs, foot, 38.0)
+	Kit.stand(jobs, foot, 38.0, func(pen) -> void:
+		pen.box(foot, 0.0, 37.5, 7, Color(0.9, 0.84, 0.72), Color(0.82, 0.82, 0.8), 3.2)
+		for row in 2:
+			var y := 8.0 if (row == 1) == (nv.dot(pen.away) > 0.0) else d - 44.0
+			var x := 12.0
+			while x + 21.0 < w - 8.0:
+				var a := Kit.at(f, x, y)
+				pen.line(a, a + nv * 34.0, 37.5, 37.5, 1.2)
+				if r.randf() < 0.5:
+					pen.car(a + u * 10.5 + nv * 18.0, nv, 37.5, [Color(0.86, 0.3, 0.26), Color(0.36, 0.54, 0.82), Color(0.95, 0.95, 0.92), Color(0.94, 0.78, 0.32)][r.randi() % 4], 32.0, 16.0)
+				x += 21.0)
 
 
 # ---------------------------------------------------------------- railways
@@ -900,6 +1030,9 @@ static func rail_line(jobs: Array, run: PackedVector2Array, out: Vector2, r: Ran
 			var t := (p - q).normalized()
 			var nv := t.orthogonal()
 			var stop := Kit._obox(p - t * 3.0, t, Vector2(3.0, 9.0))
+			if not Kit.old:
+				Kit.stand(jobs, stop, 8.0, func(pen) -> void: pen.small_box(stop, 0.0, 8.0, 9, Color(0.88, 0.3, 0.26), Color(0.95, 0.9, 0.86), 1.6))
+				continue
 			var top := Kit.block(jobs, stop, 5.0, r, "plain")
 			jobs.append(["fill", top, Color(RED, 0.85)])
 			jobs.append(["poly_c", PackedVector2Array([top[0].lerp(top[1], 0.5), top[2].lerp(top[3], 0.5)]), 1.4, Color(WHITE, 0.9)])
@@ -916,6 +1049,15 @@ static func rail_line(jobs: Array, run: PackedVector2Array, out: Vector2, r: Ran
 			var b := run[k] - nv * (TRACKS * 0.5 + 18.0)
 			masts.append(a)
 			masts.append(b)
+			if not Kit.old:
+				Kit.stand(jobs, Kit._obox((a + b) * 0.5, nv, Vector2(a.distance_to(b) * 0.5, 2.0)), 46.0, func(pen) -> void:
+					for q: Vector2 in [a, b]:
+						pen.upright(q, 0.0, 46.0, 1.7, pen.across)
+					pen.line(a, b, 44.0, 44.0, 1.5)
+					pen.line(a, b, 39.0, 39.0, 0.9)
+					for e in 5:
+						pen.line(a.lerp(b, e / 5.0), a.lerp(b, (e + 1) / 5.0), 39.0 if e % 2 == 0 else 44.0, 44.0 if e % 2 == 0 else 39.0, 0.8, pen.INK, 0.0))
+				continue
 			jobs.append(["disc", a, 2.0, Color(PENCIL, 0.8)])
 			jobs.append(["poly_c", PackedVector2Array([a + Kit.LIFT * 16.0, b + Kit.LIFT * 16.0]), 0.8, Color(PENCIL, 0.5)])
 			jobs.append(["poly_c", PackedVector2Array([a, a + Kit.LIFT * 16.0]), 1.2, Color(PENCIL, 0.7)])
@@ -943,6 +1085,25 @@ static func depot(jobs: Array, run: PackedVector2Array, out: Vector2, at_start: 
 	# the shed
 	var c := end - t * 62.0
 	var foot := Kit._obox(c, t, Vector2(68.0, TRACKS * 0.5 + 22.0))
+	if not Kit.old:
+		var pm := end - t * 180.0 + nv * (TRACKS * 0.5 + 34.0)
+		var deck := Kit._obox(pm, t, Vector2(60.0, 10.0))
+		Kit.shadow(jobs, foot, 34.0)
+		Kit.shadow(jobs, deck, 6.0)
+		Kit.stand(jobs, foot, 46.0, func(pen) -> void:
+			pen.box(foot, 0.0, 28.0, 8, Color(0.84, 0.52, 0.4), Color(0.8, 0.78, 0.74), 3.0)
+			for e: float in [-1.0, 1.0]:  # the mouths, one a track
+				if t.dot(pen.away) > 0.0:
+					var m := c - t * 68.0 + nv * e * TRACKS * 0.5
+					pen.panel(m - nv * 12.0, m + nv * 12.0, 0.0, 22.0, -t, Color(0.2, 0.2, 0.26), 1.0, 2.0)
+			pen.pitched(foot, 28.0, 16.0, Color(0.7, 0.72, 0.74), 0.0, Color(0.84, 0.52, 0.4), 2.8, 11)
+			for k in 3:  # smoke vents along the ridge
+				pen.small_box(Kit._obox(c + t * (k - 1) * 40.0, t, Vector2(9.0, 4.5)), 41.0, 51.0, 9, Color(0.5, 0.5, 0.54), Color(0.42, 0.42, 0.46), 1.8))
+		Kit.stand(jobs, deck, 6.0, func(pen) -> void: pen.small_box(deck, 0.0, 6.0, 9, Color(0.86, 0.82, 0.74), Color(0.92, 0.89, 0.82), 1.8))
+		for k in 3:
+			Kit.prop(jobs, pm + t * (k * 13.0 - 46.0) - nv * 1.0, 28.0, Kit.THINGS, 12, [Color(0.36, 0.56, 0.78), Color(0.86, 0.4, 0.3), Color(0.5, 0.64, 0.5)][k])
+		Kit.prop(jobs, pm + t * 30.0, 34.0, Kit.THINGS, 13, Color(0.84, 0.66, 0.44))
+		return [foot, deck]
 	Kit.shadow(jobs, foot, 28.0)
 	var roof := Kit.block(jobs, foot, 26.0, r, "plain")
 	jobs.append(["fill", roof, Color(0.8, 0.79, 0.76, 0.97)])
@@ -1013,6 +1174,10 @@ static func train(jobs: Array, line: PackedVector2Array, d0: float, coaches: int
 		var dirv := (b - a).normalized()
 		var body := Kit._obox((a + b) * 0.5, dirv, Vector2(l * 0.5, 10.0))
 		Kit.shadow(jobs, body, 14.0)
+		if not Kit.old:
+			_stand_coach(jobs, body, dirv, l, loco, Color(0.88, 0.34, 0.27) if loco else tint.lightened(0.22))
+			d += l + gap
+			continue
 		var top := Kit.block(jobs, body, 12.0, r, "windows")
 		jobs.append(["fill", top, Color(RED, 0.75) if loco else Color(tint, 0.6)])
 		var mid := (top[0] + top[2]) * 0.5
@@ -1029,6 +1194,25 @@ static func train(jobs: Array, line: PackedVector2Array, d0: float, coaches: int
 			jobs.append(["multi_c", vents, 2.0, Color(PENCIL, 0.45)])
 		Kit.hand(jobs, top, r, 1.1, 0.85)
 		d += l + gap
+
+
+static func _stand_coach(jobs: Array, body: PackedVector2Array, along_: Vector2, l: float, loco: bool, tint: Color) -> void:
+	Kit.stand(jobs, body, 24.0, func(pen) -> void:
+		var mid := (body[0] + body[2]) * 0.5
+		var v := along_.orthogonal()
+		pen.small_box(body, 2.0, 9.0, 10, tint, tint, 1.8)
+		pen.small_box(body, 9.0, 16.0, 0, Color(0.95, 0.9, 0.78), tint, 1.2)
+		var roof := Color(0.8, 0.8, 0.78) if not loco else Color(0.93, 0.5, 0.4)
+		pen.small_box(Kit._obox(mid, along_, Vector2(l * 0.5 - 1.0, 8.0)), 16.0, 20.0, 10, roof, roof, 1.7)
+		if loco:
+			pen.line(mid - along_ * l * 0.45, mid + along_ * l * 0.45, 20.2, 20.2, 2.4, Color(0.97, 0.96, 0.92))
+			var p := mid - along_ * l * 0.2
+			pen.stroke(p, p + along_ * 9.0, 20.0, 29.0, pen.across * 1.1, 0.0)
+			pen.stroke(p + along_ * 9.0, p, 29.0, 36.0, pen.across * 1.1, 0.0)
+			pen.line(p - v * 8.0, p + v * 8.0, 36.0, 36.0, 1.6)
+		else:
+			for j in 6:
+				pen.line(mid + along_ * (j - 2.5) * l * 0.14 - v * 2.6, mid + along_ * (j - 2.5) * l * 0.14 + v * 2.6, 20.4, 20.4, 1.6))
 
 
 ## A station on the double line `run` (out: the side away from the road, where it spreads): a loop track
@@ -1057,6 +1241,9 @@ static func station(jobs: Array, run: PackedVector2Array, out: Vector2, r: Rando
 		e1.reverse()
 		var plat := e0 + e1
 		Kit.shadow(jobs, plat, 6.0)
+		if not Kit.old:
+			_stand_platform(jobs, part, out, float(ps[0]), float(ps[1]), String(ps[2]))
+			continue
 		var top := Kit.block(jobs, plat, 5.0, r, "plain")
 		jobs.append(["fill", top, Color(0.86, 0.85, 0.82, 0.97)])
 		# the yellow safety line along its edges
@@ -1106,6 +1293,9 @@ static func station(jobs: Array, run: PackedVector2Array, out: Vector2, r: Rando
 	var fa := run[m] - nv * (TRACKS * 0.5 + 18.0)
 	var fb := run[m] + nv * (TRACKS * 0.5 + 170.0)
 	var fob := PackedVector2Array([fa - tan * 7.0, fa + tan * 7.0, fb + tan * 7.0, fb - tan * 7.0])
+	if not Kit.old:
+		_stand_station(jobs, run[m], tan, nv, fa, fb, fob, r)
+		return
 	Kit.shadow(jobs, fob, 26.0)
 	var froof := Kit.block(jobs, fob, 26.0, r, "plain")
 	jobs.append(["fill", froof, PAPER])
@@ -1140,6 +1330,114 @@ static func station(jobs: Array, run: PackedVector2Array, out: Vector2, r: Rando
 			Kit.car(jobs, q, nv.angle(), r)
 
 
+## A platform in lengths (so that a train or a bridge can come between them in the drawing), a ribbed canopy on
+## columns over its middle.
+static func _stand_platform(jobs: Array, part: PackedVector2Array, out: Vector2, o0: float, o1: float, number: String) -> void:
+	var a := shifted(part, out, o0)
+	var b := shifted(part, out, o1)
+	var a2 := shifted(part, out, o0 + 4.0)
+	var b2 := shifted(part, out, o1 - 4.0)
+	var n := part.size()
+	var from := int(n * 0.18)
+	var to := int(n * 0.82)
+	var k := 0
+	while k < n - 1:
+		var e := mini(k + 5, n - 1)
+		var q := PackedVector2Array([a[k], a[e], b[e], b[k]])
+		Kit.stand(jobs, q, 6.0, func(pen) -> void:
+			pen.small_box(q, 0.0, 6.0, 9, Color(0.82, 0.74, 0.64), Color(0.93, 0.89, 0.8), 1.7)
+			for s: Array in [[a[k], a[e], b[k]], [b[k], b[e], a[k]]]:  # the yellow safety line
+				var inn: Vector2 = ((s[2] as Vector2) - s[0]).normalized() * 3.5
+				pen.line((s[0] as Vector2) + inn, (s[1] as Vector2) + inn, 6.2, 6.2, 1.3, Color(0.95, 0.76, 0.25), 0.0))
+		if k >= from and e <= to:
+			var c := PackedVector2Array([a2[k], a2[e], b2[e], b2[k]])
+			Kit.stand(jobs, c, 30.0, func(pen) -> void:
+				var m := (a2[k] + b2[k]) * 0.5
+				pen.upright(m, 6.0, 26.0, 2.2, pen.across)
+				pen.small_box(c, 26.0, 29.0, 10, Color(0.8, 0.44, 0.36), Color(0.72, 0.82, 0.86), 1.8)
+				for j in range(1, 5):
+					pen.line(a2[k].lerp(a2[e], j / 5.0), b2[k].lerp(b2[e], j / 5.0), 29.2, 29.2, 0.8, pen.INK, 0.0)
+				pen.line((a2[k] + b2[k]) * 0.5, (a2[e] + b2[e]) * 0.5, 29.2, 29.2, 1.8))
+		k = e
+	var p := (a[int(n * 0.1)] + b[int(n * 0.1)]) * 0.5
+	Kit.stand(jobs, Kit._obox(p, Vector2.RIGHT, Vector2(7, 3)), 24.0, func(pen) -> void:  # its number on a post
+		pen.upright(p, 6.0, 24.0, 1.5, pen.across)
+		pen.disc(p + pen.away * 2.0, 7.0, 24.0, Color(0.36, 0.54, 0.8))
+		pen.trace(pen.ring(p + pen.away * 2.0, 7.0, 12), [24.0], 1.4)
+		if number == "1":
+			pen.line(p - pen.away * 2.0, p + pen.away * 6.0, 24.2, 24.2, 1.6, Color(0.98, 0.97, 0.94), 0.0)
+		else:
+			for s: float in [-2.0, 2.0]:
+				pen.line(p - pen.away * 2.0 + pen.across * s, p + pen.away * 6.0 + pen.across * s, 24.2, 24.2, 1.5, Color(0.98, 0.97, 0.94), 0.0))
+
+
+static func _stand_station(jobs: Array, at_: Vector2, tan: Vector2, nv: Vector2, fa: Vector2, fb: Vector2, fob: PackedVector2Array, r: RandomNumberGenerator) -> void:
+	Kit.shadow(jobs, fob, 44.0)
+	Kit.stand(jobs, fob, 60.0, func(pen) -> void:  # the footbridge over everything
+		for e: float in [0.02, 0.36, 0.7, 0.98]:
+			for s: float in [-5.0, 5.0]:
+				pen.upright(fa.lerp(fb, e) + tan * s, 0.0, 42.0, 2.0, pen.across)
+		pen.small_box(fob, 42.0, 45.0, 10, Color(0.7, 0.72, 0.74), Color(0.9, 0.87, 0.8), 1.8)
+		pen.small_box(fob, 45.0, 56.0, 1, Color(0.66, 0.82, 0.9), Color(0.8, 0.44, 0.36), 1.8)
+		var roof := Kit._obox((fa + fb) * 0.5, nv, Vector2(fa.distance_to(fb) * 0.5 + 2.0, 9.0))
+		pen.pitched(roof, 56.0, 6.0, Color(0.82, 0.46, 0.38), 0.0, Color(0.95, 0.9, 0.8), 2.0, 11))
+	for o: float in [TRACKS * 0.5 + 30.0, TRACKS * 0.5 + 96.0]:  # stairs down to the platforms
+		var sc := at_ + nv * o + tan * 24.0
+		Kit.stand(jobs, Kit._obox(sc, tan, Vector2(19.0, 5.0)), 42.0, func(pen) -> void:
+			for j in 8:
+				var s := sc + tan * (17.0 - j * 4.6)
+				pen.small_box(Kit._obox(s, tan, Vector2(2.4, 5.0)), 4.0, 10.0 + j * 4.5, 9, Color(0.84, 0.8, 0.72), Color(0.93, 0.9, 0.83), 1.0)
+			for s: float in [-5.0, 5.0]:
+				pen.stroke(sc + tan * 18.0 + nv * s, sc - tan * 18.0 + nv * s, 18.0, 52.0, pen.away * 1.2, 0.0))
+	var bc := at_ + nv * (TRACKS * 0.5 + 196.0)
+	var bld := Kit._obox(bc, tan, Vector2(110.0, 24.0))
+	Kit.shadow(jobs, bld, 46.0)
+	var brick := Color(0.88, 0.58, 0.44)
+	var tile := Color(0.56, 0.64, 0.72)
+	Kit.stand(jobs, bld, 76.0, func(pen) -> void:  # the building: a long hall, two end blocks, a clock tower
+		var parts: Array = []
+		parts.append([bc, func() -> void:
+			pen.box(bld, 0.0, 28.0, 8, brick, tile, 3.0)
+			pen.pitched(bld, 28.0, 14.0, tile, 0.0, brick, 2.6)])
+		for e: float in [-1.0, 1.0]:
+			var q := Kit._obox(bc + tan * e * 92.0, tan, Vector2(20.0, 29.0))
+			parts.append([bc + tan * e * 92.0 - pen.away * 4.0, func() -> void:
+				pen.box(q, 0.0, 36.0, 8, brick.lightened(0.12), tile, 3.0)
+				pen.pitched(q, 36.0, 14.0, tile, 1.0, brick, 2.6)])
+		var ct := Kit._obox(bc - pen.away * 6.0, tan, Vector2(11.0, 11.0))
+		parts.append([bc - pen.away * 12.0, func() -> void:
+			pen.box(ct, 0.0, 66.0, 9, Color(0.95, 0.86, 0.68), tile, 2.8)
+			pen.pitched(ct, 66.0, 12.0, Color(0.82, 0.42, 0.34), 1.0, brick, 2.4)
+			var front := nv if nv.dot(pen.away) < 0.0 else -nv
+			var m: Vector2 = bc - pen.away * 6.0 + front * 11.6
+			var clock := PackedVector2Array()
+			var hs: Array = []
+			for j in 13:
+				clock.append(m + tan * cos(j * TAU / 12.0) * 6.5)
+				hs.append(55.0 + sin(j * TAU / 12.0) * 6.5)
+			for j in 12:
+				for q: Array in [[m, 55.0], [clock[j], hs[j]], [clock[j + 1], hs[j + 1]]]:
+					pen._corner(q[0], q[1], Vector2(0.3, 0.3), 10, Color(0.98, 0.97, 0.93), 0.0, 9.0)
+				pen.stroke(clock[j], clock[j + 1], hs[j], hs[j + 1], pen.across * 0.5, 0.9, 9.0, pen.INK, 1.0)
+			pen.stroke(m, m, 55.0, 60.0, tan * 0.9, 0.0)
+			pen.stroke(m, m + tan * 4.0, 55.0, 55.0, Vector2.ZERO, 0.9)])
+		parts.sort_custom(func(x: Array, y: Array) -> bool: return (x[0] as Vector2).dot(pen.away) > (y[0] as Vector2).dot(pen.away))
+		for p: Array in parts:
+			(p[1] as Callable).call())
+	var fore := Kit._obox(bc + nv * 62.0, tan, Vector2(120.0, 26.0))
+	jobs.append(["fill", fore, Color(0.85, 0.84, 0.8, 0.6)])
+	Kit.hand(jobs, fore, r, 1.0, 0.5)
+	jobs.append(["text_rot", bc + nv * 94.0, tan.angle(), "DOODLE JN", 14, Color(PENCIL, 0.9)])
+	for j in 6:  # autos and taxis waiting outside
+		var q := bc + nv * 62.0 + tan * (j - 2.5) * 34.0
+		if j % 2 == 0:
+			Kit.stand(jobs, Kit._obox(q, nv, Vector2(8.0, 5.0)), 13.0, func(pen) -> void:
+				pen.small_box(Kit._obox(q, nv, Vector2(8.0, 5.0)), 1.0, 6.0, 10, Color(0.95, 0.78, 0.28), Color(0.95, 0.78, 0.28), 1.4)
+				pen.small_box(Kit._obox(q - nv * 1.5, nv, Vector2(5.5, 4.6)), 6.0, 13.0, 10, Color(0.3, 0.32, 0.36), Color(0.95, 0.78, 0.28), 1.4))
+		else:
+			Kit.car(jobs, q, nv.angle(), r)
+
+
 # ---------------------------------------------------------------- roadblocks
 
 ## A closed road: a barrier across it, `mouth` its middle, `across` along it, `into` into the closed road.
@@ -1151,6 +1449,21 @@ static func roadblock(jobs: Array, mouth: Vector2, across: Vector2, into: Vector
 			for row in 2:
 				var c := mouth + into * (8.0 + row * 14.0) + across * (row * 6.0 - 3.0)
 				var board := Kit._obox(c, across, Vector2(w * 0.42, 3.0))
+				if not Kit.old:
+					Kit.shadow(jobs, board, 12.0)
+					Kit.stand(jobs, board, 18.0, func(pen) -> void:
+						var white := Color(0.97, 0.96, 0.92)
+						for e: float in [-0.36, 0.36]:
+							pen.upright(c + across * w * e, 0.0, 14.0, 1.8, pen.across)
+						pen.small_box(Kit._obox(c, across, Vector2(w * 0.42, 1.4)), 7.0, 14.0, 10, white, white, 1.6)
+						var face: Vector2 = into if into.dot(pen.away) < 0.0 else -into
+						var n := maxi(3, int(w * 0.84 / 11.0))
+						for k in n:
+							var p0 := c + face * 2.0 + across * (-w * 0.42 + (k + 0.2) * w * 0.84 / n)
+							pen.stroke(p0, p0 + across * 4.5, 7.5, 13.5, across * 2.0, 0.0, 9.0, Color(0.88, 0.28, 0.24), 0.0)
+						for e: float in [-0.4, 0.4]:
+							pen.drum(c + across * w * e, 2.4, 14.0, 19.0, Color(1.0, 0.76, 0.2), Color(1.0, 0.85, 0.4), -pen.away, 1.0))
+					continue
 				var broof := Kit.block(jobs, board, 6.0, r, "plain")
 				jobs.append(["fill", broof, WHITE])
 				var stripes := PackedVector2Array()
@@ -1173,6 +1486,10 @@ static func roadblock(jobs: Array, mouth: Vector2, across: Vector2, into: Vector
 				for k in n - row:
 					var c := mouth + into * (10.0 + row * 12.0) + across * (-w * 0.5 + step * (0.5 + k + row * 0.5))
 					var blk := Kit._obox(c, across, Vector2(step * 0.45, 4.0))
+					if not Kit.old:
+						var tint := Color(0.88, 0.32, 0.27) if (k + row) % 2 == 0 else Color(0.97, 0.96, 0.92)
+						Kit.stand(jobs, blk, 10.0, func(pen) -> void: pen.small_box(blk, 0.0, 10.0, 9, tint, tint, 1.6))
+						continue
 					var top := Kit.block(jobs, blk, 7.0, r, "plain")
 					jobs.append(["fill", top, Color(RED, 0.9) if (k + row) % 2 == 0 else WHITE])
 					Kit.hand(jobs, top, r, 1.1, 0.9)
@@ -1200,6 +1517,13 @@ static func roadblock(jobs: Array, mouth: Vector2, across: Vector2, into: Vector
 				var a := mouth + into * 12.0 + across * (-w * 0.5 + 2.0 + k * step)
 				var b := a + across * (step - 1.0)
 				var panel := PackedVector2Array([a, b, b + LIFT * 14.0, a + LIFT * 14.0])
+				if not Kit.old:
+					Kit.stand(jobs, Kit._obox((a + b) * 0.5, across, Vector2(step * 0.5, 1.5)), 20.0, func(pen) -> void:
+						pen.fence(a, b, 20.0, 5.5, 2)
+						for q: Vector2 in [a, b]:
+							pen.upright(q, 0.0, 20.0, 1.8, pen.across)
+						pen.stroke(a, b, 19.5, 19.5, pen.away * 1.6, 0.0))
+					continue
 				jobs.append(["poly_c", closed(panel), 1.0, Color(PENCIL, 0.75)])
 				Kit.hatch(jobs, panel, 2.5, across.angle() + 0.8, Color(PENCIL, 0.25), 0.6)
 				jobs.append(["fill", Kit._obox(a, across, Vector2(3.0, 2.0)), Color(0.8, 0.78, 0.74, 0.95)])
@@ -1210,6 +1534,9 @@ static func roadblock(jobs: Array, mouth: Vector2, across: Vector2, into: Vector
 			cone(jobs, mouth - into * 4.0 + across * w * 0.35, r)
 			_sign(jobs, mouth - into * 10.0 + across * (w * 0.5 + 12.0), across, "ROAD WORKS", r)
 			var skip := Kit._obox(mouth + into * 40.0 + across * w * 0.15, across, Vector2(14.0, 8.0))  # a skip behind the fence
+			if not Kit.old:
+				Kit.prop(jobs, mouth + into * 40.0 + across * w * 0.15, 40.0, Kit.THINGS, 9, Color(0.94, 0.74, 0.28))
+				return
 			var stop := Kit.block(jobs, skip, 8.0, r, "plain")
 			jobs.append(["fill", stop, Color(YELLOW, 0.85)])
 			jobs.append(["fill", Kit._obox((stop[0] + stop[2]) * 0.5, across, Vector2(11.0, 5.0)), Color(0.5, 0.45, 0.4, 0.7)])
@@ -1217,6 +1544,18 @@ static func roadblock(jobs: Array, mouth: Vector2, across: Vector2, into: Vector
 
 
 static func cone(jobs: Array, c: Vector2, r: RandomNumberGenerator) -> void:
+	if not Kit.old:
+		Kit.stand(jobs, Kit._obox(c, Vector2.RIGHT, Vector2(5, 5)), 13.0, func(pen) -> void:
+			var orange := Color(0.96, 0.5, 0.2)
+			pen.small_box(Kit._obox(c, pen.across, Vector2(5.0, 4.0)), 0.0, 1.5, 10, orange.darkened(0.25), orange.darkened(0.25), 0.8)
+			for q: Array in [[c - pen.across * 3.8, 1.5], [c + pen.across * 3.8, 1.5], [c + pen.across * 0.8, 22.0], [c - pen.across * 3.8, 1.5], [c + pen.across * 0.8, 22.0], [c - pen.across * 0.8, 22.0]]:
+				pen._corner(q[0], q[1], Vector2(0.2, 0.2), 10, orange, 0.0, 9.0)
+			for e: Array in [[8.0, 2.8], [14.0, 2.0]]:  # two white bands
+				pen.stroke(c - pen.across * e[1], c + pen.across * e[1], e[0], e[0], Vector2.ZERO, 1.6, 9.0, Color(0.98, 0.97, 0.94), 0.0)
+			for e: float in [-1.0, 1.0]:
+				pen.stroke(c + pen.across * e * 3.8, c + pen.across * e * 0.8, 1.5, 22.0, pen.across * 0.6, 0.0, 9.0, pen.INK, 0.5)
+			pen.stroke(c - pen.across, c + pen.across, 22.0, 22.0, Vector2.ZERO, 0.6, 9.0))
+		return
 	jobs.append(["fill", Kit._obox(c, Vector2.RIGHT, Vector2(4.0, 4.0)), Color(0.95, 0.42, 0.12, 0.9)])
 	jobs.append(["poly_c", PackedVector2Array([c, c + LIFT * 9.0]), 2.6, Color(1.0, 0.5, 0.16, 0.95)])
 	jobs.append(["disc", c + LIFT * 5.0, 1.4, WHITE])

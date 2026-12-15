@@ -140,7 +140,8 @@ func spot_for(id: String) -> Dictionary:
 func switched_to(id: String) -> void:
 	look = id
 	_aim(_car_at(id))
-	g.cam.position = sp.cam_pos
+	g.page_at = sp.cam_pos
+	g.page_z = sp.cam_zoom
 	park.queue_redraw()
 
 
@@ -154,7 +155,8 @@ func _aim(at: Vector2) -> void:
 	var z: float = sp.home_zoom * 2.6
 	sp.cam_zoom = z
 	var half: float = g.view.x / z * 0.5
-	sp.cam_pos = Vector2(clampf(at.x, -sp.panel_x + half + 10.0, sp.panel_x - half - 10.0), at.y - g.view.y * 0.16 / z)
+	at = sp.unframe * at
+	sp.cam_pos = sp.frame * Vector2(clampf(at.x, -sp.panel_x + half + 10.0, sp.panel_x - half - 10.0), at.y - g.view.y * 0.16 / z)
 
 
 ## Where a parked car is on the page, through whatever its layer is drawn under (the meet laid out another
@@ -174,13 +176,13 @@ func tap_home(wp: Vector2) -> bool:
 	return false
 
 
-## A press while the close look is open (world position; it works on the screen): the x, the line, a swipe.
-func tap_look(wp: Vector2) -> void:
-	showroom.press(g.get_viewport().get_canvas_transform() * wp)
+## A press while the close look is open (where on the screen): the x, the line, a swipe.
+func tap_look(at: Vector2) -> void:
+	showroom.press(at)
 
 
-func drag(wp: Vector2) -> void:
-	showroom.drag(g.get_viewport().get_canvas_transform() * wp)
+func drag(at: Vector2) -> void:
+	showroom.drag(at)
 
 
 func release() -> void:
@@ -235,8 +237,8 @@ func update(delta: float) -> void:
 		contacts()
 	if zoom_out_due and look == "":  # the car is back on its spot, handed back to its picture: now the page zooms out
 		zoom_out_due = false
-		sp.cam_pos = sp.home_cam
-		sp.cam_zoom = sp.home_zoom
+		sp.cam_pos = sp.frame * sp.pit_cam
+		sp.cam_zoom = sp.pit_zoom
 	if look != "":
 		park.queue_redraw()
 		var mine := look == current()
@@ -306,7 +308,7 @@ func _drive_this(id: String) -> void:
 	var s: Dictionary = _spot(k)
 	var p: Vector2 = s["p"]
 	var fwd := Vector2.from_angle(s["ang"])
-	var side := fwd.orthogonal() * (1.0 if fwd.orthogonal().dot(sp.pad - p) > 0.0 else -1.0)
+	var side := fwd.orthogonal() * (1.0 if fwd.orthogonal().dot(sp.frame * sp.pad - p) > 0.0 else -1.0)
 	var wait := p + fwd * 95.0 + side * 75.0  # out of the spot, off to one side of the way in
 	# the new car's whole way: out of the spot to one side, then one easy curve onto the loop
 	var route := PackedVector2Array()
@@ -516,6 +518,8 @@ func parking_step(delta: float) -> void:
 	if d.s >= d.total:
 		parking = {}
 	park.queue_redraw()
+	if sp.mode == "gone":  # (the page itself has stopped moving)
+		sp._light_step(delta)
 
 
 ## Two cars at the meet touching (the one driving into a parked one, or the two of a swap): a knock, a
@@ -635,15 +639,20 @@ func _swap_done() -> void:
 
 # ---------------------------------------------------------------- the meet
 
+## Where the car of spot k is now: in it, rolling out of it, or still on its way into it.
+func place(k: int) -> Dictionary:
+	if not swap.is_empty() and swap["phase"] == "out" and k == int(swap["k"]):
+		return {"p": swap["gp"], "ang": swap["ga"]}
+	if not parking.is_empty() and k == int(parking["k"]):
+		var d = parking["drv"]
+		return {"p": d.at(d.s), "ang": d.dir(d.s) + d.slip + d.extra}
+	return _spot(k)
+
+
 func _draw_park(n: Node2D) -> void:
 	for k in parked.size():
 		var id: String = parked[k]
-		var s: Dictionary = _spot(k)
-		if not swap.is_empty() and swap["phase"] == "out" and k == int(swap["k"]):
-			s = {"p": swap["gp"], "ang": swap["ga"]}  # rolling out of its spot
-		elif not parking.is_empty() and k == int(parking["k"]):
-			var d = parking["drv"]
-			s = {"p": d.at(d.s), "ang": d.dir(d.s) + d.slip + d.extra}  # still on its way into it
+		var s := place(k)
 		var tex: Texture2D = sheets.get(id)
 		if tex == null:
 			continue
@@ -652,14 +661,16 @@ func _draw_park(n: Node2D) -> void:
 		if not lens.has(sheet):  # (measured once; the trick car's own is measured already)
 			lens[sheet] = maxf(8.0, float(g.car_len_px[sheet]) if g.car_len_px.has(sheet) else g._painted_width(tex.get_image(), px))
 		var ang: float = s["ang"]
-		var i := int(roundf(fposmod(ang, TAU) / TAU * 64.0)) % 64
-		var rest := wrapf(ang - TAU * i / 64.0, -PI, PI)
+		var rel: float = ang - g.cam_rot  # (the picture is picked as the camera sees it, and stands as tall as the car you drive)
+		var i := int(roundf(fposmod(rel, TAU) / TAU * 64.0)) % 64
+		var rest: float = wrapf(rel - TAU * i / 64.0, -PI, PI) + g.cam_rot
+		var tall := Vector2(1.0, g.car_tall)
 		var src := Rect2((i % 8) * px, (i / 8) * px, px, px)
 		var sz := Vector2.ONE * px * float(Vehicles.handling(id)["CAR_LEN"]) / float(lens[sheet])
-		n.draw_set_transform(s["p"] + Vector2(-5, 7), rest)
+		n.draw_set_transform(s["p"] + Vector2(-6, 8).rotated(g.cam_rot), rest, tall)
 		var fade: float = showroom.sprite_alpha() if id == look else 1.0
 		n.draw_texture_rect_region(tex, Rect2(-sz * 0.5, sz), src, Color(0.1, 0.08, 0.05, 0.28 * fade))  # (its shadow goes with it)
-		n.draw_set_transform(s["p"], rest)
+		n.draw_set_transform(s["p"], rest, tall)
 		var a: float = fade
 		n.draw_texture_rect_region(tex, Rect2(-sz * 0.5, sz), src, Color(1, 1, 1, a))  # (the 3D car takes its place)
 	n.draw_set_transform(Vector2.ZERO)

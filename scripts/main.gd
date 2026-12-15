@@ -40,6 +40,16 @@ func start_run(home := false) -> void:
 	s.start_home = home
 	s.home_requested.connect(show_home)
 	s.again_requested.connect(_again)
+	s.map_requested.connect(start_map)
+	_swap(s)
+
+
+## The car park map (car_park.gd), for its gymkhana ("gym") or its timed run ("run"). Its retries start themselves;
+## home comes back to the pit.
+func start_map(event: String) -> void:
+	var s: Node = load("res://scripts/car_park.gd").new()
+	s.event = event
+	s.home_requested.connect(show_home)
 	_swap(s)
 
 

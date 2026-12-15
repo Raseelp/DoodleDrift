@@ -9,6 +9,7 @@ extends Node2D
 
 signal home_requested
 signal again_requested
+signal map_requested(event: String)  # the car park map (car_park.gd): "gym" or "run"
 
 const DrawNode = preload("res://scripts/draw_node.gd")
 const Radio = preload("res://scripts/radio.gd")
@@ -17,9 +18,11 @@ const Inks = preload("res://scripts/inks.gd")
 const Street = preload("res://scripts/street.gd")
 const Spectators = preload("res://scripts/spectators.gd")
 const Depth = preload("res://scripts/depth.gd")
+const Towers = preload("res://scripts/towers.gd")
 const Wonders = preload("res://scripts/wonders.gd")
 const Mountains = preload("res://scripts/mountains.gd")
 const TyreFx = preload("res://scripts/tyre_fx.gd")
+const WindFx = preload("res://scripts/wind_fx.gd")
 const StartPage = preload("res://scripts/start_page.gd")
 const PauseNote = preload("res://scripts/pause_note.gd")
 
@@ -28,7 +31,7 @@ const PauseNote = preload("res://scripts/pause_note.gd")
 ## compressed on the graphics chip, so they're never read back to measure them in the game).
 const CARS := {
 	"evo": {"name": "Red Evo", "sheet": "res://cars/evo.png", "px": 192, "painted": 157},
-	"s14": {"name": "Silvia S14", "sheet": "res://cars/s14.png", "px": 192, "painted": 154},
+	"s14": {"name": "Kaze S2", "sheet": "res://cars/kaze.png", "px": 192, "painted": 154, "fx": "wind"},  # (our own car: tools/make_car.gd)
 	"r34": {"name": "Skyline R34", "sheet": "res://cars/r34.png", "px": 192, "painted": 154},
 	"polestar": {"name": "Polestar 1", "sheet": "res://cars/polestar.png", "px": 192, "painted": 154},
 	"mustang": {"name": "Mustang GT", "sheet": "res://cars/mustang.png", "px": 192, "painted": 154},
@@ -59,7 +62,6 @@ const JUMPS := {
 	"highway": {"name": "Highway (farms)", "district": "highway"},
 	"overpass": {"name": "Overpass", "district": "highway", "feature": "overpass"},
 	"river": {"name": "River gorge and bridge", "district": "pass", "feature": "river"},
-	"crossing": {"name": "Track crossing itself", "district": "pass", "feature": "crossing"},
 	"crest": {"name": "Crest (car leaves the ground)", "district": "highway", "feature": "crest"},
 	"skyscraper": {"name": "Skyscrapers", "district": "downtown", "landmark": "skyscraper"},
 	"football": {"name": "Football stadium", "district": "downtown", "landmark": "football"},
@@ -199,6 +201,8 @@ var start_page: StartPage
 var no_road: Array = []  # world rects the road must not run through (the start page's gear and settings)
 var hold_lock := false  # the start hold is being ignored (see _input_side)
 var carry_hold := false  # a finger still down from holding DRIVE in the garage: it counts as a hold to start
+var map_cover: ColorRect  # the paper coming over the pit as the car leaves for another map
+var off_line := false
 var home_hold := 0.0  # how long a side has been held on the start page (a short hold starts the run)
 const HOLD_TO_START := 0.25
 var pause_btn: Button
@@ -259,9 +263,9 @@ var on_upper: Dictionary = {}  # the crossing whose upper road the car is on now
 var car_vz := 0.0
 var airborne := false
 var inks: Inks  # what the pens mean: red edges, highlighter, dots, crayon, ink (inks.gd)
-var seams: Array = []  # page edges ahead: {y, x0, x1, holes, hit, len}
+var seams: Array = []  # page edges ahead: {y, x0, x1, hit, len}
 var jolt_t := -9.0
-var jolt_k := 0.0  # how hard the last bump was (0.5 the edge, 1 a wheel in a hole)
+var jolt_k := 0.0  # how hard the last bump was (0.5 a page edge)
 var prev_y := 0.0
 var chunks: Array = []  # {node, end_len}: each piece of road drawn once
 
@@ -272,17 +276,43 @@ var skid_tip := [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]  # wher
 var skid_quiet := 0.0  # how long the car has been gripping with no side held; the marks stop after SKID_GRACE
 const SKID_GRACE := 0.6
 var live_tear := [null, null]  # {pts, w, seed}
+var mark_group := 24  # how many finished marks share a node (car_park.gd has fewer, so that they fade bit by bit)
 var still_marks: Array = []
 var prune_jobs: Array = []  # (the clean-up behind the car still to do: _track does one a frame)
 var mark_bucket: Node2D
 var bucket_fns: Array = []  # {node, p}
+var towers: Towers  # the tall buildings that really stand up (towers.gd)
 var world: Node2D  # everything on the paper (the 3D cameras film it; the screen hides it then)
+const PACE := 1.18  # how much quicker than vehicles.gd's numbers everything about the car's speed is, everywhere
+## The camera while driving, measured from Absolute Drift's own play (frame by frame): it looks down from a slant,
+## with the whole place turned a little on the screen, and neither ever changes. Only where it looks moves.
+const YAW := 0.646  # 37 degrees: how far the place is turned on the screen
+const PITCH := 1.117  # 64 degrees down from level (straight down would be 90)
+const LENS := 0.852  # how far the eye is, in screen heights (60 degrees up and down)
+const PIT_PITCH := 1.03  # in the pit, before a run: lower and closer, with a wider lens, so the pit and all in it stand up
+const PIT_LENS := 0.68  # (it eases into the drive's own as the car pulls away)
+const ZOOM := 1.12
+const LEAD := Vector2(0.12, 0.11)  # the furthest it looks ahead of the car, as a part of the screen's width and height
+const TILT_SECS := 2.2  # from the start page's view into the drive's
+const START_JOIN := 26  # the road point the car comes out of the pit to
+var flow := Vector2.ZERO  # the car's velocity, smoothed: what the camera goes by (never the drift's swing)
+var lead := Vector2.ZERO  # how far ahead of the car the camera looks, eased
+var tilt_t := 1.0  # 0: the start page, seen straight down .. 1: the drive's slant
+var home_at := Vector2.ZERO  # where the start page's view was when the drive began
+var home_z := 1.0
+var page_at := Vector2.ZERO  # on the start page: what the camera looks at, how close, and how far it leans over (0: straight
+var page_z := 1.0  # down on the sheet .. 1: the drive's own slant, in the pit)
+var page_lean := 0.0
 var cam_rot := 0.0
+var car_tall := 1.0  # the car stretched up the screen, where the ground is seen at a slant (car_park.gd)
+var car_off := Vector2.ZERO  # and shown higher by this, when it is off the ground or up a ramp there
 var cam_goal_zoom := 1.0
 var cam_goal_pos := Vector2.ZERO
 var car_model := ""
 var coins: Array = []  # {p, got}
 var flakes: Array = []  # torn paper bits flying
+var car_fx := ""  # the car's own effect, if it has one ("wind": the Kaze)
+var wind: WindFx  # the Kaze's own trail: flecks of its paint (wind_fx.gd)
 var fx: TyreFx  # smoke and rubber while sliding, graphite and eraser crumbs while tearing (tyre_fx.gd)
 var pop_t := -9.0  # when the last piece was collected (the HUD handful pops)
 var chads_up: Array = []  # collected confetti tumbling away: {p, v, a, t, dir}
@@ -396,6 +426,7 @@ func _ready() -> void:
 		car_id = Vehicles.STARTER
 	var car: Dictionary = CARS[car_id]
 	hd = Vehicles.handling(car_id)
+	_quicken()
 	car_spec = Vehicles.SPECS[car_id]
 	var pap: Dictionary = PAPERS.get(String(cfg.get_value("dev", "paper", "white")), PAPERS["white"])
 	var jump: Dictionary = JUMPS.get(String(cfg.get_value("dev", "jump", "off")), JUMPS["off"])
@@ -406,6 +437,7 @@ func _ready() -> void:
 		Street.force = ""
 		jump_forced = false
 	car_tex = load(car["sheet"])
+	car_fx = String(car.get("fx", ""))
 	car_model = String(car.get("model", ""))
 	car_px = int(car["px"])
 	if not car_len_px.has(car["sheet"]):
@@ -427,19 +459,18 @@ func _ready() -> void:
 		start_page = StartPage.new()
 		start_page.layout(self)
 		no_road = start_page.keep_clear()
-		street.keep_clear = no_road + start_page.hint_rects()  # (the road itself may pass the hints)
+		street.keep_clear = no_road
 	road.append(Vector2.ZERO)
 	widths.append(150.0 * road_k)
 	lens.append(0.0)
-	_extend(-PI * 0.5, 160.0, 0.0)  # a straight start
+	_extend(-PI * 0.5, 160.0 if start_page == null else StartPage.MOUTH_S + 30.0, 0.0)  # a straight start (longer out of the pit: the car turns onto it)
 	_chunk(0)
 	_grow_road()
 	pos = road[2]
 	prev_y = pos.y
 	cam_goal_pos = pos
 	if not start_home:  # a quick restart: no empty paper below the start line, it begins at the screen's bottom
-		cam_goal_pos.y = minf(cam_goal_pos.y, _restart_floor())
-		cam.position = cam_goal_pos
+		_aim(pos, _drive_zoom(), 1.0)
 		coins_base = int(_load().get_value("total", "coins", 0))  # (the counter: what you have plus this run's)
 	if start_home:
 		state = "home"
@@ -447,10 +478,10 @@ func _ready() -> void:
 		add_child(start_page)
 		start_page.setup(self)  # puts the car into its tricks at the meet
 		prev_y = pos.y
-		cam.zoom = Vector2.ONE * start_page.start_zoom  # the settings view after a rebuild, else the page
-		cam_goal_zoom = cam.zoom.x
-		cam.position = start_page.start_cam
-		cam_goal_pos = cam.position
+		page_z = start_page.start_zoom  # the settings view after a rebuild, else the page
+		page_at = start_page.start_cam
+		page_lean = start_page.start_lean
+		_aim(page_at, page_z, page_lean)
 
 
 # ---------------------------------------------------------------- nodes
@@ -496,8 +527,6 @@ func _build(paper_tex: Texture2D) -> void:
 	live.draw_fn = _draw_live
 	world.add_child(live)
 	fx = TyreFx.new()
-	fx.set_meta("flat", true)  # (smoke and crumbs stay as they are: they're right by the car)
-	fx.over.set_meta("flat", true)
 	world.add_child(fx)
 	fx.density = 0.5 if String(_load().get_value("dev", "graphics", "high")) == "low" else 1.0
 	things = DrawNode.new()
@@ -511,7 +540,15 @@ func _build(paper_tex: Texture2D) -> void:
 	over_group.set_meta("flat", true)  # (its children bring their own height materials)
 	over_group.material = depth.hole_mat  # (a see-through patch round the car while it is under a big bridge's towers)
 	world.add_child(over_group)
+	towers = Towers.new()
+	add_child(towers)
+	towers.setup(self)
+	inks.guide_node.z_index = 0  # (a teaching note: over the car and its marks, but under what stands up)
+	world.move_child(inks.guide_node, towers.layer.get_index())
 	world.add_child(fx.over)
+	wind = WindFx.new()
+	wind.density = fx.density
+	world.add_child(wind)
 	wonders = Wonders.new()
 	add_child(wonders)
 	wonders.setup(self)
@@ -704,7 +741,7 @@ func _block(kind: String, side: float) -> Array:
 ## as the run goes on. Corners are linked left-right by rule; no block repeats right after itself.
 const PHRASES := [
 	{"name": "calm", "n": [2, 3], "w": {"constant": 5.0, "switchback": 2.0, "double_apex": 1.0, "pad": 1.0, "sweeper": 0.3}},
-	{"name": "build", "n": [3, 4], "w": {"constant": 4.0, "switchback": 3.0, "double_apex": 1.5, "esses": 0.6, "loop": 0.5, "dam": 0.3}},
+	{"name": "build", "n": [3, 4], "w": {"constant": 4.0, "switchback": 3.0, "double_apex": 1.5, "esses": 0.6, "dam": 0.3}},
 	{"name": "peak", "n": [3, 5], "w": {"hairpin": 2.2, "esses": 1.0, "switchback": 2.0, "constant": 2.5, "squeeze": 1.2, "decreasing": 0.6}},
 	{"name": "release", "n": [2, 2], "w": {"pad": 2.5, "constant": 3.0, "straight": 0.5, "kink": 0.3, "bigbridge": 0.3}},
 ]
@@ -818,8 +855,6 @@ func _fallback() -> void:
 
 
 func _pick_block() -> String:
-	if street != null and street.force_feature == "crossing" and lens[lens.size() - 1] > 400.0 and rng.randf() < 0.6:
-		return "loop"  # (dev: the track crossing itself, as often as it fits)
 	if street != null and street.force_feature in ["bigbridge", "dam"] and lens[lens.size() - 1] > 400.0 and rng.randf() < 0.6:
 		return street.force_feature  # (dev: the set piece, as often as it fits)
 	var w: Dictionary = PHRASES[phase]["w"]
@@ -1237,6 +1272,7 @@ func _crossing_deck(cr: Dictionary, ua: int, ub: int) -> void:
 	var holder := _chunk(ua, ub, over_group)
 	if holder != null:
 		holder.material = cr["mat"]
+		holder.set_meta("part", true)  # (its deck says when it is near)
 		_inherit(holder)
 		chunks.append({"node": holder, "end_len": float(cr["up_b"])})
 	var low_a: float = cr["low_a"]
@@ -1244,6 +1280,14 @@ func _crossing_deck(cr: Dictionary, ua: int, ub: int) -> void:
 	depth.decks.append({"node": deck, "end_len": end_len, "mat": cr["mat"], "under": func(p: Vector2) -> bool:
 		var l := lens[mini(progress_i, lens.size() - 1)]
 		return l >= low_a and l <= low_b and p.distance_to(x) < float(cr["r0"]) + 160.0})
+
+
+func _wide(n: Node) -> void:
+	n.set_meta("wide", true)
+	if n is CanvasItem:
+		RenderingServer.canvas_item_set_custom_rect((n as CanvasItem).get_canvas_item(), true, Rect2(-1e7, -1e7, 2e7, 2e7))
+	for ch in n.get_children():
+		_wide(ch)
 
 
 func _inherit(n: Node) -> void:  # everything under n draws with n's material
@@ -1281,6 +1325,8 @@ func _levels(delta: float) -> void:
 			live.use_parent_material = true
 			world.move_child(live, marks_layer.get_index() + 1)
 			world.move_child(fx, live.get_index() + 1)
+			fx.material = null
+			fx.use_parent_material = true
 		else:
 			top.use_parent_material = false
 			top.material = on_upper["mat"]
@@ -1290,24 +1336,37 @@ func _levels(delta: float) -> void:
 			live.material = on_upper["mat"]
 			world.move_child(live, top.get_index())
 			world.move_child(fx, top.get_index())
+			fx.use_parent_material = false
+			fx.material = on_upper["mat"]
 			if not on_upper.has("marks"):  # finished marks made up here stay on the deck, at its height
 				var mk := Node2D.new()
 				mk.material = on_upper["mat"]
+				mk.set_meta("part", true)
 				over_group.add_child(mk)
 				on_upper["marks"] = mk
 				chunks.append({"node": mk, "end_len": float(on_upper["up_b"]) + 900.0})
 	var under := on_upper.is_empty() and depth.under_something(pos)  # (never faded while on top of it)
 	var a := over_group.self_modulate.a
+	# raised things are drawn as one group, whose size goes by their plain places, not where the slant shows them:
+	# so each counts as everywhere, and the group is drawn only with one of them near
+	var near := _view_rect().grow(500.0)
+	var any := false
+	for ch in over_group.get_children():
+		if ch is CanvasItem and not ch.has_meta("wide"):
+			_wide(ch)
+		if not any:
+			any = near.intersects(ch.get_meta("box")) if ch.has_meta("box") else not ch.has_meta("part")
+	over_group.visible = any
 	over_group.self_modulate.a = a + ((0.45 if under else 1.0) - a) * (1.0 - exp(-delta * 6.0))
 	# the patch round the car under a big bridge's towers: where the car is on screen, about a car and a
 	# half across, easing in and out
 	var to_screen := get_viewport().get_screen_transform() * get_viewport().get_canvas_transform()
-	var px := to_screen.get_scale().x
+	var px: float = to_screen.get_scale().x * depth.spread.x
 	var hm: ShaderMaterial = depth.hole_mat
 	var stv = hm.get_shader_parameter("strength")
 	var st: float = 0.0 if stv == null else float(stv)
 	hm.set_shader_parameter("strength", st + ((1.0 if depth.hole_at(pos) else 0.0) - st) * (1.0 - exp(-delta * 5.0)))
-	hm.set_shader_parameter("hole", to_screen * pos)
+	hm.set_shader_parameter("hole", to_screen * depth.seen(pos, _ground(pos)))
 	hm.set_shader_parameter("r0", 55.0 * px)
 	hm.set_shader_parameter("r1", 125.0 * px)
 
@@ -1376,8 +1435,8 @@ static func _tex(tex_name: String) -> Texture2D:
 	return page_tex[tex_name]
 
 
-## The notebook itself, along the run: where one page ends and the next starts (torn binding edge, punched
-## holes, the page number), a stray staple, and writing from the other
+## The notebook itself, along the run: where one page ends and the next starts (torn binding edge,
+## the page number), a stray staple, and writing from the other
 ## side of the page showing through.
 func _page_things(from: int) -> void:
 	var L := lens[lens.size() - 1]
@@ -1400,23 +1459,9 @@ func _page_things(from: int) -> void:
 		for k in 11:
 			tc.add_point(Vector2(k / 10.0, rng.randf_range(0.7, 1.25)))
 		tl.width_curve = tc
-		# Each hole punched a little differently: spacing, size, angle; some torn open, now and then one missing.
-		var xs := PackedFloat32Array()
-		x = mid.x - 2200.0 + rng.randf_range(0.0, 40.0)
-		while x < mid.x + 2200.0:
-			if rng.randf() > 0.04:
-				var h := Sprite2D.new()
-				var torn := rng.randf() < 0.22
-				h.texture = _tex("hole_%d" % (rng.randi_range(5, 7) if torn else rng.randi_range(0, 4)))
-				h.position = Vector2(x, y + 30.0 + rng.randf_range(-2.5, 2.5) + 2.0 * sin(x * 0.01 + sd))
-				h.rotation = rng.randf_range(-0.08, 0.08) if torn else rng.randf() * TAU
-				h.scale = Vector2.ONE * 0.9 * rng.randf_range(0.93, 1.07)
-				under.add_child(h)
-				xs.append(x)
-			x += 46.0 * rng.randf_range(0.9, 1.12)
 		inks.new_page(lens[lens.size() - 1])
 		street.new_page(lens[lens.size() - 1])  # districts change at page edges too  # from the next stretch: it is drawn in the new pen from its first point, so ink and rule match
-		seams.append({"y": y + 15.0, "x0": mid.x - 2200.0, "x1": mid.x + 2200.0, "holes": xs, "hit": false, "len": L + 2600.0})
+		seams.append({"y": y + 15.0, "x0": mid.x - 2200.0, "x1": mid.x + 2200.0, "hit": false, "len": L + 2600.0})
 		var num := DrawNode.new()
 		var txt: String = String(["p. %d", "%d", "pg %d", "- %d -"][rng.randi() % 4]) % page_no
 		var at := Vector2(mid.x + rng.randf_range(130.0, 230.0) * (1.0 if rng.randf() < 0.5 else -1.0), y + 95)
@@ -1449,17 +1494,6 @@ func _page_things(from: int) -> void:
 			page_under.add_child(s)
 			node = s
 		page_bits.append({"node": node, "len": L + 2600.0})
-
-
-## The punched holes along a page edge, one texture tile per hole.
-static func _hole_row() -> Texture2D:
-	if not page_tex.has("hole_row"):
-		var hole := (load("res://art/page/hole.png") as Texture2D).get_image()
-		hole.convert(Image.FORMAT_RGBA8)
-		var img := Image.create(64, 40, false, Image.FORMAT_RGBA8)
-		img.blit_rect(hole, Rect2i(0, 0, 40, 40), Vector2i(12, 0))
-		page_tex["hole_row"] = ImageTexture.create_from_image(img)
-	return page_tex["hole_row"]
 
 
 ## The game's own writing (points, pause and crash notes, tutorial notes): Itim, upright and quick to read.
@@ -1574,7 +1608,7 @@ func _process(delta: float) -> void:
 				drive_carry = false
 			if home_hold >= HOLD_TO_START:  # held a side: the car breaks off its tricks for the start line
 				state = "intro"
-				start_page.begin_exit(road[2])
+				start_page.begin_exit(road[START_JOIN])
 				_launch_end()
 				launch_go = 0.0  # (pulling away: the engine revs up and eases into the car's own, no tyre chirp)
 		"intro":
@@ -1599,6 +1633,7 @@ func _process(delta: float) -> void:
 	if start_page != null and start_page.mode == "gone":
 		start_page.after(delta)  # the drone heads back to the pit
 	fx.step(delta)
+	wind.step(delta)
 	inks.update()
 	_squeal(delta)
 	_engine(delta)
@@ -1608,6 +1643,7 @@ func _process(delta: float) -> void:
 	_levels(delta)
 	depth.update(delta, cam.get_screen_center_position(), _ground(pos))
 	depth.tidy(lens[0] - 600.0)
+	towers.update(delta)
 	_place_paper()
 	live.queue_redraw()
 	top.queue_redraw()
@@ -1636,13 +1672,18 @@ func _input_side() -> int:
 
 func _unhandled_input(event: InputEvent) -> void:
 	var page := state == "home" and start_page != null
+	if page and (event is InputEventScreenTouch or event is InputEventScreenDrag):
+		if start_page.menu.finger(event.index, event is InputEventScreenDrag or event.pressed, event.position):
+			touches.clear()  # (two fingers on the paper: pinching, not holding a side)
+			fingers.erase(event.index)
+			return
 	if event is InputEventScreenTouch:
 		if event.pressed:
 			fingers[event.index] = event.position.x
 		else:
 			fingers.erase(event.index)
 		if event.pressed:
-			if page and start_page.tap(get_viewport().get_canvas_transform().affine_inverse() * event.position):
+			if page and start_page.tap(_on_ground(event.position), event.position):
 				return  # the gear or a setting: not a hold to start
 			touches[event.index] = event.position.x
 		else:
@@ -1652,7 +1693,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				start_page.release()
 	elif event is InputEventScreenDrag:
 		if page:
-			start_page.drag(get_viewport().get_canvas_transform().affine_inverse() * event.position)
+			start_page.drag(_on_ground(event.position), event.position)
 		if touches.has(event.index):
 			touches[event.index] = event.position.x
 		if fingers.has(event.index):
@@ -1711,18 +1752,19 @@ func _steer(delta: float) -> void:
 		speed = maxf(hd["FLOOR"], speed - hd["SCRUB"] * sin(minf(slip, 1.4)) * delta)
 
 
-## The lowest the camera's centre may sit on a quick restart: with the start line just above the screen's
-## bottom edge.
-func _restart_floor() -> float:
-	return 70.0 - view.y / maxf(cam.zoom.y, 0.01) * 0.5
-
-
 ## How far a point is from the road's centre line (nearest centre point around index i).
 func _off_line(p: Vector2, i: int) -> float:
 	var best := INF
 	for j in range(maxi(0, i - 4), mini(road.size(), i + 5)):
 		best = minf(best, p.distance_squared_to(road[j]))
 	return sqrt(best)
+
+
+## The car's numbers, PACE times as quick, turning as much quicker so it holds the same curves.
+func _quicken() -> void:
+	hd = hd.duplicate(true)
+	for k in ["SPEED", "STRONG_PULL", "ACCEL", "SCRUB", "FLOOR", "FLOW_TURN"]:
+		hd[k] = float(hd[k]) * PACE
 
 
 ## A dev setting changed on the start page: applied straight away (handling waits for the page to be redrawn).
@@ -1734,8 +1776,10 @@ func apply_dev(key: String, value: Variant) -> void:
 			var cid := String(value) if CARS.has(String(value)) else Vehicles.STARTER
 			var car: Dictionary = CARS[cid]
 			hd = Vehicles.handling(cid)
+			_quicken()
 			car_spec = Vehicles.SPECS[cid]
 			car_tex = load(car["sheet"])
+			car_fx = String(car.get("fx", ""))
 			_load_engine(cid)
 			car_px = int(car["px"])
 			if not car_len_px.has(car["sheet"]):
@@ -1745,6 +1789,7 @@ func apply_dev(key: String, value: Variant) -> void:
 			_set_depth(String(value))
 		"graphics":
 			fx.density = 0.5 if String(value) == "low" else 1.0
+			wind.density = fx.density
 		"music":
 			_radio()
 
@@ -1755,7 +1800,7 @@ func _move(delta: float) -> void:
 	var half := widths[i] * 0.5
 	var off := pos.distance_to(road[i])  # the car itself: red lines and losing the road go by this
 	# The meet below the start line is open ground: coming out of it under your own control is no penalty.
-	var in_lot := start_page != null and progress_i < 8 and pos.y > -6.0 and absf(pos.x) < 420.0
+	var in_lot := start_page != null and progress_i < 30 and start_page.in_lot(pos)
 	# Only the rear tyres count for slowing: the paper drags once both of them are past the edge.
 	var wh := _wheels()
 	var was := on_road
@@ -1814,15 +1859,14 @@ func _air(delta: float) -> void:
 		return
 	if speed > 200.0 and car_vz > 0.0 and vz < car_vz - GRAVITY * delta * 1.2 and depth.strength > 0.0:
 		airborne = true  # (keeps its upward speed off the crest)
-		car_vz = minf(car_vz, 90.0)  # (a hop, never a launch: a punched hole or a step can kick hard)
+		car_vz = minf(car_vz, 90.0)  # (a hop, never a launch: a step can kick hard)
 		car_z += car_vz * delta
 		return
 	car_vz = vz
 	car_z = gh
 
 
-## Over a page edge the car thumps down the step onto the next sheet; a wheel that finds a punched hole
-## drops in like a gutter: a harder knock, a twitch of the nose, some speed lost, a squash and a shake.
+## Over a page edge the car thumps down the step onto the next sheet: a small knock, a little speed lost.
 func _seam_bump() -> void:
 	for sm in seams:
 		if sm["hit"] or pos.x < sm["x0"] or pos.x > sm["x1"]:
@@ -1831,17 +1875,12 @@ func _seam_bump() -> void:
 			sm["hit"] = true
 			if depth.flat_k(pos) < 0.5:
 				continue  # (on a big set piece's level ground there is no step to feel)
-			var drop := false
-			for hx in (sm["holes"] as PackedFloat32Array):
-				if absf(hx - pos.x) < 22.0:
-					drop = true
-					break
 			jolt_t = clock
-			jolt_k = 1.0 if drop else 0.5
-			speed *= 0.9 if drop else 0.97
+			jolt_k = 0.5
+			speed *= 0.97
 			slip_v += rng.randf_range(-1.0, 1.0) * jolt_k * 1.5  # (a kick to the body's swing)
-			_play("bump", -2.0 if drop else -9.0, 0.75)
-			Game.vibrate(45 if drop else 15)
+			_play("bump", -9.0, 0.75)
+			Game.vibrate(15)
 	prev_y = pos.y
 
 
@@ -1925,6 +1964,8 @@ func _marks() -> void:
 		elif live_tear[k] != null:
 			_still_tear(k, true)
 	fx.emit(get_process_delta_time(), [wheels[0], wheels[1]], vdir, speed, slip, hd["SPEED"], skid_on[0], ripping)
+	if car_fx == "wind":
+		wind.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], [wheels[0], wheels[1]])
 
 
 func _still_skid(k: int) -> void:
@@ -1952,7 +1993,7 @@ func _still(fn: Callable, pts: PackedVector2Array) -> void:
 		box = box.expand(q)
 	box = box.grow(16.0)
 	var parent: Node = on_upper["marks"] if on_upper.has("marks") and is_instance_valid(on_upper["marks"]) else marks_layer
-	if mark_bucket == null or not is_instance_valid(mark_bucket) or bucket_fns.size() >= 24 or mark_bucket.get_parent() != parent:
+	if mark_bucket == null or not is_instance_valid(mark_bucket) or bucket_fns.size() >= mark_group or mark_bucket.get_parent() != parent:
 		var fns: Array = []
 		bucket_fns = fns
 		mark_bucket = DrawNode.new()
@@ -2155,6 +2196,8 @@ func _engine(delta: float) -> void:
 	var load_k := 1.0 if _driving() else (0.6 if state == "home" else 0.5)
 	if state == "home" and start_page != null and start_page.mode == "look":
 		load_k *= 0.25  # (the trick car goes quiet while you look at a car close up: its own engine revs)
+	if state == "home" and start_page != null:
+		load_k *= start_page.menu.hear()  # (out of earshot down at the maps)
 	if launch_t >= 0.0 or launch_go >= 0.0:
 		load_k = 1.0  # (the car you're about to drive: full voice, from the close look to the line)
 	var vol := (0.55 + 0.45 * clampf((rpm - IDLE_RPM) / (SHIFT_RPM - IDLE_RPM), 0.0, 1.0)) * lerpf(0.55, 1.0, lift) * load_k
@@ -2279,7 +2322,7 @@ func _clips() -> void:
 		_play("clip", -3.0, 1.3 if perfect else 1.0, false)
 		# confetti: counted now, shown as pieces flying up to the counter (each carries part of it)
 		var won: int = CLIP_CONFETTI[int(ev["grade"])]
-		var sp0 := (Vector2(ev["p"]) - cam.get_screen_center_position()) * cam.zoom + view * 0.5
+		var sp0 := _on_screen(Vector2(ev["p"]))
 		coins_got += won
 		var pieces := 5 if perfect else 3
 		for k in pieces:
@@ -2289,7 +2332,7 @@ func _clips() -> void:
 		if chain_on:
 			chain_pts += pts
 			side_pts += pts
-			var sp := (Vector2(ev["p"]) - cam.get_screen_center_position()) * cam.zoom + view * 0.5
+			var sp := _on_screen(Vector2(ev["p"]))
 			flights.append({"pts": pts, "from": sp, "t": clock, "col": col})
 		else:
 			_stamp_points(pts, mult, "PERFECT" if perfect else "CLIP")
@@ -2368,9 +2411,24 @@ func _driving() -> bool:
 ## The car breaks off its tricks and sweeps to the start line (start_page.gd drives it), then the run is
 ## the player's: it carries on exactly as it is moving, the slide's swing included.
 func _intro(delta: float) -> void:
-	var done := start_page.drive_exit(delta)
+	if map_cover != null and off_line:  # (past the line, on its way to the other map)
+		pos += Vector2.from_angle(vdir) * speed * delta
+	var done := off_line or start_page.drive_exit(delta)
 	_marks()
-	if done or start_page.can_take_over(road[2]):  # as soon as it has turned out of the donuts, it's yours
+	if start_page.menu.map_id() == "car_park":
+		off_line = done
+		if map_cover == null and (done or start_page.driver.s > start_page.driver.total * 0.5):
+			map_cover = ColorRect.new()
+			map_cover.color = Color(0.97, 0.965, 0.95, 0.0)  # (the cover the map itself starts under: car_park.gd)
+			map_cover.size = get_viewport_rect().size
+			map_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			ui.add_child(map_cover)
+		elif map_cover != null and map_cover.color.a < 1.0:
+			map_cover.color.a = minf(1.0, map_cover.color.a + delta / 0.45)
+			if map_cover.color.a >= 1.0:
+				map_requested.emit(start_page.menu.mode_id())
+		return
+	if done or start_page.can_take_over(road[START_JOIN]):  # as soon as it has turned onto the road, it's yours
 		state = "play"
 		slip_v = start_page.driver.slip_v
 		hold_lock = true  # still holding from the start: no drift (and no scrub) until that hold is let go
@@ -2389,37 +2447,76 @@ func _intro(delta: float) -> void:
 func _follow(delta: float) -> void:
 	cam_rot = 0.0
 	if state == "home":
-		# the start page (or its settings), eased; from the drive out on, the follow below eases on from it
-		cam_goal_pos = start_page.cam_pos
-		cam.position = cam.position.lerp(cam_goal_pos, 1.0 - exp(-delta * 3.5))
-		cam_goal_zoom = cam.zoom.x + (start_page.cam_zoom - cam.zoom.x) * (1.0 - exp(-delta * 3.5))
-		cam.zoom = Vector2.ONE * cam_goal_zoom
+		# the start page (or its settings), eased (between two parts home_menu.gd flies it); from the drive out on, the
+		# follow below eases on from it. The sheet lies turned as the drive sees the place, so it is straight on the screen
+		if start_page.mode != "fly":
+			var k := 1.0 - exp(-delta * 3.5)
+			page_at = page_at.lerp(start_page.cam_pos, k)
+			page_z += (start_page.cam_zoom - page_z) * k
+			page_lean = lerpf(page_lean, 1.0 if start_page.mode in ["home", "look", "swap"] else 0.0, k)
+		_aim(page_at, page_z, page_lean, start_page.menu.turn, PIT_PITCH, PIT_LENS)
+		tilt_t = 0.0
 		return
-	var lo := pos
-	var hi := pos
-	for i in range(progress_i, mini(road.size(), progress_i + 70), 5):
-		lo = lo.min(road[i])
-		hi = hi.max(road[i])
-	var road_box := Rect2(lo, hi - lo).grow(170.0)
-	var box := road_box
-	for rr in scrib.rects:
-		var rc: Rect2 = rr[0]
-		if rc.intersects(road_box.grow(60.0)):
-			box = box.merge(rc.grow(30.0))
-	var want := clampf(minf(view.x / box.size.x, view.y / box.size.y), 0.45, 1.15)
-	# Ease the goal itself first (a note coming into the frame must not make it jump), then follow it, and
-	# never change zoom faster than a gentle rate either way.
-	cam_goal_zoom += (want - cam_goal_zoom) * (1.0 - exp(-delta * 0.9))
-	var z := cam.zoom.x
-	z += clampf((cam_goal_zoom - z) * (1.0 - exp(-delta * 1.6)), -0.35 * delta, 0.35 * delta)
-	cam.zoom = Vector2.ONE * z
-	var target := box.get_center().lerp(pos, 0.45)
-	cam_goal_pos = cam_goal_pos.lerp(target, 1.0 - exp(-delta * 2.5))
-	if start_page == null and progress_i < 200:  # a quick restart: never shows the empty paper below the line
-		cam_goal_pos.y = minf(cam_goal_pos.y, _restart_floor())
-	cam.position = cam.position.lerp(cam_goal_pos, 1.0 - exp(-delta * 3.0))
+	if tilt_t < 1.0:
+		if tilt_t == 0.0:
+			home_at = cam.position
+			home_z = page_z
+		tilt_t = minf(1.0, tilt_t + delta / TILT_SECS)
+	var u := smoothstep(0.0, 1.0, tilt_t)
+	var z := _drive_zoom()
+	_look_ahead(delta, z)
+	z = exp(lerpf(log(home_z), log(z), u))
+	_aim(home_at.lerp(pos + lead, u), z, lerpf(page_lean, 1.0, u), 0.0, lerpf(PIT_PITCH, PITCH, u), lerpf(PIT_LENS, LENS, u))
 	var shake := 7.0 * _jolt()
 	cam.offset = Vector2(rng.randf_range(-shake, shake), rng.randf_range(-shake, shake))
+
+
+func _drive_zoom() -> float:
+	return ZOOM * minf(view.x / 720.0, view.y / 1280.0)
+
+
+## The car is in the middle of the screen when slow, and a little behind it when quick, by where it is
+## travelling (smoothed past the swing of a drift).
+func _look_ahead(delta: float, z: float) -> void:
+	flow = flow.lerp(Vector2.from_angle(vdir) * speed, 1.0 - exp(-delta * 2.4))
+	var want := (flow / 300.0).limit_length(1.0).rotated(-YAW) * LEAD * view / z
+	want.y /= sin(PITCH)
+	lead = lead.lerp(want.rotated(YAW), 1.0 - exp(-delta * 2.4))
+
+
+## The camera looks at `at`, z times the size, u of the way from straight down to the drive's slant. The slant is
+## drawn by the shaders (depth.gd SEEN). The camera node itself is zoomed out to take in all the ground that is seen
+## through it (what is outside the node's view isn't drawn), and the shaders draw it as much bigger.
+func _aim(at: Vector2, z: float, u: float, sway := 0.0, pitch := PITCH, lens := LENS) -> void:
+	var p := lerpf(PI * 0.5, pitch, u)
+	cam_rot = YAW + sway
+	car_tall = 1.0 / sin(p)  # (the car's pictures are already drawn at the slant)
+	depth.eye_d = lens * view.y / z
+	depth.turn = Vector2(cos(cam_rot), sin(cam_rot))
+	depth.pitch = Vector2(cos(p), sin(p))
+	var half := view * 0.5 / z
+	var far := Vector2.ZERO
+	for c in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:  # the ground at the screen's corners
+		var s: Vector2 = c * half
+		var y: float = s.y / (sin(p) + s.y * cos(p) / depth.eye_d)
+		var g0 := Vector2(s.x * (1.0 - y * cos(p) / depth.eye_d), y).rotated(cam_rot)
+		far = far.max(g0.abs())
+	depth.spread = Vector2.ONE.max(far / half * lerpf(1.0, 1.06, u))
+	cam.zoom = Vector2.ONE * z / depth.spread
+	cam.position = at
+	cam_goal_pos = at
+
+
+## Where a point of the world shows on the screen.
+func _on_screen(p: Vector2) -> Vector2:
+	return (depth.seen(p, _ground(p)) - cam.get_screen_center_position()) * cam.zoom + view * 0.5
+
+
+## Where on the ground a point of the screen is.
+func _on_ground(p: Vector2) -> Vector2:
+	var s := (p - view * 0.5) / (cam.zoom.x * depth.spread.x)
+	var y: float = s.y / (depth.pitch.y + s.y * depth.pitch.x / depth.eye_d)
+	return cam.get_screen_center_position() + Vector2(s.x * (1.0 - y * depth.pitch.x / depth.eye_d), y).rotated(cam_rot)
 
 
 # ---------------------------------------------------------------- drawing
@@ -2559,6 +2656,11 @@ func _draw_things(n: Node2D) -> void:
 			_draw_chad(n, c["p"], int(c["v"]), 0, float(c["a"]), 1.0, 1.0, 1.0)
 
 
+## Off the ground, the car shows that much further up the screen.
+func _lift_car(up: float) -> void:
+	car_off = Vector2(0.0, -up * depth.pitch.x / depth.pitch.y).rotated(cam_rot)
+
+
 ## One piece of punched confetti: a soft contact shadow (further away when it's in the air), then the
 ## paper at the given tumble frame.
 func _draw_chad(n: Node2D, p: Vector2, v: int, frame: int, ang: float, scale: float, alpha: float, lift: float) -> void:
@@ -2602,10 +2704,11 @@ func _draw_top(n: Node2D) -> void:
 	var rest := wrapf(rel - TAU * i / 64.0, -PI, PI) + cam_rot
 	var src := Rect2((i % 8) * car_px, (i / 8) * car_px, car_px, car_px)
 	var up := clampf(car_z - _ground(pos), 0.0, 30.0) if airborne else 0.0  # off the ground over a crest (never more than a hop)
+	_lift_car(up)
 	var sz := Vector2.ONE * car_px * car_scale * (1.0 - 0.07 * _jolt()) * depth.scale_for(up * 3.0)
-	n.draw_set_transform(pos + Vector2(-6, 8).rotated(cam_rot) + Vector2(0.55, 0.8) * up * 2.5, rest)
+	n.draw_set_transform(pos + (Vector2.ZERO if airborne else car_off) + Vector2(-6, 8).rotated(cam_rot) + Vector2(0.55, 0.8) * up * 2.5, rest, Vector2(1.0, car_tall))
 	n.draw_texture_rect_region(car_tex, Rect2(-sz * 0.5, sz), src, Color(0.1, 0.08, 0.05, 0.28 / (1.0 + up * 0.05) * car_fade))
-	n.draw_set_transform(pos, rest)
+	n.draw_set_transform(pos + car_off, rest, Vector2(1.0, car_tall))
 	n.draw_texture_rect_region(car_tex, Rect2(-sz * 0.5, sz), src, Color(1, 1, 1, car_fade))
 	n.draw_set_transform(Vector2.ZERO)
 	var font: Font = Game.title_font
@@ -2613,7 +2716,7 @@ func _draw_top(n: Node2D) -> void:
 		var age := clock - float(w["t"])
 		var a := minf(1.0, age * 8.0) * (1.0 - smoothstep(1.0, 1.5, age))
 		var tw := font.get_string_size(w["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
-		n.draw_set_transform(w["p"], cam_rot)  # upright on screen whichever way the camera has turned
+		n.draw_set_transform(w["p"], cam_rot, Vector2(1.0, car_tall))  # upright on screen whichever way the camera has turned
 		n.draw_string(font, Vector2(-tw * 0.5, -30.0 * age), w["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(w["col"], a))
 	n.draw_set_transform(Vector2.ZERO)
 
@@ -2854,6 +2957,8 @@ func _back() -> void:
 				start_page._close()
 			elif start_page.mode == "look":
 				start_page.garage.close()
+			elif start_page.menu.back():
+				pass
 			else:
 				overlay = _panel("QUIT?", ["Do you want to quit?"], [["Quit", func(): get_tree().quit()], ["Stay", _stay]])
 

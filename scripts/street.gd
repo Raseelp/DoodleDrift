@@ -54,6 +54,8 @@ const DrawNode = preload("res://scripts/draw_node.gd")
 const Kit = preload("res://scripts/street_kit.gd")
 const Kit2 = preload("res://scripts/street_kit2.gd")
 const Kit3 = preload("res://scripts/street_kit3.gd")
+const Ink = preload("res://scripts/ink.gd")
+const Brush = preload("res://scripts/brush.gd")
 const Kit4 = preload("res://scripts/street_kit4.gd")
 const PENCIL := Color(0.22, 0.22, 0.26)
 const KERB := 7.0  # the kerb stone's width outside the road edge
@@ -104,6 +106,7 @@ var red_sides: Array = []  # [len a, len b, side]: one edge red, where something
 const RED := Color(0.74, 0.1, 0.12, 0.92)  # (the inks' red ballpoint)
 ## Plots that are hard to run into: a building, a fence, parked cars, boulders. Right beside the road they
 ## make its edge red (no forgiving the line there); woods, fields, parks and empty lots stay soft.
+const STANDING := ["tower", "garage", "factory", "tanks"]  # drawn by towers.gd
 const HARD := ["block", "shops", "homes", "tower", "garage", "petrol", "warehouse", "shed", "factory", "tanks", "containers", "yard", "carpark", "rocks"]
 const HARD_NEAR := 70.0  # px from the road's edge to the plot's front within which it counts as right beside
 var skips: Array = []  # [len a, len b]: stretches drawn by something else (the raised road where the track crosses itself)
@@ -288,8 +291,15 @@ func _work_inner(budget: float, t0: int) -> void:
 ## The piece's drawing is complete: drawn once into a picture (or as a node if too big). Measuring how big
 ## the picture must be means going over every point drawn, so that is done 150 jobs a step too.
 func _finish(piece: Dictionary) -> void:
+	if not piece.has("stood"):
+		piece["stood"] = true
+		if _stand_up(piece):
+			_more.append(func(): _finish(piece))
+			return
 	var jobs: Array = piece["jobs"]
 	var end_len: float = piece["end_len"]
+	if jobs.is_empty():
+		return
 	if bake:
 		var k0: int = piece.get("scan", 0)
 		var k1 := mini(k0 + 150, jobs.size())
@@ -319,7 +329,7 @@ func _finish(piece: Dictionary) -> void:
 						jr = Rect2(v, Vector2.ZERO)
 						jhas = true
 			if jhas:  # things drawn round a single point reach further than the 40 px every box gets
-				match String(jobs[k][0]):
+				match String(jobs[k][0]).trim_prefix("~"):
 					"disc", "ring":
 						jr = jr.grow(float(jobs[k][2]))
 					"patch":
@@ -347,6 +357,86 @@ func _finish(piece: Dictionary) -> void:
 	n.draw_fn = func(c: Node2D): _paint(c, jobs)
 	layer.add_child(n)
 	pieces.append({"node": n, "end_len": end_len})
+
+
+const BAND := Vector2(420.0, 100.0)  # small standing things are gathered into one mesh per strip of the screen this big
+const STAND_N := 10  # how many are drawn in a step
+
+
+## Takes what stands ("stand", "prop": street_kit.gd) out of a finished piece's jobs and queues the building of it, a mesh
+## for each big thing and one for each strip of small ones, so that what is further up the screen is always drawn first.
+func _stand_up(piece: Dictionary) -> bool:
+	var flat: Array = []
+	var strips := {}
+	var big: Array = []
+	for jb: Array in piece["jobs"]:
+		var kind := String(jb[0]).trim_prefix("~")
+		if kind != "stand" and kind != "prop":
+			flat.append(jb)
+			continue
+		var at: Vector2 = jb[1] if kind == "prop" else ((jb[1] as PackedVector2Array)[0] + (jb[1] as PackedVector2Array)[2]) * 0.5
+		if kind == "stand" and (jb[1] as PackedVector2Array)[0].distance_to((jb[1] as PackedVector2Array)[2]) > 150.0:
+			big.append([at, jb])
+			continue
+		var seen := at.rotated(-g.YAW)
+		var key := Vector2i(floori(seen.x / BAND.x), floori(seen.y / BAND.y))
+		if not strips.has(key):
+			strips[key] = []
+		(strips[key] as Array).append([at, jb])
+	if strips.is_empty() and big.is_empty():
+		return false
+	piece["jobs"] = flat
+	var end_len := float(piece["end_len"]) + 300.0
+	for e: Array in big:
+		var foot: PackedVector2Array = e[1][1]
+		_more.append(func() -> void: _stand_some([e], foot, float(e[1][2]), end_len, null, {}))
+	for key: Vector2i in strips:
+		var list: Array = strips[key]
+		list.sort_custom(func(a: Array, b: Array) -> bool: return (a[0] as Vector2).dot(Ink.away) > (b[0] as Vector2).dot(Ink.away))
+		var o := (Vector2(key) * BAND).rotated(g.YAW)
+		var u := Vector2(BAND.x, 0).rotated(g.YAW)
+		var v := Vector2(0, BAND.y).rotated(g.YAW)
+		_more.append(func() -> void: _stand_some(list, PackedVector2Array([o, o + u, o + u + v, o + v]), 0.0, end_len, null, {}))  # (too low to hide the road: never faded)
+	return true
+
+
+func _stand_some(list: Array, foot: PackedVector2Array, h: float, end_len: float, pen: RefCounted, tw: Dictionary) -> void:
+	if pen == null:
+		pen = Ink.new(g.depth, {}, rng)
+		tw = g.towers._new(foot, h, end_len)
+	else:
+		g.depth.settle()
+	var n := 0.0
+	while not list.is_empty() and n < STAND_N:
+		var jb: Array = list.pop_front()[1]
+		if String(jb[0]).ends_with("prop"):
+			pen.level_at(g.depth.height_at(jb[1]))
+			pen.sprite(jb[1], 0.0, float(jb[2]), int(jb[3]), int(jb[4]), jb[5])
+			n += 0.15
+		else:
+			var q: PackedVector2Array = jb[1]
+			var long := q[0].distance_to(q[1])
+			var wide := q[0].distance_to(q[3])
+			if long > 0.5 and wide > 0.5:
+				pen.lot({"o": q[0], "u": (q[1] - q[0]) / long, "n": (q[3] - q[0]) / wide, "w": long, "d": wide})
+			else:
+				pen.level_at(g.depth.height_at(q[0]))
+			(jb[3] as Callable).call(pen)
+			n += 1.0
+	if list.is_empty():
+		g.towers._finish(tw, pen)
+	else:
+		_more.push_front(func() -> void: _stand_some(list, foot, h, end_len, pen, tw))
+
+
+## Runs `step` with everything it draws left in pencil, flat on the page.
+func _in_pencil(jobs: Array, step: Callable) -> void:
+	var from := jobs.size()
+	Kit.old = true
+	step.call()
+	Kit.old = false
+	for k in range(from, jobs.size()):
+		jobs[k][0] = "~" + String(jobs[k][0])
 
 
 ## Canvases for baking, reused: making a SubViewport costs about 5 ms (measured), so a few are made at the
@@ -1055,8 +1145,7 @@ func _raised(jobs: Array, la: float, lb: float, d: String) -> void:
 			var u := along.orthogonal().rotated(rng.randf_range(-0.3, 0.3))
 			var band := _band(c, u, 2300.0, 90.0)
 			if _band_free(band, c, u, 2300.0, 90.0, half + 160.0):  # (near: past its own road and the band's width)
-				var sh: PackedVector2Array = g.depth.overpass(c, u, 2300.0, 62.0, rng.randf_range(75.0, 95.0), half, lb + 2600.0, rng)
-				jobs.append(["fill", sh, Color(0.12, 0.12, 0.16, 0.13)])
+				jobs.append(g.depth.overpass(c, u, 2300.0, 62.0, rng.randf_range(75.0, 95.0), half, lb + 2600.0, rng))
 				_book(band, lb + 2600.0, "overpass")
 				next_over = lb + (1500.0 if force_feature == "overpass" else rng.randf_range(3500.0, 6000.0))
 				return
@@ -1326,28 +1415,15 @@ func _fill(jobs: Array, poly: PackedVector2Array, box: Rect2, l: float, d: Strin
 			"farm": return w >= 160.0 and dep >= 150.0
 		return true
 	var pick := force_plot if force_plot != "" and fits.call(force_plot) else _deck(MIXES[d], fits, true)
-	match pick:
-		"block": Kit.building(jobs, f, rng, false)
-		"shops": Kit.building(jobs, f, rng, true)
-		"carpark": Kit.car_park(jobs, f, rng)
-		"park": Kit.park(jobs, f, rng)
-		"petrol": Kit.petrol(jobs, f, rng)
-		"containers": Kit2.containers(jobs, f, rng, _more)  # a row a step
-		"warehouse": Kit4.warehouse(jobs, f, rng)
-		"homes": Kit4.homes(jobs, f, rng)
-		"garage": Kit4.parking_garage(jobs, f, rng)
-		"tower": Kit4.skyscraper(jobs, _square(f), rng, false)
-		"factory": Kit4.factory(jobs, f, rng)
-		"yard": Kit2.yard(jobs, f, rng)
-		"shed": Kit4.shed(jobs, f, rng)
-		"tanks": Kit4.tanks(jobs, f, rng)
-		"forest": Kit2.forest(jobs, f, rng)
-		"rocks": Kit2.rocks(jobs, f, rng)
-		"fields": Kit3.farmland(jobs, f, rng, false, _later)  # a field a step
-		"farm": Kit3.farmland(jobs, f, rng, true, _later)
-		_:
-			return  # an empty lot: just paper
-	if _spills(jobs, from, f):
+	if pick in ["block", "shops", "homes", "warehouse", "shed"]:
+		Kit.most = maxf(16.0, g.towers.room(Kit.rect(f, 4, 4, w - 4, dep - 4), _at(l) - 130, _at(l) + 130) - 6.0)
+	if force_plot == "" and pick in UNFINISHED and rng.randf() < PENCIL_SHARE:
+		_in_pencil(jobs, func() -> void: _lay(jobs, pick, f, l))
+	else:
+		_lay(jobs, pick, f, l)
+	if pick == "":
+		return  # an empty lot: just paper
+	if pick not in STANDING and _spills(jobs, from, f):  # (what stands up keeps to its lot; only its shadow leaves it)
 		jobs.resize(from)  # (something of it reached the road: the lot stays empty)
 		return
 	if pick in HARD:
@@ -1363,6 +1439,42 @@ func _fill(jobs: Array, poly: PackedVector2Array, box: Rect2, l: float, d: Strin
 		_solid(poly, l)
 
 
+
+## Which plots may be left in pencil, and how many of them are.
+const UNFINISHED := ["block", "shops", "carpark", "park", "petrol", "warehouse", "homes", "yard", "shed", "forest", "rocks"]
+const PENCIL_SHARE := 0.06
+
+
+## Draws what `pick` is on the plot's frame f.
+func _lay(jobs: Array, pick: String, f: Dictionary, l: float) -> void:
+	match pick:
+		"block": Kit.building(jobs, f, rng, false)
+		"shops": Kit.building(jobs, f, rng, true)
+		"carpark": Kit.car_park(jobs, f, rng)
+		"park": Kit.park(jobs, f, rng)
+		"petrol": Kit.petrol(jobs, f, rng)
+		"containers": Kit2.containers(jobs, f, rng, _more)  # a row a step
+		"warehouse": Kit4.warehouse(jobs, f, rng)
+		"homes": Kit4.homes(jobs, f, rng)
+		"garage": _garage(jobs, f, l)
+		"tower": _tower(jobs, _square(f), false, l)
+		"factory":
+			g.towers.factory(f, _at(l), l + 900.0, rng, _later)
+			Kit.shadow(jobs, Kit.rect(f, 6, 16, float(f["w"]) * 0.62, float(f["d"]) * 0.8), 45.0)
+		"yard": Kit2.yard(jobs, f, rng)
+		"shed": Kit4.shed(jobs, f, rng)
+		"tanks":
+			var bund := Kit.rect(f, 6, 10, float(f["w"]) - 6, float(f["d"]) - 8)
+			Kit.fill(jobs, bund, Color(0.86, 0.85, 0.82, 0.5))
+			Kit.hand(jobs, bund, rng, 1.4, 0.7)
+			for tk: Array in g.towers.tanks(f, _at(l), l + 900.0, rng, _later):
+				Kit.shadow(jobs, Ink.ring(tk[0], float(tk[1]), 18).slice(0, 18), float(tk[2]) * 0.7)
+		"forest": Kit2.forest(jobs, f, rng)
+		"rocks": Kit2.rocks(jobs, f, rng)
+		"fields": Kit3.farmland(jobs, f, rng, false, _later)  # a field a step
+		"farm": Kit3.farmland(jobs, f, rng, true, _later)
+
+
 ## Whether anything drawn from job `from` on reaches the road: every point that lies outside its own lot
 ## (frame f, a few px of slack) must keep clear of the road's edge and kerb. Shadows may fall across the
 ## road (they're shade, not things). The rule for every building, landmark and plot: nothing on the road.
@@ -1374,7 +1486,7 @@ func _spills(jobs: Array, from: int, f: Dictionary) -> bool:
 	var dep: float = f["d"]
 	for k in range(from, jobs.size()):
 		var jb: Array = jobs[k]
-		if jb[0] == "fill" and (jb[2] as Color).a <= 0.12 and (jb[2] as Color).get_luminance() < 0.3:
+		if String(jb[0]).ends_with("fill") and (jb[2] as Color).a <= 0.12 and (jb[2] as Color).get_luminance() < 0.3:
 			continue  # a shadow
 		for v in jb:
 			var pts: PackedVector2Array
@@ -1401,6 +1513,20 @@ func _spills(jobs: Array, from: int, f: Dictionary) -> bool:
 ## their own steps, so it always reaches the current list).
 func _later(step: Callable) -> void:
 	_more.append(step)
+
+
+## A tall building: standing up for real where it would hide no road, else painted. Its shadow lies on the ground.
+func _tower(jobs: Array, f: Dictionary, landmark: bool, l: float) -> void:
+	if g.towers.build(f, _at(l), l + 900.0, landmark, rng, _later):
+		Kit.shadow(jobs, Kit.rect(f, 2, 2, float(f["w"]) - 2, float(f["d"]) - 2), 170.0 if landmark else 130.0)
+	else:
+		Kit4.skyscraper(jobs, f, rng, landmark)
+
+
+## A parking building and its shadow.
+func _garage(jobs: Array, f: Dictionary, l: float) -> void:
+	g.towers.garage(f, _at(l), l + 900.0, rng, _later)
+	Kit.shadow(jobs, Kit.rect(f, 8, 6, float(f["w"]) - 8, float(f["d"]) - 6), 45.0)
 
 
 ## A square frame inside a plot's (a tower stands on a square-ish footprint, set back from the front).
@@ -1470,6 +1596,10 @@ func _landmark(la: float, lb: float, d: String) -> void:
 	for shift: float in ([0.0, -260.0, 260.0, -520.0, 520.0, -780.0, 780.0] if force_landmark != "" else [0.0, -260.0, 260.0]):
 		for side: float in ([1.0, -1.0] if rng.randf() < 0.5 else [-1.0, 1.0]):
 			tries.append([mid + shift, side])
+	if kind == "skyscraper":  # on the side away from the camera first: there it can stand tall and hide nothing
+		var up := Vector2.UP.rotated(g.YAW)
+		var away := func(x: Array) -> float: return (_nrm(_at(float(x[0]))) * float(x[1])).dot(up)
+		tries.sort_custom(func(x: Array, y: Array) -> bool: return away.call(x) > away.call(y))
 	_landmark_try(tries, 0, kind, size, la, lb, d)
 
 
@@ -1510,15 +1640,30 @@ func _landmark_try(tries: Array, n: int, kind: String, size: Vector2, la: float,
 	var pc := {"jobs": lj, "end_len": l + size.length() + 600.0}
 	_more.append(func():
 		var f := Kit.frame(poly)
+		var ground := {}
 		match kind:
-			"skyscraper": Kit4.skyscraper(lj, f, rng, true)
-			"crane": Kit2.crane(lj, f, rng)
+			"skyscraper": _tower(lj, f, true, l)
+			"crane":
+				var cw: float = f["w"]
+				var cd: float = f["d"]
+				if g.towers.crane(f, _at(l), l + size.length() + 900.0, rng, _later):
+					for y: float in [cd * 0.24, cd * 0.48]:  # its rails
+						Kit.line(lj, Kit.at(f, 0, y), Kit.at(f, cw, y), rng, 1.4, 0.6)
+					Kit.shadow(lj, Kit.rect(f, cw * 0.5 - 7, cd * 0.06, cw * 0.5 + 7, cd * 0.96), 80.0)
+				else:
+					Kit2.crane(lj, f, rng)
 			"airport": Kit4.airport(lj, f, rng)
-			_: Kit4.stadium(lj, f, rng, kind)
-		if _spills(lj, 0, f):
+			_: ground = Kit4.stadium_ground(lj, f, rng, kind)
+		if kind not in ["skyscraper", "crane"] and _spills(lj, 0, f):
 			lj.clear()  # (something of it reached the road: better none than one on the road)
+			ground = {}
 		elif kind != "crane":
 			_red_edge(lj, l - size.x * 0.5 - 12.0, l + size.x * 0.5 + 12.0, side)
+		if not ground.is_empty():  # a stadium: its bowl stands up round the pitch
+			Kit.shadow(lj, Kit2._round_rect(ground["c"], f["u"], f["n"], ground["bw"], ground["bh"], ground["rad"]), float(ground["h"]))
+			for gf: Dictionary in ground["garages"]:
+				_garage(lj, gf, l)
+			g.towers.stadium(f, ground, l + size.length() + 900.0, rng, _later)
 		_more.append(func(): _finish(pc)))
 
 
@@ -1975,14 +2120,35 @@ func _barrier(jobs: Array, a: int, b: int, side: float, all_along: bool) -> void
 			if i % 3 == 0:
 				posts.append(q)
 		elif cur.size() > 1:
-			jobs.append(["line", cur, 1.8, 0.7])
+			_rail(jobs, cur)
 			cur = PackedVector2Array()
 		else:
 			cur = PackedVector2Array()
 	if cur.size() > 1:
-		jobs.append(["line", cur, 1.8, 0.7])
+		_rail(jobs, cur)
 	for q in posts:
-		jobs.append(["disc", q, 1.8, Color(PENCIL, 0.7)])
+		jobs.append(["disc", q + Kit.SUN * 3.0, 3.0, Color(0.12, 0.12, 0.16, 0.12)])
+
+
+## A length of crash barrier standing on its posts: a steel band with an ink line above and below.
+func _rail(jobs: Array, line: PackedVector2Array) -> void:
+	var k := 0
+	while k < line.size() - 1:
+		var part := line.slice(k, mini(k + 9, line.size()))
+		k += 8
+		var a := part[0]
+		var b := part[part.size() - 1]
+		if a.distance_to(b) < 2.0:
+			continue
+		var out := (b - a).normalized().orthogonal() * 2.0
+		Kit.stand(jobs, PackedVector2Array([a - out, b - out, b + out, a + out]), 11.0, func(pen) -> void:
+			for j in range(0, part.size(), 3):
+				pen.upright(part[j], 0.0, 9.0, 1.4, pen.across)
+			var n := part.size()
+			for j in n - 1:  # the band, upright
+				pen.quad([part[j], part[j + 1], part[j + 1], part[j]], [4.5, 4.5, 11.0, 11.0], [Vector2(j * 0.03, 0.1), Vector2(j * 0.03 + 0.03, 0.1), Vector2(j * 0.03 + 0.03, 0.06), Vector2(j * 0.03, 0.06)], 10, Color(0.72, 0.78, 0.82), [0.35, 0.35, 0.1, 0.1])
+			for e: Array in [[11.0, 1.3], [4.5, 1.0]]:
+				pen.trace(part, [e[0]], e[1]))
 
 
 ## Along a downtown pavement: lamp posts at intervals reaching over the road, trees between some of them,
@@ -2100,7 +2266,57 @@ func _count(mean: float) -> int:
 
 func _paint(c: Node2D, jobs: Array) -> void:
 	for jb in jobs:
-		match String(jb[0]):
+		var kind := String(jb[0])
+		var ok := false
+		match kind:  # in ink and watercolour (brush.gd); anything else as it always was
+			"line", "mark":
+				if jb[0] == "line":
+					Brush.line(c, jb[1], float(jb[2]), Color(PENCIL, float(jb[3])))
+					ok = true
+			"multi":
+				Brush.strokes(c, jb[1], float(jb[2]), Color(PENCIL, float(jb[3])))
+				ok = true
+			"fade":
+				var p: PackedVector2Array = jb[1]
+				var fades := PackedFloat32Array()
+				for k in p.size():
+					fades.append(1.0 - smoothstep(0.55, 1.0, float(k) / (p.size() - 1)))
+				Brush.line(c, p, float(jb[2]), Color(PENCIL, float(jb[3])), fades)
+				ok = true
+			"zebra":  # crossing bars, filled in
+				var bars: PackedVector2Array = jb[1]
+				for k in range(0, bars.size(), 4):
+					var q := bars.slice(k, k + 4)
+					Brush.wash(c, q, Color(0.3, 0.32, 0.38, 0.3))
+					q.append(q[0])
+					Brush.line(c, q, float(jb[2]), Color(PENCIL, float(jb[3])))
+				ok = true
+			"multi_c":
+				Brush.strokes(c, jb[1], float(jb[2]), jb[3])
+				ok = true
+			"poly_c":
+				Brush.line(c, jb[1], float(jb[2]), jb[3])
+				ok = true
+			"fill":
+				Brush.wash(c, jb[1], jb[2])
+				ok = true
+			"shade":  # a plain soft shadow: its points, how dark at each, its triangles
+				RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), jb[3], jb[1], jb[2])
+				ok = true
+			"disc":
+				Brush.disc(c, jb[1], float(jb[2]), jb[3])
+				ok = true
+			"ring":
+				Brush.ring(c, jb[1], float(jb[2]), float(jb[3]), jb[4])
+				ok = true
+		if not ok:
+			_paint_pencil(c, [jb])
+
+
+## The same in thin pencil, as everything was before 2026-12-13: what is left of the drawing unfinished.
+func _paint_pencil(c: Node2D, jobs: Array) -> void:
+	for jb in jobs:
+		match String(jb[0]).trim_prefix("~"):
 			"line":
 				c.draw_polyline(jb[1], Color(PENCIL, float(jb[3])), float(jb[2]), true)
 			"multi":
@@ -2178,6 +2394,6 @@ func _paint(c: Node2D, jobs: Array) -> void:
 				c.draw_string(font, Vector2(-tw * 0.5, sz * 0.35), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, jb[5])
 				c.draw_set_transform(Vector2.ZERO)
 			"tex_poly":  # a polygon filled with a repeated tile (the sea)
-				c.draw_colored_polygon(jb[1], Color.WHITE, jb[2], Kit3.water_tex())
+				RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), jb[3], jb[1], PackedColorArray([Color.WHITE]), jb[2], PackedInt32Array(), PackedFloat32Array(), Kit3.water_tex().get_rid())
 			"label":
 				c.draw_string(g.ui_font(), Vector2(jb[1]) + Vector2(0, 22), String(jb[2]), HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(PENCIL, 0.4))

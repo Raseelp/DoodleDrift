@@ -11,6 +11,28 @@ const AWNINGS := [Color(0.78, 0.25, 0.22), Color(0.25, 0.52, 0.38), Color(0.24, 
 const CAR_TINTS := [Color(0.75, 0.2, 0.18), Color(0.25, 0.4, 0.7), Color(0.95, 0.95, 0.92), Color(0.15, 0.15, 0.18), Color(0.85, 0.7, 0.2), Color(0.5, 0.55, 0.6)]
 
 
+const PAPERY := Color(0.93, 0.91, 0.84)
+const PAINTS := [Color(0.94, 0.78, 0.5), Color(0.62, 0.78, 0.88), Color(0.9, 0.62, 0.5), Color(0.72, 0.82, 0.64), Color(0.9, 0.86, 0.74), Color(0.78, 0.7, 0.84)]
+const LEAVES := [Color(0.42, 0.64, 0.34), Color(0.34, 0.56, 0.36), Color(0.56, 0.7, 0.32), Color(0.4, 0.62, 0.46), Color(0.74, 0.72, 0.3)]
+## true while something is drawn the old way: thin pencil, flat on the page, as if the drawing had been left unfinished
+## (street.gd _in_pencil: a small share of the plots). Otherwise what stands is handed on as "stand" jobs.
+static var old := false
+static var most := 1000.0  # the highest a building may be here before it hides the road (street.gd sets it for each plot)
+const TREES := 12
+const THINGS := 15
+
+
+## Something that stands: `foot` the ground it takes (four corners), `h` how high it is, `fn` draws it with the pen it is
+## given (ink.gd). street.gd _stand_up builds them, what is further up the screen first.
+static func stand(jobs: Array, foot: PackedVector2Array, h: float, fn: Callable) -> void:
+	jobs.append(["stand", foot, h, fn])
+
+
+## A picture that stands (ink.gd TREES, THINGS): its place, its size, which one, its colour.
+static func prop(jobs: Array, at: Vector2, size: float, pic: int, cell: int, tint: Color) -> void:
+	jobs.append(["prop", at, size, pic, cell, tint])
+
+
 # ---------------------------------------------------------------- pencil helpers (they add jobs)
 
 ## A closed shape drawn by hand: each edge its own stroke, bowed a touch and running a little past the
@@ -85,7 +107,7 @@ static func shadow(jobs: Array, foot: PackedVector2Array, h: float) -> void:
 ## Height on paper: a raised thing's top is drawn shifted by LIFT per unit of height (up and a little to the
 ## right, as if the page were seen slightly from below-left), with the walls you'd see between the ground and
 ## the top. Faces turned from the sun are shaded darker. The shadow stays on the ground (shadow()).
-const LIFT := Vector2(0.16, -0.42)
+const LIFT := Vector2(0.294, -0.39)  # (straight up the screen of the slanted, turned camera: drift.gd PITCH, YAW)
 const WALL := Color(0.93, 0.92, 0.89, 0.97)
 
 
@@ -237,6 +259,9 @@ static func building(jobs: Array, f: Dictionary, r: RandomNumberGenerator, shop:
 			parts.append([rect(f, ax0, split, ax1, y1), h * r.randf_range(0.4, 0.65)])
 		_:
 			parts.append([rect(f, x0, y0, x1, y1), h])
+	if not old:
+		_stand_building(jobs, f, r, shop, parts, shape, [x0, x1, y0])
+		return
 	for pt in parts:
 		shadow(jobs, pt[0], float(pt[1]))
 	var pitched: bool = shape == "rect" and r.randf() < 0.3
@@ -255,6 +280,114 @@ static func building(jobs: Array, f: Dictionary, r: RandomNumberGenerator, shop:
 		hand(jobs, roof, r, 1.7, 0.85)
 	if shop:
 		_awning(jobs, f, x0, x1, y0, r)
+
+
+static func _stand_building(jobs: Array, f: Dictionary, r: RandomNumberGenerator, shop: bool, parts: Array, shape: String, at3: Array) -> void:
+	var u: Vector2 = f["u"]
+	var tint: Color = PAINTS[r.randi() % PAINTS.size()]
+	var pic: int = [0, 0, 1, 8, 8, 2][r.randi() % 6]
+	if pic == 8 and r.randf() < 0.7:
+		tint = [Color(0.86, 0.5, 0.38), Color(0.84, 0.66, 0.48), Color(0.8, 0.44, 0.36)][r.randi() % 3]
+	var pitch: bool = shape == "rect" and r.randf() < 0.4
+	var roof: Color = [Color(0.88, 0.86, 0.8), Color(0.8, 0.82, 0.82), Color(0.9, 0.78, 0.66)][r.randi() % 3]
+	for k in parts.size():
+		var foot: PackedVector2Array = parts[k][0]
+		var h := clampf(float(parts[k][1]) * 1.6, 16.0, maxf(18.0, most))
+		shadow(jobs, foot, h)
+		var ground_floor := shop or (h > 40.0 and r.randf() < 0.5)
+		var tiles: Color = ROOF_TINTS[r.randi() % ROOF_TINTS.size()]
+		stand(jobs, _around(foot, u), h, func(pen) -> void:
+			if ground_floor and h > 26.0:
+				var split := minf(20.0, h * 0.6)
+				pen.prism(foot, 0.0, split, 5, Color(0.94, 0.84, 0.64), PAPERY, 2.4)
+				pen.prism(foot, split, h, pic, tint, roof, 3.0)
+			else:
+				pen.prism(foot, 0.0, h, 5 if ground_floor else pic, tint, roof, 3.0)
+			if pitch:
+				pen.pitched(foot, h, minf(foot[0].distance_to(foot[1]), foot[1].distance_to(foot[2])) * 0.3, tiles.lightened(0.15), [1.0, 0.0, 0.5][r.randi() % 3], tint, 2.6)
+			else:
+				_stand_roof(pen, foot, h, u, r)
+			if shop and k == 0:
+				_stand_awnings(pen, f, at3, r))
+
+
+## The four corners round any outline, square to `u`.
+static func _around(p: PackedVector2Array, u: Vector2) -> PackedVector2Array:
+	var v := u.orthogonal()
+	var lo := Vector2(INF, INF)
+	var hi := -lo
+	for q in p:
+		var e := Vector2(q.dot(u), q.dot(v))
+		lo = lo.min(e)
+		hi = hi.max(e)
+	return PackedVector2Array([u * lo.x + v * lo.y, u * hi.x + v * lo.y, u * hi.x + v * hi.y, u * lo.x + v * hi.y])
+
+
+## A flat roof: its parapet, and what stands on it.
+static func _stand_roof(pen, foot: PackedVector2Array, h: float, u: Vector2, r: RandomNumberGenerator) -> void:
+	var inner_l := Geometry2D.offset_polygon(foot, -4.5)
+	if inner_l.is_empty():
+		return
+	var inner: PackedVector2Array = inner_l[0]
+	for k in inner.size():
+		pen.line(inner[k], inner[(k + 1) % inner.size()], h, h, 1.3)
+	var box := Rect2(inner[0], Vector2.ZERO)
+	for q in inner:
+		box = box.expand(q)
+	var down: Vector2 = -pen.away
+	var spots: Array = []
+	for k in r.randi_range(2, 5):
+		for tries in 6:
+			var c := Vector2(r.randf_range(box.position.x, box.end.x), r.randf_range(box.position.y, box.end.y))
+			var ok := true
+			for q in _obox(c, u, Vector2(13, 11)):
+				ok = ok and Geometry2D.is_point_in_polygon(q, inner)
+			for t: Vector2 in spots:
+				ok = ok and t.distance_to(c) > 27.0
+			if ok:
+				spots.append(c)
+				break
+	spots.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.dot(down) < b.dot(down))
+	for c: Vector2 in spots:
+		match r.randi() % 6:
+			0, 1:  # an air conditioner with its fan
+				pen.small_box(_obox(c, u, Vector2(8, 6)), h, h + 6.0, 9, Color(0.8, 0.84, 0.86), Color(0.86, 0.88, 0.88), 1.6)
+				pen.trace(pen.ring(c, 4.0, 8, 0.0, 7.0), [h + 6.0], 1.1)
+			2:  # a water tank
+				pen.drum(c, 9.0, h + 2.0, h + 16.0, Color(0.72, 0.5, 0.36), Color(0.82, 0.64, 0.5), down, 1.8)
+			3:  # the top of the stairs
+				pen.small_box(_obox(c, u, Vector2(11, 8)), h, h + 14.0, 9, PAPERY, Color(0.86, 0.84, 0.78), 2.0)
+			4:  # solar panels, tilted
+				for e: float in [-7.0, 7.0]:
+					var q := _obox(c + u * e, u, Vector2(6, 9))
+					var hs := [h + 2.0, h + 2.0, h + 8.0, h + 8.0]
+					pen.quad([q[0], q[1], q[2], q[3]], hs, [Vector2.ZERO, Vector2(0.06, 0), Vector2(0.06, 0.09), Vector2(0, 0.09)], 10, Color(0.3, 0.42, 0.66), [0.3, 0.3, 0.3, 0.3])
+					for j in 4:
+						pen.line(q[j], q[(j + 1) % 4], hs[j], hs[(j + 1) % 4], 1.3)
+			_:  # a skylight
+				pen.small_box(_obox(c, u, Vector2(9, 5)), h, h + 3.0, 9, Color(0.6, 0.76, 0.86), Color(0.62, 0.78, 0.88), 1.4)
+
+
+## Striped awnings over a shop's front, sloping out over the pavement.
+static func _stand_awnings(pen, f: Dictionary, at3: Array, r: RandomNumberGenerator) -> void:
+	var x := float(at3[0]) + 3.0
+	var y := float(at3[2])
+	var o: Vector2 = -Vector2(f["n"]) * 12.0
+	while x < float(at3[1]) - 18.0:
+		var long := minf(r.randf_range(34.0, 60.0), float(at3[1]) - 3.0 - x)
+		var col: Color = AWNINGS[r.randi() % AWNINGS.size()]
+		var n := maxi(3, int(long / 6.0))
+		for k in n:
+			var a := at(f, x + long * k / n, y)
+			var b := at(f, x + long * (k + 1) / n, y)
+			pen.quad([a, b, b + o, a + o], [19.0, 19.0, 13.0, 13.0], [Vector2(0.1, 0.1), Vector2(0.13, 0.1), Vector2(0.13, 0.16), Vector2(0.1, 0.16)], 10, col if k % 2 == 0 else Color(0.97, 0.96, 0.93), [0.2, 0.2, 0.1, 0.1])
+			pen.line(a + o, b + o, 11.5 + 1.5 * (k % 2), 13.0 - 1.5 * (k % 2), 1.4)
+		var a := at(f, x, y)
+		var b := at(f, x + long, y)
+		pen.line(a, b, 19.0, 19.0, 1.8)
+		pen.line(a, a + o, 19.0, 13.0, 1.5)
+		pen.line(b, b + o, 19.0, 13.0, 1.5)
+		x += long + r.randf_range(5.0, 12.0)
 
 
 static func _poly(f: Dictionary, pts: Array) -> PackedVector2Array:
@@ -438,6 +571,13 @@ static func car_park(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> vo
 
 ## A parked car from above: body, windscreen, rear window, roof; sometimes coloured in.
 static func car(jobs: Array, c: Vector2, ang: float, r: RandomNumberGenerator) -> void:
+	if not old:
+		var along := Vector2.from_angle(ang)
+		var paint: Color = [Color(0.86, 0.3, 0.26), Color(0.36, 0.54, 0.82), Color(0.95, 0.95, 0.92), Color(0.94, 0.78, 0.32), Color(0.6, 0.66, 0.72), Color(0.45, 0.68, 0.5), Color(0.3, 0.32, 0.38)][r.randi() % 7]
+		var long := r.randf_range(34.0, 40.0)
+		fill(jobs, _obox(c + SUN * 5.0, along, Vector2(long * 0.5, 9.0)), Color(0.12, 0.12, 0.16, 0.1))
+		stand(jobs, _obox(c, along, Vector2(long * 0.5, 9.0)), 12.0, func(pen) -> void: pen.car(c, along, 0.0, paint, long))
+		return
 	var fwd := Vector2.from_angle(ang)
 	var side := fwd.orthogonal()
 	var L := r.randf_range(36.0, 42.0)
@@ -463,7 +603,9 @@ static func park(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
 	var w: float = f["w"]
 	var d: float = f["d"] * r.randf_range(0.8, 0.98)
 	var lawn := rect(f, 4, 4, w - 4, d)
-	hatch(jobs, lawn, 6.0, r.randf_range(0.9, 1.3), Color(0.35, 0.6, 0.3, 0.16), 1.6)
+	if not old:
+		fill(jobs, lawn, Color(0.38, 0.6, 0.32, 0.2))
+	hatch(jobs, lawn, 6.0 if old else 17.0, r.randf_range(0.9, 1.3), Color(0.35, 0.6, 0.3, 0.16), 1.6)
 	hand(jobs, lawn, r, 1.1, 0.55)
 	var path := PackedVector2Array()
 	var path2 := PackedVector2Array()
@@ -484,6 +626,9 @@ static func park(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
 
 ## A petrol station: a canopy over the pump islands, the kiosk at the back, and the forecourt.
 static func petrol(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
+	if not old:
+		_stand_petrol(jobs, f, r)
+		return
 	var w: float = f["w"]
 	var d: float = f["d"]
 	var cy0 := 16.0
@@ -507,12 +652,67 @@ static func petrol(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void
 	jobs.append(["ring", at(f, w - 10.0, 8.0), 5.0, 1.4, Color(PENCIL, 0.7)])  # the price sign's post
 
 
+static func _stand_petrol(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
+	var w: float = f["w"]
+	var d: float = f["d"]
+	var u: Vector2 = f["u"]
+	var cy1 := minf(d * 0.6, 110.0)
+	var band: Color = AWNINGS[r.randi() % AWNINGS.size()]
+	fill(jobs, rect(f, 4, 3, w - 4, d - 4), Color(0.84, 0.84, 0.82, 0.5))
+	var canopy := rect(f, w * 0.12, 16.0, w * 0.88, cy1)
+	var kiosk := rect(f, w * 0.26, cy1 + 24.0, w * 0.78, minf(d - 6.0, cy1 + 70.0))
+	shadow(jobs, canopy, 30.0)
+	shadow(jobs, kiosk, 22.0)
+	stand(jobs, kiosk, 24.0, func(pen) -> void:
+		pen.prism(kiosk, 0.0, 24.0, 5, Color(0.95, 0.88, 0.7), Color(0.88, 0.87, 0.82), 2.6)
+		_stand_roof(pen, kiosk, 24.0, u, r))
+	stand(jobs, canopy, 36.0, func(pen) -> void:
+		for k in 3:
+			var mx := lerpf(w * 0.12 + 16.0, w * 0.88 - 16.0, k / 2.0)
+			pen.small_box(rect(f, mx - 5, cy1 * 0.5 - 8, mx + 5, cy1 * 0.5 + 24), 0.0, 2.0, 10, PAPERY, PAPERY, 1.4)
+			for e: float in [0.0, 16.0]:
+				pen.small_box(_obox(at(f, mx, cy1 * 0.5 + e), u, Vector2(3.5, 3)), 2.0, 15.0, 10, band, Color(0.95, 0.95, 0.93), 1.5)
+			pen.upright(at(f, mx, cy1 * 0.5 + 8.0), 0.0, 30.0, 3.0, pen.across)
+		pen.prism(canopy, 28.0, 36.0, 10, band, Color(0.95, 0.94, 0.9), 2.8)
+		var mid := (canopy[0] + canopy[2]) * 0.5
+		for k in 4:  # a line inside its edge, and ribs
+			pen.line(canopy[k].lerp(mid, 0.07), canopy[(k + 1) % 4].lerp(mid, 0.07), 36.0, 36.0, 1.5)
+		for k in range(1, 5):
+			pen.line(canopy[0].lerp(canopy[1], k / 5.0).lerp(canopy[3], 0.07), canopy[3].lerp(canopy[2], k / 5.0).lerp(canopy[0], 0.07), 36.0, 36.0, 0.9))
+	if r.randf() < 0.7:  # one just leaving
+		car(jobs, at(f, w * 0.06 + 8.0, cy1 * 0.6), Vector2(f["n"]).angle() + PI, r)
+	var sg := at(f, w - 10.0, 9.0)
+	stand(jobs, _obox(sg, u, Vector2(8, 3)), 52.0, func(pen) -> void:  # the price sign
+		pen.upright(sg, 0.0, 50.0, 2.6, pen.across)
+		pen.small_box(_obox(sg, u, Vector2(9, 2)), 30.0, 44.0, 10, Color(0.96, 0.95, 0.9), band, 1.8)
+		var face: Vector2 = Vector2(f["n"]) * (2.4 if Vector2(f["n"]).dot(pen.away) < 0.0 else -2.4)
+		for e: float in [34.0, 39.0]:
+			pen.stroke(sg - u * 6.0 + face, sg + u * 6.0 + face, e, e, Vector2.ZERO, 1.0)
+		pen.small_box(_obox(sg, u, Vector2(9, 2.2)), 44.0, 52.0, 10, band, band, 1.4))
+
+
 # ---------------------------------------------------------------- furniture
 
 ## A tree from above, one of several kinds: a broadleaf (a bumpy round canopy gone over twice), a conifer (a
 ## spiky star with its branches drawn out from the middle), a bushy clump (a few overlapping rounds), a palm
 ## (fronds from the crown) or a tree in blossom; each its own green, with its shadow and the trunk's dot.
 static func tree(jobs: Array, c: Vector2, rad: float, r: RandomNumberGenerator, kind := -1) -> void:
+	if not old and (rad < 9.0 or r.randf() > 0.04):  # (one in a while is left in pencil)
+		if kind < 0:
+			kind = [0, 0, 0, 1, 1, 2, 2, 3, 4, 5][r.randi() % 10]
+		jobs.append(["disc", c + SUN * rad * 0.55, rad * 0.85, Color(0.12, 0.12, 0.16, 0.1)])
+		var leaf: Color = LEAVES[r.randi() % LEAVES.size()]
+		if kind == 1:
+			leaf = [Color(0.28, 0.5, 0.38), Color(0.34, 0.56, 0.36), Color(0.26, 0.46, 0.4)][r.randi() % 3]
+		elif kind == 4:
+			leaf = [Color(0.94, 0.6, 0.7), Color(0.96, 0.78, 0.42), Color(0.93, 0.55, 0.4)][r.randi() % 3]
+		var pic: Array = [[12, 0], [12, 2], [13, 3], [12, 3], [13, 0], [13, 1]][kind]
+		if kind == 0 and r.randf() < 0.5:
+			pic = [12, 1]
+		elif kind == 1 and r.randf() < 0.4:
+			pic = [13, 2]
+		prop(jobs, c, rad * 3.1, pic[0], pic[1], leaf)
+		return
 	if kind < 0:
 		kind = [0, 0, 1, 1, 2, 3, 4][r.randi() % 7]
 	var greens := [Color(0.36, 0.56, 0.32), Color(0.28, 0.48, 0.3), Color(0.45, 0.6, 0.3), Color(0.3, 0.52, 0.4)]
@@ -583,6 +783,14 @@ static func tree(jobs: Array, c: Vector2, rad: float, r: RandomNumberGenerator, 
 
 ## A street lamp at `p` reaching over the road (`toward`): its post, arm and head, and a faint warm pool.
 static func lamp(jobs: Array, p: Vector2, toward: Vector2, r: RandomNumberGenerator) -> void:
+	if not old:
+		jobs.append(["disc", p + toward * 20.0, 30.0, Color(1.0, 0.85, 0.45, 0.07)])
+		stand(jobs, _obox(p, toward, Vector2(3, 3)), 44.0, func(pen) -> void:
+			pen.upright(p, 0.0, 46.0, 1.9, pen.across)
+			pen.upright(p, 0.0, 7.0, 3.6, pen.across)
+			pen.stroke(p, p + toward * 18.0, 45.0, 47.0, pen.away * 1.5, 0.0)
+			pen.small_box(_obox(p + toward * 18.0, toward, Vector2(5, 2.6)), 43.0, 46.0, 10, Color(1.0, 0.88, 0.45), Color(0.4, 0.42, 0.48), 1.3))
+		return
 	var head := p + toward * 16.0
 	jobs.append(["disc", head + toward * 4.0, 30.0, Color(1.0, 0.85, 0.45, 0.07)])
 	jobs.append(["disc", p, 2.6, Color(PENCIL, 0.7)])
@@ -591,18 +799,36 @@ static func lamp(jobs: Array, p: Vector2, toward: Vector2, r: RandomNumberGenera
 
 
 static func bench(jobs: Array, c: Vector2, ang: float, r: RandomNumberGenerator) -> void:
+	if not old:
+		var along := Vector2.from_angle(ang + PI * 0.5)
+		var wood := Color(0.78, 0.56, 0.36)
+		stand(jobs, _obox(c, along, Vector2(12, 5)), 9.0, func(pen) -> void:
+			pen.small_box(_obox(c, along, Vector2(12, 4)), 3.0, 5.5, 10, wood, wood, 1.4)
+			var back: Vector2 = c + along.orthogonal() * (4.0 if along.orthogonal().dot(pen.away) > 0.0 else -4.0)
+			pen.stroke(back - along * 12.0, back + along * 12.0, 9.0, 9.0, pen.away * 2.2, 0.0, 9.0, wood)
+			pen.stroke(back - along * 12.0, back + along * 12.0, 11.0, 11.0, pen.away * 1.1, 0.0))
+		return
 	var b := _obox(c, Vector2.from_angle(ang + PI * 0.5), Vector2(12.0, 4.0))
 	hand(jobs, b, r, 1.1, 0.65)
 	line(jobs, b[0].lerp(b[3], 0.5), b[1].lerp(b[2], 0.5), r, 0.8, 0.4)
 
 
 static func bin(jobs: Array, c: Vector2, r: RandomNumberGenerator) -> void:
+	if not old:
+		stand(jobs, _obox(c, Vector2.RIGHT, Vector2(4, 4)), 10.0, func(pen) -> void: pen.drum(c, 4.5, 0.0, 10.0, Color(0.4, 0.62, 0.46), Color(0.3, 0.32, 0.36), -pen.away, 1.4))
+		return
 	jobs.append(["ring", c, 4.0, 1.2, Color(PENCIL, 0.65)])
 	jobs.append(["ring", c, 2.0, 0.8, Color(PENCIL, 0.35)])
 
 
 ## A sign on a post: the post's dot and a small board, faced to the road.
 static func sign(jobs: Array, c: Vector2, along: Vector2, r: RandomNumberGenerator) -> void:
+	if not old:
+		var paint: Color = [Color(0.3, 0.5, 0.8), Color(0.86, 0.3, 0.26), Color(0.4, 0.66, 0.46)][r.randi() % 3]
+		stand(jobs, _obox(c, along, Vector2(9, 3)), 26.0, func(pen) -> void:
+			pen.upright(c, 0.0, 27.0, 1.5, pen.across)
+			pen.small_box(_obox(c, along, Vector2(9, 1.2)), 17.0, 27.0, 10, paint, paint, 1.4))
+		return
 	jobs.append(["disc", c, 1.8, Color(PENCIL, 0.7)])
 	var board := _obox(c, along, Vector2(9.0, 2.0))
 	fill(jobs, board, Color(0.24, 0.38, 0.66, 0.35))

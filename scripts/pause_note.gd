@@ -28,7 +28,7 @@ var info := {}  # crash: why, score, best, new_best, dist, combo, confetti
 var phase := "slowing"  # slowing, frozen, resuming
 var t := 0.0
 var last_us := 0
-var base_zoom := 1.0
+var base_zoom := Vector2.ONE
 var note := Vector2(340, 370)  # the note's size on screen
 var note_at := Vector2.ZERO  # its top-left
 var held := 0.0
@@ -50,7 +50,7 @@ func setup(game: Node, instant: bool, what := "pause", details := {}) -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	size = g.view
-	base_zoom = g.cam.zoom.x
+	base_zoom = g.cam.zoom
 	last_us = Time.get_ticks_usec()
 	# the sketch: the screen drained to graphite, only while stopped (it costs one screen pass)
 	grey = ColorRect.new()
@@ -90,7 +90,7 @@ func _process(_delta: float) -> void:
 			var low := 0.3 if kind == "crash" else 0.1
 			Engine.time_scale = lerpf(1.0, low, smoothstep(0.0, 0.35, t) if kind == "crash" else u)
 			AudioServer.playback_speed_scale = lerpf(1.0, 0.4, u)
-			g.cam.zoom = Vector2.ONE * base_zoom * lerpf(1.0, 1.08, u)
+			g.cam.zoom = base_zoom * lerpf(1.0, 1.08, u)
 			_set_grey(u)
 			if t >= slow:
 				_freeze()
@@ -109,7 +109,7 @@ func _process(_delta: float) -> void:
 			var u := smoothstep(0.0, BACK, t)
 			Engine.time_scale = lerpf(0.1, 1.0, u)
 			AudioServer.playback_speed_scale = lerpf(0.4, 1.0, u)
-			g.cam.zoom = Vector2.ONE * base_zoom * lerpf(1.08, 1.0, u)
+			g.cam.zoom = base_zoom * lerpf(1.08, 1.0, u)
 			_set_grey(1.0 - u)
 			if t >= BACK:
 				_done()
@@ -125,7 +125,7 @@ func _freeze() -> void:
 	Engine.time_scale = 1.0
 	AudioServer.playback_speed_scale = 1.0
 	get_tree().paused = true
-	g.cam.zoom = Vector2.ONE * base_zoom * 1.08
+	g.cam.zoom = base_zoom * 1.08
 	_set_grey(1.0)
 	note_at = (size - note) * 0.5  # always in the middle, so it's always found in the same place
 

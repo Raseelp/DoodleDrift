@@ -21,6 +21,7 @@ extends Node
 ## single-draw meshes; boats are their own small meshes moved each frame (never rebuilt).
 
 const Depth = preload("res://scripts/depth.gd")
+const Ink = preload("res://scripts/ink.gd")
 const DrawNode = preload("res://scripts/draw_node.gd")
 const Kit = preload("res://scripts/street_kit.gd")
 const Kit2 = preload("res://scripts/street_kit2.gd")
@@ -35,7 +36,7 @@ const WATER_D := Color(0.52, 0.68, 0.83)
 const CONC := Color(0.88, 0.87, 0.84)
 const CONC_D := Color(0.72, 0.71, 0.7)
 const CONC_DD := Color(0.6, 0.6, 0.6)
-const ROCK := Color(0.85, 0.85, 0.84)  # (stone in graphite shades: this is a pencil drawing)
+const ROCK := Color(0.88, 0.8, 0.68)  # (warm stone)
 const ROCK_D := Color(0.71, 0.71, 0.72)
 const RED := Color(0.74, 0.1, 0.12, 0.95)
 const DECK := Color(0.9, 0.895, 0.88)
@@ -172,9 +173,8 @@ func _tree(s, c: Vector2, rad: float) -> void:
 	for q in ring:
 		sh.append(q + SUN * rad * 0.9)
 	_poly(s, sh, 0.2, Color(0.1, 0.12, 0.14, 0.12))
-	s.post(c, 0.0, rad * 1.1, 2.0, Color(0.42, 0.32, 0.22), Vector2.RIGHT)
-	_poly(s, ring, rad * 1.1, Color(0.52, 0.66, 0.42))
-	_line(s, ring, rad * 1.1, 1.2, Color(PENCIL, 0.7), true)
+	var fir := r.randf() < 0.3
+	s.stood.append([c, 0.0, rad * 3.0, 12, 2 if fir else r.randi() % 2, (Color(0.3, 0.5, 0.36) if fir else Color(0.48, 0.66, 0.36)).lerp(Color(0.75, 0.72, 0.35), r.randf() * 0.35)])
 
 
 func _car(s, c: Vector2, ang: float, h: float, col: Color) -> void:
@@ -196,10 +196,21 @@ func _boat(kind: String, h: float, parent: Node) -> Node2D:
 			Kit3.boat(jobs, Vector2.ZERO, Vector2.RIGHT, r, false)
 		_:
 			Kit3.boat(jobs, Vector2.ZERO, Vector2.RIGHT, r, true)
-	var n := DrawNode.new()
-	n.material = _level_mat(h)
-	n.draw_fn = func(c: Node2D): g.street._paint(c, jobs)
+	var n := Node2D.new()
 	parent.add_child(n)
+	var flat: Array = []
+	var pen: RefCounted = Ink.new(depth, {}, r)
+	pen.level_at(h)
+	for jb: Array in jobs:
+		if jb[0] == "stand":
+			(jb[3] as Callable).call(pen)
+		elif jb[0] != "prop":
+			flat.append(jb)
+	var dn := DrawNode.new()  # (its shadow and its wake, flat on the water)
+	dn.material = _level_mat(h)
+	dn.draw_fn = func(c: Node2D): g.street._paint_pencil(c, flat)
+	n.add_child(dn)
+	pen.build(n, g.towers.mat)
 	return n
 
 
@@ -226,16 +237,7 @@ func _rock(s, c: Vector2, rad: float, h: float) -> void:
 	for q in ring:
 		sh.append(q + SUN * rad * 0.45)
 	_poly(s, sh, h + 0.1, Color(0.1, 0.12, 0.14, 0.1))
-	var top := h + rad * 0.45
-	for k in n:  # its sides
-		var shade := (ring[(k + 1) % n] - ring[k]).orthogonal().dot(SUN) > 0.0
-		s.wall(ring[k], ring[(k + 1) % n], h, h, top, top, Color(0.8, 0.78, 0.74) if shade else Color(0.9, 0.89, 0.86))
-	_poly(s, ring, top, Color(0.95, 0.94, 0.91))
-	_line(s, ring, top, 1.1, Color(PENCIL, 0.75), true)
-	var d := SUN.normalized()
-	for k in 3:
-		var a := c + d.orthogonal() * rad * (k - 1) * 0.4 + d * rad * 0.1
-		s.line(a, a + d * rad * 0.55, top + 0.2, top + 0.2, 0.7, Color(PENCIL, 0.4))
+	s.stood.append([c, h, rad * 2.9, 15, [0, 1, 2, 3, 15][r.randi() % 5], Color(0.78, 0.74, 0.66)])
 
 
 func _tuft(s, c: Vector2, h: float) -> void:  # a bit of scrub: a few short strokes
@@ -433,7 +435,7 @@ func _br_banks(root: Node2D, bi: int) -> void:
 			var b0 := bank[k + 1] + Vector2(0, e * 90.0)
 			s.poly(PackedVector2Array([a0, b0, b0 + Vector2(0, e * 320.0), a0 + Vector2(0, e * 320.0)]), [0.0, 0.0, 0.0, 0.0], LAND)
 			s.polyc(PackedVector2Array([a0 + Vector2(0, e * 320.0), b0 + Vector2(0, e * 320.0), b0 + Vector2(0, e * 560.0), a0 + Vector2(0, e * 560.0)]), [0.0, 0.0, 0.0, 0.0], [LAND, LAND, Color(LAND, 0.0), Color(LAND, 0.0)])
-		var lawn := Color(0.8, 0.8, 0.79)  # (a soft graphite wash)
+		var lawn := Color(0.7, 0.84, 0.56)
 		var dwb: float = _half() + 40.0
 		for k in bank.size() - 1:  # a lawn along the top of the bank, fading back into the paper
 			var a0 := bank[k] + Vector2(0, e * 90.0)
@@ -726,7 +728,7 @@ func _br_approach(root: Node2D, sy: float) -> void:
 		var gx1: float = e * (dw + 80)
 		var y0 := sy * (BR_SHORE + 120.0)
 		var y1 := sy * (BR_HALF + 140.0)
-		var grass := Color(0.8, 0.8, 0.79)
+		var grass := Color(0.7, 0.84, 0.56)
 		s.polyc(PackedVector2Array([Vector2(gx0, y0), Vector2(gx1, y0), Vector2(gx1, y1), Vector2(gx0, y1)]), [0.2, 0.2, 0.2, 0.2], [Color(grass, 0.55), Color(grass, 0.0), Color(grass, 0.0), Color(grass, 0.0)])
 		s.polyc(PackedVector2Array([Vector2(gx0, y0), Vector2(gx0 + e * 40, y0), Vector2(gx0 + e * 40, y1), Vector2(gx0, y1)]), [0.2, 0.2, 0.2, 0.2], [Color(grass, 0.6), Color(grass, 0.25), Color(grass, 0.0), Color(grass, 0.0)])
 		var yy := absf(y0) + 30.0
@@ -1103,6 +1105,8 @@ func _dam_hills(root: Node2D, e: float, part: int) -> void:
 	while sv <= s1 + 0.1:
 		cols.append(sv)
 		sv += 70.0
+	if float(cols[-1]) < s1 - 0.1:
+		cols.append(s1)  # (right up to the next part: there was a bare strip between them)
 	var light := Vector3(-0.5, -0.75, 1.1).normalized()
 	var P: Array = []  # per column, per row: [pos, h, alpha, side_ok, o, road_ok]
 	for cs in cols:
@@ -1245,8 +1249,8 @@ func _hill_col(o: float, h: float, bank: bool, tone: float, a: float) -> Color:
 		c = Color(0.62, 0.62, 0.64)  # wet rock at the water
 	elif bank and o < 36.0:
 		c = Color(0.97, 0.97, 0.96)  # the bathtub ring
-	else:  # graphite: paper-light low down, a soft pencil grey up the hills
-		c = Color(0.95, 0.95, 0.94).lerp(Color(0.76, 0.76, 0.78), clampf(h / 120.0, 0.0, 1.0))
+	else:  # grass low down, dry earth above, stone at the top
+		c = Color(0.82, 0.9, 0.7).lerp(Color(0.92, 0.8, 0.58), smoothstep(15.0, 70.0, h)).lerp(Color(0.74, 0.71, 0.74), smoothstep(75.0, 130.0, h))
 	return Color(c.r * tone, c.g * tone, c.b * tone, a)
 
 
@@ -1257,7 +1261,7 @@ func _dam_canyon(root: Node2D, e: float, part: int) -> void:  # (part 0 the upst
 	var s = Depth.Solid.new(depth, true)
 	var tj := [0.0, 0.15, 0.36, 0.6, 0.82, 1.0]
 	var hj := [0.0, 0.3, 0.55, 0.76, 0.92, 1.0]
-	var bands := [Color(0.88, 0.88, 0.87), Color(0.8, 0.8, 0.81), Color(0.85, 0.85, 0.85), Color(0.76, 0.76, 0.78), Color(0.9, 0.9, 0.89)]  # (shades of graphite)
+	var bands := [Color(0.93, 0.8, 0.62), Color(0.86, 0.66, 0.5), Color(0.92, 0.76, 0.58), Color(0.8, 0.62, 0.52), Color(0.94, 0.84, 0.68)]  # (sandstone)
 	var light := Vector3(-0.5, -0.75, 1.1).normalized()
 	var G: Array = []  # [pos, h] per row, per k
 	for k in RIM_N + 1:
@@ -1335,7 +1339,7 @@ func _dam_floor(root: Node2D) -> void:
 			fl.append(_rim_floor(-1.0, k))
 		for k in range(RIM_N, -1, -1):
 			fl.append(_rim_floor(1.0, k))
-		_poly(s, fl, DAM_FLOOR, Color(0.88, 0.88, 0.87))
+		_poly(s, fl, DAM_FLOOR, Color(0.9, 0.85, 0.74))
 		for k in 140:  # gravel
 			var p := Vector2(r.randf_range(-300, 300), r.randf_range(-400, _rim(1.0, RIM_N).y))
 			if Geometry2D.is_point_in_polygon(p, fl):
@@ -1392,7 +1396,7 @@ func _dam_rimland(root: Node2D, side: float) -> void:
 	var half := _half()
 	var rows := [0.0, 110.0, 200.0, 300.0]
 	var ra := [1.0, 1.0, 0.55, 0.0]
-	var tint := [Color(0.86, 0.86, 0.86), Color(0.91, 0.91, 0.9), Color(0.94, 0.94, 0.93), Color(0.96, 0.96, 0.95)]  # (graphite, fading to paper)
+	var tint := [Color(0.86, 0.82, 0.64), Color(0.84, 0.88, 0.68), Color(0.88, 0.93, 0.78), Color(0.96, 0.96, 0.93)]  # (dry grass, fading to paper)
 	for e in [side]:
 		var P: Array = []
 		for k in RIM_N + 1:
@@ -1536,7 +1540,7 @@ func _dam_abut(root: Node2D) -> void:
 	var s = Depth.Solid.new(depth, true)
 	var r0 := DAM_RAD - _crest_w()
 	var light := Vector3(-0.5, -0.75, 1.1).normalized()
-	var stone := Color(0.86, 0.86, 0.86)
+	var stone := Color(0.88, 0.78, 0.64)
 	for e in [-1.0, 1.0]:
 		var a_end := _a0() if e < 0.0 else _a1()
 		var st := _rim(e, 0)
