@@ -82,7 +82,7 @@ func _init():
 	# camera: orthographic, looking down tilted from the screen's bottom (+z)
 	cam = Camera3D.new()
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
-	cam.size = length / 0.80  # the car's length fills about 80% of a frame
+	cam.size = length / float(model.get_meta("fill", 0.80))  # the car's length fills about 80% of a frame (less for one with a tall wing: its "painted" in drift.gd goes with it)
 	vp.add_child(cam)
 	var dist := length * 4.0
 	cam.position = Vector3(0, cos(tilt), sin(tilt)) * dist

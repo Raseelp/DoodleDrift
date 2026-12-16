@@ -20,14 +20,17 @@ const CODE := """
 uniform sampler2DArray ink : repeat_enable, filter_linear_mipmap;
 varying flat float pic;
 varying float shade;
+varying float back;  // (its corner faces away)
 void vertex() {
 	vec2 w = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
 	pic = CUSTOM0.y;
 	shade = CUSTOM0.z;
+	back = 0.0;
 	vec2 p = seen(w, CUSTOM0.x);
 	vec2 eye = focus + vec2(-turn.y, turn.x) * cam_d * pitch.x;
 	if (CUSTOM0.w < 8.0 && dot(eye - w, (MODEL_MATRIX * vec4(cos(CUSTOM0.w), sin(CUSTOM0.w), 0.0, 0.0)).xy) <= 0.0) {
 		p = focus;  // (facing away: every corner to one point, so nothing of it is drawn)
+		back = 1.0;
 	}
 	VERTEX = (inverse(MODEL_MATRIX) * vec4(p, 0.0, 1.0)).xy;
 }
@@ -39,12 +42,15 @@ void fragment() {
 		COLOR = vec4(c.rgb, c.a * t.r);
 	} else if (pic > 14.5 || (pic > 11.5 && pic < 13.5)) {  // a picture with a shape of its own
 		COLOR = vec4(mix(mix(vec3(0.978, 0.973, 0.957), c.rgb, 0.3 + t.g * 0.6), vec3(0.15, 0.15, 0.19), t.r * 0.92), c.a * smoothstep(0.35, 0.65, t.b));
+	} else if (shade > 2.5) {  // (a sign: solid paint)
+		COLOR = vec4(mix(c.rgb, vec3(0.978, 0.973, 0.957), (1.0 - t.g) * 0.1), c.a);
 	} else {
 		float one = smoothstep(-0.13, 0.13, l.r - 1.14 + shade * 0.95);
 		float two = smoothstep(-0.13, 0.13, l.g - 1.14 + (shade - 0.5) * 1.1);
 		vec3 col = mix(vec3(0.978, 0.973, 0.957), c.rgb, clamp(0.28 + t.g * 0.5 + shade * 0.3, 0.0, 1.0));
 		COLOR = vec4(mix(col, vec3(0.15, 0.15, 0.19), max(t.r * 0.92, max(one, two) * 0.78)), c.a);
 	}
+	COLOR.a *= step(back, 0.0001);  // (seen edge-on, a face can have only some of its corners away: it was a long thin splinter)
 }
 """
 
@@ -64,6 +70,7 @@ var v := PackedVector2Array()
 var c := PackedColorArray()
 var uv := PackedVector2Array()
 var cu := PackedFloat32Array()
+var bold := false  # what is drawn now is a sign: in solid paint, as strong as the car
 var o: Vector2  # the ground under it: the heights at its lot's corners, smoothed across
 var ux: Vector2
 var uy: Vector2
@@ -112,7 +119,7 @@ func _corner(p: Vector2, h: float, t: Vector2, pic: int, col: Color, sh: float, 
 	uv.append(t)
 	cu.append(h + ground(p))
 	cu.append(pic)
-	cu.append(sh)
+	cu.append(3.0 if bold else sh)
 	cu.append(side)
 
 
@@ -632,6 +639,14 @@ func tyres(p: Vector2, rad: float, h: float) -> void:
 	disc(p, rad * 0.52, h + 0.2, Color(0.18, 0.18, 0.22))
 	trace(ring(p, rad * 0.52, 14), [h + 0.3], 1.3)
 	trace(ring(p, rad * 0.78, 14), [h + 0.3], 0.9)
+
+
+## One tyre of a stack, from h0 to h1.
+func tyre(p: Vector2, rad: float, h0: float, h1: float) -> void:
+	drum(p + Vector2(r.randf_range(-1.0, 1.0), r.randf_range(-1.0, 1.0)), rad, h0, h1, Color(0.4, 0.4, 0.46), Color(0.5, 0.5, 0.55), -away, 1.6)
+	disc(p, rad * 0.52, h1 + 0.2, Color(0.18, 0.18, 0.22))
+	trace(ring(p, rad * 0.52, 14), [h1 + 0.3], 1.3)
+	trace(ring(p, rad * 0.78, 14), [h1 + 0.3], 0.9)
 
 
 ## A traffic cone that looks right from straight above too.

@@ -200,6 +200,11 @@ func clip_check(nose: Array, tails: Array, body: Array, l: float, drifting: bool
 	for d in dots:
 		if absf(l - float(d["len"])) > 500.0:
 			continue
+		var stacks := _stacks(d)
+		for k in stacks.size():
+			if not d["off"].has(k) and g.roadside.tyres(stacks[k], float(d["len"]) + 900.0):
+				d["off"][k] = true  # (sent flying: not drawn here any more)
+				(d["node"] as Node2D).queue_redraw()
 		if int(d["cone_res"]) < 0:
 			var cp: Vector2 = d["p"]
 			var near := INF
@@ -474,6 +479,23 @@ func _draw_dots(c: Node2D) -> void:
 		g.scrib._wobble_line(c, p + Vector2(18, -18), p + Vector2(-18, 18), RED, 3.2, r)
 
 
+## Where the tyre stacks behind a box stand (worked out once for each box it has had).
+func _stacks(d: Dictionary) -> PackedVector2Array:
+	var edge: PackedVector2Array = d.get("edge", PackedVector2Array())
+	if d.get("stacks_for", -1) != edge.size():
+		var inner: PackedVector2Array = d.get("inner", PackedVector2Array())
+		var out := PackedVector2Array()
+		for k in range(2, edge.size() - 2, maxi(3, edge.size() / 3)):
+			var back := edge[k] + (edge[k] - inner[k]).normalized() * 22.0
+			var along := (edge[mini(k + 1, edge.size() - 1)] - edge[k]).normalized()
+			for j in 2:
+				out.append(back + along * (j * 17.0 - 8.0))
+		d["stacks"] = out
+		d["stacks_for"] = edge.size()
+		d["off"] = {}
+	return d["stacks"]
+
+
 ## One clip set, in its own node: a cone on a painted apex cross at the inside (two pencil rings show how
 ## close to get) and a painted box along the outside edge for the tail.
 func _draw_dot(c: Node2D, d: Dictionary) -> void:
@@ -496,13 +518,11 @@ func _draw_dot(c: Node2D, d: Dictionary) -> void:
 		g.scrib._wobble_line(c, edge[edge.size() - 1], inner[inner.size() - 1], Color(pen, 0.55), 1.4, r)
 		for k in range(1, edge.size() - 1, 2):  # hatching; darker once a tail has swept through
 			g.scrib._wobble_line(c, edge[k], inner[mini(k + 1, inner.size() - 1)], Color(pen, 0.5 if swept else 0.25), 1.2, r)
-		for k in range(2, edge.size() - 2, maxi(3, edge.size() / 3)):  # tyre stacks behind the box
-			var back := edge[k] + (edge[k] - inner[k]).normalized() * 22.0
-			var along := (edge[mini(k + 1, edge.size() - 1)] - edge[k]).normalized()
-			for j in 2:
-				var tc := back + along * (j * 17.0 - 8.0)
-				c.draw_arc(tc, 8.5, 0.0, TAU, 14, Color(pen, 0.7), 1.8)
-				c.draw_arc(tc, 3.5, 0.0, TAU, 10, Color(pen, 0.45), 1.2)
+		var stacks := _stacks(d)
+		for k in stacks.size():
+			if not d["off"].has(k):
+				c.draw_arc(stacks[k], 8.5, 0.0, TAU, 14, Color(pen, 0.7), 1.8)
+				c.draw_arc(stacks[k], 3.5, 0.0, TAU, 10, Color(pen, 0.45), 1.2)
 	if not d.get("cone", true):
 		return
 	# the cone's two pencil rings: inside the small one is PERFECT, inside the big one a CLIP

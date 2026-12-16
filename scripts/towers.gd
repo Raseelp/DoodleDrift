@@ -9,14 +9,24 @@ extends Node
 
 const Ink = preload("res://scripts/ink.gd")
 const Kit2 = preload("res://scripts/street_kit2.gd")
+const Kit = preload("res://scripts/street_kit.gd")
+const CROWNS := 10
+const PAPER_ := Color(0.98, 0.97, 0.94)
 const LOWEST := 130.0  # with less room than this it is painted like the others instead
-const WASH := [Color(0.6, 0.76, 0.88), Color(0.9, 0.76, 0.5), Color(0.68, 0.8, 0.66), Color(0.9, 0.66, 0.54), Color(0.72, 0.72, 0.82), Color(0.62, 0.8, 0.8)]
+const WASH := [Color(0.6, 0.76, 0.88), Color(0.9, 0.76, 0.5), Color(0.68, 0.8, 0.66), Color(0.9, 0.66, 0.54), Color(0.72, 0.72, 0.82), Color(0.62, 0.8, 0.8), Color(0.92, 0.88, 0.78), Color(0.84, 0.7, 0.72), Color(0.76, 0.8, 0.84)]
 const SEATS := [Color(0.9, 0.42, 0.34), Color(0.4, 0.6, 0.86), Color(0.94, 0.74, 0.3), Color(0.45, 0.72, 0.5)]
 const CARS := [Color(0.85, 0.3, 0.25), Color(0.4, 0.58, 0.82), Color(0.94, 0.78, 0.35), Color(0.92, 0.92, 0.9), Color(0.6, 0.64, 0.68)]
 const ROOF_TINT := Color(0.88, 0.86, 0.8)
 
 var g: Node  # drift.gd
 var layer: Node2D
+var near: Array = []  # of a place to roam: those about the car
+var tick := 0
+var cap := INF  # no higher than this, whatever the road allows (the city)
+var bags := {}  # (_next)
+var last_of := {}
+var pads := 0
+var fades := true  # one that hides the car fades (the city opens a hole in it instead: city_map.gd)
 var mat: ShaderMaterial  # ink and brush (ink.gd)
 var all: Array = []  # {node, foot, at, r, h, end_len, a}, the furthest up the screen first
 
@@ -59,7 +69,9 @@ func room(foot: PackedVector2Array, road_from: int, road_to: int) -> float:
 
 ## A new standing thing on the ground `foot` (four corners), up to `h` high, put in its place among the others:
 ## further up the screen is further away, and those are drawn first.
-func _new(foot: PackedVector2Array, h: float, end_len: float) -> Dictionary:
+func _new(foot: PackedVector2Array, h: float, end_len: float, solid := true) -> Dictionary:
+	if solid:
+		g.roadside.add(foot, h, end_len)  # (the car can't drive through it)
 	var node := Node2D.new()
 	var mid: Vector2 = (foot[0] + foot[2]) * 0.5
 	var tw := {"node": node, "foot": foot, "at": mid, "r": mid.distance_to(foot[0]), "end_len": end_len, "a": 1.0, "h": h}
@@ -95,36 +107,117 @@ func build(f: Dictionary, i: int, end_len: float, landmark: bool, r: RandomNumbe
 	var d: float = f["d"]
 	var foot := _rect(f, 2.0, 2.0, w - 2.0, d - 2.0)
 	var want := r.randf_range(470.0, 600.0) if landmark else r.randf_range(270.0, 430.0)
-	var total := minf(want, room(foot, i - 130, i + 130) - 15.0)
+	var total := minf(want, minf(cap, room(foot, i - 130, i + 130) - 15.0))
 	if total < LOWEST:
 		return false
 	var tw := _new(foot, total, end_len)
 	var pen := Ink.new(g.depth, f, r)
-	var tint: Color = WASH[r.randi() % WASH.size()]
-	var pic: int = [Ink.WINDOWS, Ink.WINDOWS, Ink.GLASS, Ink.FINS][r.randi() % 4]
-	var stages: Array = []  # [inset, from, to]
-	var podium := r.randf_range(28.0, 36.0)
-	stages.append([0.0, 0.0, podium])
-	var inset := minf(w, d) * r.randf_range(0.08, 0.13)
-	if total > 330.0 and r.randf() < 0.75:  # stepped in once or twice on the way up
-		var cut := total * r.randf_range(0.55, 0.72)
-		stages.append([inset, podium, cut])
-		stages.append([inset + minf(w, d) * r.randf_range(0.08, 0.12), cut, total])
-	else:
-		stages.append([inset, podium, total])
-	for s in stages.size():
-		var st: Array = stages[s]
-		var q := _rect(f, 2.0 + st[0], 2.0 + st[0], w - 2.0 - st[0], d - 2.0 - st[0])
+	var tint: Color = WASH[_next("tint", WASH.size(), r)]
+	var pic: int = [Ink.WINDOWS, Ink.GLASS, Ink.FINS][_next("pic", 3, r)]
+	var podium := r.randf_range(26.0, 40.0)
+	var least := minf(w, d)
+	var inset := least * r.randf_range(0.08, 0.13)
+	var parts: Array = []  # [outline, from, to]: its body, in the order it is drawn
+	var roof := PackedVector2Array()  # four corners on top of it, for what stands there
+	var base := _rect(f, 2.0 + inset, 2.0 + inset, w - 2.0 - inset, d - 2.0 - inset)
+	var mid := (base[0] + base[2]) * 0.5
+	var u: Vector2 = f["u"]
+	var v: Vector2 = f["n"]
+	var hx := w * 0.5 - 2.0 - inset
+	var hy := d * 0.5 - 2.0 - inset
+	match _next("shape", 7, r):
+		0:  # straight up
+			parts.append([base, podium, total])
+			roof = base
+		1:  # stepped in on the way up
+			var from := podium
+			var steps := 2 if total < 300.0 else 3
+			for s in steps:
+				var k := 1.0 - 0.17 * s
+				var to := total if s == steps - 1 else lerpf(podium, total, [0.5, 0.8][s] if steps == 3 else 0.66)
+				roof = _obox(mid, u, v, hx * k, hy * k)
+				parts.append([roof, from, to])
+				from = to
+		2:  # its corners cut off
+			var c := minf(hx, hy) * 0.42
+			var q := PackedVector2Array()
+			for e: Array in [[-1, -1, 0], [1, -1, 1], [1, 1, 0], [-1, 1, 1]]:
+				var one: Vector2 = mid + u * (hx * e[0]) + v * (hy - c) * e[1]
+				var two: Vector2 = mid + u * (hx - c) * e[0] + v * (hy * e[1])
+				q.append_array([one, two] if e[2] == 0 else [two, one])
+			parts.append([q, podium, total])
+			roof = _obox(mid, u, v, hx - c * 0.5, hy - c * 0.5)
+		3:  # two slabs, one lower than the other
+			var long := hx > hy
+			var a := _obox(mid + (u * hx if long else v * hy) * 0.54, u, v, hx * (0.44 if long else 1.0), hy * (1.0 if long else 0.44))
+			var b := _obox(mid - (u * hx if long else v * hy) * 0.54, u, v, hx * (0.44 if long else 1.0), hy * (1.0 if long else 0.44))
+			if ((a[0] + a[2]) - (b[0] + b[2])).dot(Ink.away) < 0.0:
+				var swap := a
+				a = b
+				b = swap
+			parts.append([a, podium, total])
+			parts.append([b, podium, lerpf(podium, total, r.randf_range(0.62, 0.8))])
+			roof = a
+		4:  # round
+			var q := PackedVector2Array()
+			for k in 16:
+				q.append(mid + u * cos(TAU * k / 16.0) * hx + v * sin(TAU * k / 16.0) * hy)
+			parts.append([q, podium, total])
+			roof = _obox(mid, u, v, hx * 0.66, hy * 0.66)
+		5:  # a tower on one end of a long low house
+			var low := lerpf(podium, total, r.randf_range(0.28, 0.42))
+			parts.append([base, podium, low])
+			var e := -0.36 if r.randf() < 0.5 else 0.36
+			roof = _obox(mid + (u * hx if hx > hy else v * hy) * e, u, v, hx * (0.6 if hx > hy else 0.86), hy * (0.86 if hx > hy else 0.6))
+			parts.append([roof, low, total])
+		_:  # an L, its court open to the back
+			var q := PackedVector2Array([mid - u * hx - v * hy, mid + u * hx - v * hy, mid + u * hx + v * hy * 0.1, mid + u * hx * 0.1 + v * hy * 0.1, mid + u * hx * 0.1 + v * hy, mid - u * hx + v * hy])
+			parts.append([q, podium, total])
+			roof = _obox(mid - u * hx * 0.45 - v * hy * 0.45, u, v, hx * 0.5, hy * 0.5)
+	var crown := _next("crown", CROWNS, r)
+	later.call(func() -> void: pen.box(foot, 0.0, podium, Ink.SHOPS, Color(0.93, 0.82, 0.62), ROOF_TINT, 4.2))
+	for s in parts.size():
+		var part: Array = parts[s]
 		later.call(func() -> void:
-			pen.box(q, st[1], st[2], Ink.SHOPS if s == 0 else pic, Color(0.93, 0.82, 0.62) if s == 0 else tint, ROOF_TINT, 4.2)
-			if s == stages.size() - 1:
-				_crown(pen, q, total, r)
+			if (part[0] as PackedVector2Array).size() == 4:
+				pen.box(part[0], part[1], part[2], pic, tint, ROOF_TINT, 4.2)
+			else:
+				pen.prism(part[0], part[1], part[2], pic, tint, ROOF_TINT, 4.0)
+			if s == 0 and parts.size() > 1 and float(part[2]) == total:  # (the higher of two: the lower stands before it)
+				_crown(pen, roof, total, r, crown)
+			if s == parts.size() - 1:
+				if float(part[2]) == total:
+					_crown(pen, roof, total, r, crown)
 				_finish(tw, pen))
 	return true
 
 
+## The next of `n` kinds, each coming up once before any comes again, and never twice running: a street of towers
+## where three in a row have the same roof looks stamped.
+func _next(what: String, n: int, r: RandomNumberGenerator) -> int:
+	var bag: Array = bags.get(what, [])
+	if bag.is_empty():
+		for k in n:
+			bag.append(k)
+		for k in range(n - 1, 0, -1):
+			var j := r.randi() % (k + 1)
+			var t: int = bag[k]
+			bag[k] = bag[j]
+			bag[j] = t
+		if n > 1 and bag[-1] == int(last_of.get(what, -1)):
+			bag.push_front(bag.pop_back())
+	var got: int = bag.pop_back()
+	if what == "crown" and got == 0:  # (somewhere to land: one tower in some thirty)
+		pads += 1
+		if pads % 3 != 1:
+			got = 2
+	last_of[what] = got
+	bags[what] = bag
+	return got
+
+
 ## What stands on a tower's roof.
-func _crown(pen: Ink, c: PackedVector2Array, h: float, r: RandomNumberGenerator) -> void:
+func _crown(pen: Ink, c: PackedVector2Array, h: float, r: RandomNumberGenerator, kind: int) -> void:
 	var mid := (c[0] + c[2]) * 0.5
 	var u := (c[1] - c[0]).normalized()
 	var v := (c[3] - c[0]).normalized()
@@ -132,7 +225,7 @@ func _crown(pen: Ink, c: PackedVector2Array, h: float, r: RandomNumberGenerator)
 	var across := Vector2.RIGHT.rotated(g.YAW)
 	for k in 4:  # the parapet, a lighter line inside
 		pen.line(c[k].lerp(mid, 0.1), c[(k + 1) % 4].lerp(mid, 0.1), h, h, 1.6)
-	match r.randi() % 3:
+	match kind:
 		0:  # somewhere to land a helicopter
 			var rr := half * 0.62
 			pen.trace(Ink.ring(mid, rr, 22, 0.3, TAU + 0.45), [h], 3.0)
@@ -143,6 +236,41 @@ func _crown(pen: Ink, c: PackedVector2Array, h: float, r: RandomNumberGenerator)
 			pen.upright(mid, h, h + 75.0, 5.0, across)
 			pen.upright(mid, h + 60.0, h + 108.0, 2.6, across)
 			pen.upright(mid, h + 98.0, h + 112.0, 8.0, across, Ink.NO_SIDE, Color(0.85, 0.18, 0.14))
+		3:  # a garden
+			pen.cover(_obox(mid, u, v, half * 0.68, half * 0.6), h + 1.0, Color(0.6, 0.76, 0.46), 1.6)
+			for k in 5:
+				var at := mid + u * half * (-0.5 + 0.25 * k) + v * half * (0.3 if k % 2 == 0 else -0.28)
+				pen.disc(at, half * 0.17, h + 9.0, Kit.LEAVES[k % 4])
+				pen.trace(Ink.ring(at, half * 0.17, 9), [h + 9.0], 1.5)
+		4:  # one storey more, set back, with a terrace round it
+			pen.box(_obox(mid, u, v, half * 0.62, half * 0.5), h, h + 24.0, Ink.SHOPS, Color(0.95, 0.9, 0.8), ROOF_TINT, 2.8)
+			pen.small_box(_obox(mid + u * half * 0.2, u, v, half * 0.16, half * 0.14), h + 24.0, h + 33.0, Ink.PLAIN, Color(0.75, 0.75, 0.73), ROOF_TINT, 1.8)
+		5:  # a pointed roof
+			pen.pitched(_obox(mid, u, v, half * 0.8, half * 0.8), h, half * 0.75, [Color(0.5, 0.68, 0.62), Color(0.78, 0.5, 0.4), Color(0.5, 0.6, 0.72)][r.randi() % 3], 1.0, ROOF_TINT, 2.6)
+		6:  # a sign on a frame, facing the street
+			var a := mid - across * half * 0.62
+			var b := mid + across * half * 0.62
+			for q: Vector2 in [a, mid, b]:
+				pen.upright(q, h, h + 14.0, 2.4, across)
+			var face: Color = [Color(0.86, 0.36, 0.3), Color(0.32, 0.52, 0.76), Color(0.94, 0.74, 0.32)][r.randi() % 3]
+			pen.small_box(PackedVector2Array([a, b, b + _down() * 4.0, a + _down() * 4.0]), h + 12.0, h + 40.0, Ink.PLAIN, face, face, 2.4)
+			for e: float in [-0.3, 0.0, 0.3]:
+				pen.disc(mid + across * half * e + _down() * 5.0, 1.0, h + 26.0, PAPER_)
+				pen.level(mid + across * half * (e - 0.1) + _down() * 5.0, mid + across * half * (e + 0.1) + _down() * 5.0, h + 26.0, 4.0, Ink.NO_SIDE, PAPER_)
+		7:  # a dome
+			for k in 4:
+				pen.drum(mid, half * 0.62 * cos(k * 0.36), h + half * 0.6 * sin(k * 0.36), h + half * 0.6 * sin((k + 1) * 0.36), Color(0.62, 0.76, 0.74), Color(0.7, 0.82, 0.8), _down(), 1.6)
+			pen.upright(mid, h + half * 0.55, h + half * 0.55 + 22.0, 2.2, across)
+		8:  # rows of solar panels
+			for e: float in [-0.5, 0.0, 0.5]:
+				pen.small_box(_obox(mid + v * half * e, u, v, half * 0.7, half * 0.15), h + 2.0, h + 7.0, Ink.PLAIN, Color(0.36, 0.46, 0.66), Color(0.4, 0.5, 0.72), 1.8)
+				for k in 4:
+					pen.level(mid + v * half * (e - 0.14) + u * half * (-0.42 + 0.28 * k), mid + v * half * (e + 0.14) + u * half * (-0.42 + 0.28 * k), h + 7.5, 1.2)
+		9:  # two water tanks and a row of fans
+			for e: float in [-0.4, 0.4]:
+				pen.drum(mid + u * half * e - v * half * 0.25, half * 0.24, h + 3.0, h + 22.0, Color(0.76, 0.56, 0.42), Color(0.84, 0.68, 0.54), _down(), 2.2)
+			for k in 4:
+				pen.small_box(_obox(mid + u * half * (-0.54 + 0.36 * k) + v * half * 0.42, u, v, half * 0.13, half * 0.13), h, h + 7.0, Ink.PLAIN, Color(0.8, 0.84, 0.86), ROOF_TINT, 1.5)
 		_:  # the plant room and a tank beside it
 			pen.box(_obox(mid - u * half * 0.15, u, v, half * 0.4, half * 0.3), h, h + 16.0, Ink.PLAIN, Color(0.75, 0.75, 0.73), ROOF_TINT, 2.6)
 			pen.drum(mid + u * half * 0.55 + v * half * 0.4, half * 0.16, h, h + 12.0, Color(0.8, 0.6, 0.45), ROOF_TINT, _down(), 2.0)
@@ -481,7 +609,18 @@ func update(delta: float) -> void:
 	if float(g.inks.guide.get("t", -1.0)) >= 0.0:  # and a teaching note while it is there to be read
 		for x: float in [0.0, 180.0, 360.0, 540.0]:
 			clear.append(Vector2(g.inks.guide["p"]) + Vector2(x, 10.0))
-	for tw in all:
+	var look := all
+	if g.roams:  # (a whole city: now and then, which are anywhere near; only those are looked at)
+		tick += 1
+		if tick % 4 != 1:
+			return  # (what comes into sight is well outside it yet)
+		if tick % 12 == 1:
+			var was := near
+			near = all.filter(func(tw: Dictionary) -> bool: return (tw["at"] as Vector2).distance_to(g.pos) < 1500.0 + float(tw["r"]))
+			for tw: Dictionary in was:
+				tw["node"].visible = false
+		look = near
+	for tw in look:
 		var node: Node2D = tw["node"]
 		if float(tw["end_len"]) < behind:
 			node.queue_free()
@@ -494,11 +633,12 @@ func update(delta: float) -> void:
 		# does it hide any of those?
 		var hidden := false
 		var foot: PackedVector2Array = tw["foot"]
-		for p: Vector2 in (clear if float(tw["h"]) > 45.0 else []):  # (anything lower hides next to nothing)
+		for p: Vector2 in (clear if fades and float(tw["h"]) > 45.0 else []):  # (anything lower hides next to nothing)
 			for q in 4:
 				var hit: Variant = Geometry2D.segment_intersects_segment(eye, p, foot[q], foot[(q + 1) % 4])
 				if hit != null and depth.eye_d * depth.pitch.y * (hit as Vector2).distance_to(p) / maxf(1.0, eye.distance_to(p)) < float(tw["h"]):
 					hidden = true
 		tw["a"] = move_toward(float(tw["a"]), 0.25 if hidden else 1.0, delta * 2.5)
 		node.modulate.a = tw["a"]
-	all = keep
+	if not g.roams:
+		all = keep

@@ -7,7 +7,7 @@ extends RefCounted
 ## Saved in drift.cfg: [garage] owned, parked; the confetti in [total] coins; the driven car in [dev] car.
 
 const Vehicles = preload("res://scripts/vehicles.gd")
-const SPOTS := [1, 2, 5, 8, 0, 3]  # which of the meet's parking spots (start_page.gd _build_meet) hold your garage (the rest are the meet's own cars)
+const SPOTS := [1, 2, 5, 8, 0, 3, 4, 10]  # which of the meet's parking spots (start_page.gd _build_meet) hold your garage (the rest are the meet's own cars)
 const PAPER := Color(0.985, 0.978, 0.955)
 const Showroom = preload("res://scripts/showroom.gd")
 

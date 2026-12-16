@@ -17,6 +17,7 @@ const HomeMenu = preload("res://scripts/home_menu.gd")
 const BEAM = preload("res://art/ink/beam.png")
 const Brush = preload("res://scripts/brush.gd")
 const Ink = preload("res://scripts/ink.gd")
+const Roadside = preload("res://scripts/roadside.gd")
 const Kit = preload("res://scripts/street_kit.gd")
 const CAR_TINTS := [Color(0.9, 0.42, 0.34), Color(0.46, 0.66, 0.86), Color(0.95, 0.78, 0.36), Color(0.94, 0.93, 0.88), Color(0.52, 0.72, 0.54), Color(0.7, 0.58, 0.8), Color(0.64, 0.68, 0.74), Color(0.94, 0.62, 0.36)]
 const PENCIL := Color(0.19, 0.19, 0.24, 0.88)
@@ -63,6 +64,7 @@ var hint: Node2D  # the "hold" handwriting
 var panel: Node2D  # the settings
 var sky: Node2D  # the drone, above everything
 var hint_t := 0.0
+var gone_t := 0.0  # how long since the run began
 var mode := "home"  # home (the pit), maps, modes, fly (the camera on its way between them), settings, look (a garage car's note), swap (cars changing places), exit, gone
 var menu: HomeMenu  # the maps and the ways to play them, further up the sheet (home_menu.gd)
 var settings_from := "home"  # where the settings go back to
@@ -518,31 +520,6 @@ static func avoid_path(pts: PackedVector2Array, obst: Array, keep_start: int, ke
 	return p
 
 
-## Early in the run, while the car is still among the meet's cars: if it's about to run into one, it's eased
-## aside, its line bending round it, rather than driving over it (a soft push, never a jump).
-func steer_clear(delta: float) -> void:
-	var near: Array = garage.obstacles()
-	var me: Vector2 = g.pos
-	var push := Vector2.ZERO
-	for o in near:
-		var c: Vector2 = o[0]
-		var need: float = float(o[1]) + 22.0
-		var dv := me - c
-		var l := dv.length()
-		if l < need and l > 0.01:
-			push += dv / l * (need - l)
-	if push == Vector2.ZERO:
-		return
-	var k := minf(1.0, delta * 10.0)
-	g.pos += push * k
-	var away := push.normalized()
-	var along := Vector2.from_angle(g.vdir)
-	if along.dot(away) < 0.0:  # heading into it: the travel bends round, a little each frame
-		var tangent := along - away * along.dot(away)
-		if tangent.length() > 0.01:
-			g.vdir = lerp_angle(g.vdir, tangent.angle(), minf(1.0, delta * 4.0))
-
-
 ## Whether the player can take over: the car has turned out of the donuts and is pointing at the road.
 func can_take_over(line: Vector2) -> bool:
 	if driver.s < 40.0 or driver.at(driver.s).distance_to(line) > 200.0:
@@ -552,9 +529,13 @@ func can_take_over(line: Vector2) -> bool:
 
 ## After the run has started: the drone that was filming flies back to the pit and hovers there.
 func after(delta: float) -> void:
+	if gone_t < 0.8:
+		gone_t += delta
+		if gone_t >= 0.8:
+			garage.showroom.dispose()  # (the close look's 3D, let go for the run: not in the very frame the road becomes yours)
 	garage.parking_step(delta)
-	if in_lot(g.pos):
-		steer_clear(delta)
+	if g.state == "play" and in_lot(g.pos):
+		_pit_hits(delta)
 	var home := frame * (pad + Vector2(90, -110))
 	if drone.distance_to(home) < 0.5:
 		return
@@ -652,7 +633,6 @@ func leave() -> void:
 	_set_coins()
 	menu.gone()
 	panel.hide()
-	garage.showroom.dispose()  # (the close look's 3D, let go for the run)
 	panel.queue_redraw()
 	hint.queue_redraw()
 	crowd.queue_redraw()
@@ -685,9 +665,25 @@ func _place_car(delta: float) -> void:
 			else:
 				_mark(k, wh[k], sliding if k < 2 else (g.slip > 0.3 and g.speed > 30.0))
 		trick_marks.queue_redraw()
+	g.fx.haze = g.HAZE.get(g.car_fx, 1.0)
 	g.fx.emit(delta, [wh[0], wh[1]], g.vdir, 230.0 if burn else g.speed, g.slip, 330.0, sliding, false)
 	if g.car_fx == "wind":
-		g.wind.emit(delta, g.vdir, 230.0 if burn else g.speed, g.slip, 330.0, [wh[0], wh[1]])
+		g.wind.emit(delta, g.vdir, 230.0 if burn else g.speed, g.slip, 330.0, g._pipes())
+	elif g.car_fx == "smoke" or g.car_fx == "forge":
+		g.smoke.forge = g.car_fx == "forge"
+		g.smoke.emit(delta, g.vdir, 230.0 if burn else g.speed, g.slip, 330.0, g._pipes())
+	elif g.car_fx == "leaves":
+		g.leaves.emit(delta, g.vdir, 230.0 if burn else g.speed, g.slip, 330.0, g._pipes())
+	elif g.car_fx == "wake":
+		g.wake.emit(delta, g.vdir, 230.0 if burn else g.speed, g.slip, 330.0, g._pipes())
+	elif g.car_fx == "tear":
+		g.tear.emit(delta, g.vdir, 230.0 if burn else g.speed, g.slip, 330.0, g._pipes())
+	elif g.car_fx == "mud":
+		g.mud.emit(delta, g.vdir, 230.0 if burn else g.speed, g.slip, 330.0, [wh[0], wh[1]])
+	elif g.car_fx == "slick":
+		g.slick.emit(delta, g.vdir, 230.0 if burn else g.speed, g.slip, 330.0, [wh[0], wh[1]])
+	elif g.car_fx == "dust":
+		g.dust.emit(delta, g.vdir, 230.0 if burn else g.speed, g.slip, 330.0, g._pipes())
 	for p in people:
 		var want: float = (g.pos - p["p"]).angle()
 		p["look"] = p["look"] + wrapf(want - p["look"], -PI, PI) * (1.0 - exp(-delta * p["rate"]))
@@ -1118,7 +1114,7 @@ func _build_meet() -> void:
 	var y0 := t + 330.0  # the cars down each side
 	var y1 := b - 440.0
 	var side := func(k: int) -> float: return lerpf(y0, y1, k / 3.0)
-	# (the garage's own cars take spots 1, 2, 5, 8, 0 and 3: garage.gd SPOTS)
+	# (the garage's own cars take spots 1, 2, 5, 8, 0, 3, 4 and 10: garage.gd SPOTS)
 	var spots := [
 		[-sx, side.call(0), 0.3, {"hood": true}], [-146, t + 206, 1.42, {}], [146, t + 206, 1.74, {}], [sx, side.call(0), PI - 0.32, {"hood": true}],
 		[-sx, side.call(1), 0.22, {"lights": true}], [sx, side.call(1), PI - 0.2, {"doors": true}],
@@ -1192,7 +1188,7 @@ func _person(p: Vector2, kind: String, rng: RandomNumberGenerator) -> void:
 	var look := kind
 	if kind in ["hands", "hood"]:
 		look = DOODLE_KINDS[rng.randi() % DOODLE_KINDS.size()]
-	people.append({"p": frame * p, "at": p, "ang": a, "look": a, "kind": kind, "rate": rng.randf_range(2.0, 4.5),
+	people.append({"p": frame * p, "at": p, "ang": a, "look": a, "kind": kind, "len": 0.0, "rate": rng.randf_range(2.0, 4.5),
 		"segs": _segments(_doodle(look, rng))})
 
 
@@ -1655,14 +1651,17 @@ func _stand_meet() -> Node2D:
 	g.world.add_child(node)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
-	var ink := Ink.new(g.depth, {}, rng)
+	var ink := Ink.new(g.depth, {}, RandomNumberGenerator.new())
 	ink.level_at(0.0)
 	var yaw := frame.get_rotation()
 	var right := frame.x
 	var t := MEET_TOP + low
 	var sx := half.x - 62.0
 	var all: Array = []  # [how far down the sheet, how to draw it]: the furthest away first, so that what is nearer stands in front
-	var stand := func(y: float, fn: Callable) -> void: all.append([y, fn])
+	# (what it is for the car that runs into it, roadside.gd: the ground it takes, its height, and whether it is solid)
+	var stand := func(y: float, fn: Callable, foot := PackedVector2Array(), h := 0.0, solid := false) -> void: all.append([y, fn, foot, h, solid])
+	var ob := func(p: Vector2, ang: float, hx: float, hy: float) -> PackedVector2Array: return Ink._ob(frame * p, Vector2.from_angle(ang + yaw), hx, hy)
+	var thin := func(a: Vector2, b: Vector2, wide: float) -> PackedVector2Array: return Ink._ob(frame * ((a + b) * 0.5), (frame * b - frame * a).normalized(), a.distance_to(b) * 0.5, wide)
 	var trees: Array = []  # round the lot: a planted row that has grown up as trees do
 	# (each its own shape and green, its own size: some old and spreading, some young, one gone and replaced, a poplar or two)
 	var greens := [Color(0.42, 0.64, 0.34), Color(0.34, 0.56, 0.36), Color(0.5, 0.68, 0.32), Color(0.4, 0.62, 0.46), Color(0.3, 0.52, 0.34)]
@@ -1699,7 +1698,8 @@ func _stand_meet() -> Node2D:
 		while fy < lot.end.y + 50.0:
 			var a := Vector2(fx, fy)
 			var b := Vector2(fx, minf(fy + 80.0, lot.end.y + 50.0))
-			stand.call(a.y, func() -> void: ink.fence(frame * a, frame * b, 20.0, 40.0, 2))
+			for c: Array in Kit.cut(a, b, 40.0):
+				stand.call(c[0].y, func(q: Ink) -> void: q.fence(frame * c[0], frame * c[1], 20.0, 40.0, 2), thin.call(c[0], c[1], 1.5), 20.0)
 			fy += 80.0
 	row.call(Vector2(-half.x, lot.end.y + 54.0), Vector2(half.x, lot.end.y + 54.0), Vector2.DOWN)  # along the bottom
 	for e: float in [-1.0, 1.0]:  # either side of the way out: a hedge along the top of the lot, trees on the verge up the road
@@ -1716,15 +1716,18 @@ func _stand_meet() -> Node2D:
 		for i in run.size() - 1:
 			var a := run[i]
 			var b := run[i + 1]
-			stand.call(a.y, func() -> void: ink.hedge(frame * a, frame * b, 13.0, 9.0, Color(0.4, 0.6, 0.36)))
+			stand.call(a.y, func(q: Ink) -> void: q.hedge(frame * a, frame * b, 13.0, 9.0, Color(0.4, 0.6, 0.36)), thin.call(a, b, 6.5), 9.0)
 	for jb: Array in trees:
 		if String(jb[0]).ends_with("prop"):
-			stand.call((jb[1] as Vector2).y, func() -> void: ink.sprite(frame * (jb[1] as Vector2), 0.0, float(jb[2]), int(jb[3]), int(jb[4]), jb[5]))
-	var tyres := func(p: Vector2, rad: float, h: float) -> void: stand.call(p.y, func() -> void: ink.tyres(frame * p, rad, h))
-	var cone := func(p: Vector2, rad: float, h: float) -> void: stand.call(p.y, func() -> void: ink.round_cone(frame * p, rad, h))
-	var ob := func(p: Vector2, ang: float, hx: float, hy: float) -> PackedVector2Array: return Ink._ob(frame * p, Vector2.from_angle(ang + yaw), hx, hy)
+			all.append([(jb[1] as Vector2).y, ["prop", frame * (jb[1] as Vector2), jb[2], jb[3], jb[4], jb[5], "level"]])
+	var tyres := func(p: Vector2, rad: float, h: float) -> void:  # (one by one: hit, they all go their own ways)
+		var many := maxi(2, roundi(h / 9.5))
+		for k in many:
+			var lo := h * k / many
+			stand.call(p.y + k * 0.01, func(q: Ink) -> void: q.tyre(frame * p, rad, lo, lo + h / many), ob.call(p, 0.0, rad, rad), lo + h / many)
+	var cone := func(p: Vector2, rad: float, h: float) -> void: stand.call(p.y, func(q: Ink) -> void: q.round_cone(frame * p, rad, h), ob.call(p, 0.0, rad, rad), h)
 	var crate := func(p: Vector2, ang: float, hx: float, hy: float, h0: float, h1: float, tint: Color, roof: Color, w: float) -> void:
-		stand.call(p.y + h0 * 0.1, func() -> void: ink.small_box(ob.call(p, ang, hx, hy), h0, h1, Ink.PLAIN, tint, roof, w))
+		stand.call(p.y + h0 * 0.1, func(q: Ink) -> void: q.small_box(ob.call(p, ang, hx, hy), h0, h1, Ink.PLAIN, tint, roof, w), ob.call(p, ang, hx, hy), h1)
 	# the gate: tyres either side, cones leading out
 	for e: float in [-1.0, 1.0]:
 		tyres.call(Vector2(e * 96.0, MEET_TOP + 18.0), 13.0, 30.0)
@@ -1734,7 +1737,7 @@ func _stand_meet() -> Node2D:
 	cone.call(pad + lobe_at, 6.5, 16.0)
 	for i in cars.size():
 		if i not in Garage.SPOTS:  # (the garage's cars park there: garage.gd)
-			stand.call((cars[i]["at"] as Vector2).y, func() -> void: ink.show_car(cars[i]["p"], cars[i]["ang"], CAR_TINTS[i % CAR_TINTS.size()], cars[i]["opts"]))
+			stand.call((cars[i]["at"] as Vector2).y, func(q: Ink) -> void: q.show_car(cars[i]["p"], cars[i]["ang"], CAR_TINTS[i % CAR_TINTS.size()], cars[i]["opts"]), Ink._ob(cars[i]["p"], Vector2.from_angle(cars[i]["ang"]), 36.0, 14.0), 14.0, true)
 	# between the cars down each side
 	var gap := func(a: int, b: int) -> float: return lerpf((cars[a]["at"] as Vector2).y, (cars[b]["at"] as Vector2).y, 0.5)
 	var metal := Color(0.86, 0.36, 0.3)
@@ -1752,24 +1755,44 @@ func _stand_meet() -> Node2D:
 	crate.call(Vector2(sx - 14.0, y2 + 6.0), -0.15, 10.0, 9.0, 0.0, 10.0, wood, wood.lightened(0.18), 1.3)
 	crate.call(Vector2(sx + 14.0, y2 - 6.0), 0.5, 8.0, 7.0, 14.0, 24.0, Color(0.5, 0.68, 0.86), Color(0.6, 0.76, 0.9), 1.2)
 	crate.call(Vector2(sx + 2.0, gap.call(5, 6) + 16.0), 0.0, 8.0, 5.5, 0.0, 9.0, Color(0.4, 0.62, 0.84), Color(0.95, 0.95, 0.92), 1.3)  # the cooler, by the chairs
-	stand.call(van_at.y, func() -> void: ink.van(frame * van_at, 0.04 + yaw))
-	stand.call(tent_at.y, func() -> void:  # the tent with the parts for sale
+	stand.call(van_at.y, func(q: Ink) -> void: q.van(frame * van_at, 0.04 + yaw), ob.call(van_at, 0.04, 48.0, 22.0), 30.0, true)
+	stand.call(tent_at.y, func(pen: Ink) -> void:  # the tent with the parts for sale
 		var foot: PackedVector2Array = ob.call(tent_at, 0.0, 32.0, 27.0)
-		ink.small_box(ob.call(tent_at + Vector2(-30.0, 0.0), 0.0, 7.0, 24.0), 0.0, 12.0, Ink.PLAIN, Color(0.95, 0.93, 0.87), Color(0.97, 0.95, 0.9), 1.2)
+		pen.small_box(ob.call(tent_at + Vector2(-30.0, 0.0), 0.0, 7.0, 24.0), 0.0, 12.0, Ink.PLAIN, Color(0.95, 0.93, 0.87), Color(0.97, 0.95, 0.9), 1.2)
 		for q: Vector2 in foot:
-			ink.upright(q, 0.0, 34.0, 1.4, ink.across)
-		ink.pitched(foot, 34.0, 20.0, Color(0.9, 0.42, 0.36), 0.0, Color(0.97, 0.96, 0.92), 1.8, Ink.PLAIN))
+			pen.upright(q, 0.0, 34.0, 1.4, pen.across)
+		pen.pitched(foot, 34.0, 20.0, Color(0.9, 0.42, 0.36), 0.0, Color(0.97, 0.96, 0.92), 1.8, Ink.PLAIN), ob.call(tent_at, 0.0, 32.0, 27.0), 50.0, true)
 	for lp: Vector2 in lamps:
-		stand.call(lp.y, func() -> void: ink.lamp(frame * lp, right * -signf(lp.x), 96.0))
+		stand.call(lp.y, func(q: Ink) -> void: q.lamp(frame * lp, right * -signf(lp.x), 96.0), ob.call(lp, 0.0, 4.0, 4.0), 96.0)
 	var tp := _tripod()
-	stand.call(tp.y, func() -> void:
+	stand.call(tp.y, func(pen: Ink) -> void:
 		for k in 3:
-			ink.line(frame * (tp + Vector2.from_angle(0.6 + k * 2.1) * 9.0), frame * tp, 0.0, 14.0, 1.0)
-		ink.small_box(ob.call(tp, 0.0, 3.4, 2.6), 14.0, 18.0, Ink.PLAIN, Color(0.3, 0.3, 0.36), Color(0.4, 0.4, 0.46), 1.1))
-	stand.call((unframe * Vector2(0.0, -GATE_S)).y, func() -> void: _gate(ink))
+			pen.line(frame * (tp + Vector2.from_angle(0.6 + k * 2.1) * 9.0), frame * tp, 0.0, 14.0, 1.0)
+		pen.small_box(ob.call(tp, 0.0, 3.4, 2.6), 14.0, 18.0, Ink.PLAIN, Color(0.3, 0.3, 0.36), Color(0.4, 0.4, 0.46), 1.1), ob.call(tp, 0.0, 6.0, 6.0), 18.0)
+	stand.call((unframe * Vector2(0.0, -GATE_S)).y, func(q: Ink) -> void: _gate(q))
 	all.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+	var tw := {"node": node}
+	var hung: Array = []  # (the two posts the bulbs hang from)
 	for e: Array in all:
-		(e[1] as Callable).call()
+		var from := ink.v.size()
+		var sd := rng.randi()
+		ink.r.seed = sd
+		var jb: Array = e[1] if e[1] is Array else ["stand", e[2], e[3], e[1], "level"]
+		Roadside.draw_one(ink, jb)
+		if e[1] is Array:
+			g.roadside.add(PackedVector2Array(), 0.0, 0.0, jb, tw, from, ink.v.size(), sd)
+		elif not (e[2] as PackedVector2Array).is_empty():
+			var more := {"solid": e[4]}
+			if float(e[3]) == 96.0 and float(e[0]) == lamps[2].y:
+				more["also"] = []
+				more["then"] = _bulbs_down
+				hung.append(more)
+			g.roadside.add(e[2], e[3], 0.0, jb, tw, from, ink.v.size(), sd, more)
+	for e: float in [-1.0, 1.0]:  # (the gate's two towers)
+		g.roadside.add(Ink._ob(Vector2(e * GATE_W, -GATE_S), Vector2.RIGHT, 13.0, 13.0), 200.0, 0.0)
+	ink.r.seed = 5
+	ink.level_at(0.0)
+	var from := ink.v.size()
 	# a string of bulbs from lamp to lamp, above the cars at the bottom
 	var l0: Vector2 = lamps[2]
 	var l1: Vector2 = lamps[3]
@@ -1786,8 +1809,42 @@ func _stand_meet() -> Node2D:
 			ink.disc(frame * p, 2.8, h - 1.5, [Color(1.0, 0.85, 0.4), Color(0.96, 0.5, 0.4), Color(0.55, 0.78, 0.95)][(k / 2) % 3])
 		last = p
 		lh = h
+	for m: Dictionary in hung:
+		(m["also"] as Array).append([from, ink.v.size()])
 	ink.build(node, g.towers.mat)
+	tw["ready"] = true
 	return node
+
+
+func _bulbs_down() -> void:
+	bulbs.clear()
+	sky.queue_redraw()
+
+
+var run_into := false  # (the garage's parked cars are solid from here on)
+
+
+## Driving about in the pit once the run has begun: its parked cars stop the car, and its people had better look out.
+func _pit_hits(delta: float) -> void:
+	if not run_into:
+		run_into = true
+		var xf: Transform2D = garage.park.global_transform
+		for k in garage.parked.size():
+			var s: Dictionary = garage._spot(k)
+			var h: Array = garage._half(garage.parked[k])
+			g.roadside.add(Ink._ob(xf * Vector2(s["p"]), Vector2.from_angle(float(s["ang"]) + xf.get_rotation()), h[0], h[1]), 16.0, 0.0)
+	var keep: Array = []
+	for p in people:
+		var d: Vector2 = p["p"] - g.pos
+		if d.length_squared() < 4900.0:
+			if p["kind"] == "dog":  # (the dog is quicker than the car)
+				p["p"] += d.normalized() * 330.0 * delta
+				crowd.queue_redraw()
+			elif g.roadside.person(p):
+				crowd.queue_redraw()
+				continue
+		keep.append(p)
+	people = keep
 
 
 func _donut(n: Node2D, c: Vector2, r: float, laps: int, sd: int, strength: float) -> void:

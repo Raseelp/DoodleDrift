@@ -92,13 +92,31 @@ func update(delta: float) -> void:
 	for p in people:
 		if float(p["len"]) < behind:
 			continue  # the road behind has gone: so have they
-		keep.append(p)
 		var at: Vector2 = p["p"]
 		var d2 := at.distance_squared_to(car)
+		if d2 < 3000.0 and g.roadside.person(p):
+			close = true
+			p["down"] = true
+			continue  # (hit: a doll now, roadside.gd)
+		keep.append(p)
+		if p.has("to"):  # there and back again (mall_map.gd), near or far: the cars wait for them
+			p["p"] = at.move_toward(p["to"], float(p["pace"]) * delta)
+			if at.distance_squared_to(p["to"]) < 4.0:
+				var to: Vector2 = p["to"]
+				p["to"] = p["from"]
+				p["from"] = to
 		if d2 > DRAW * DRAW:
 			continue
 		close = true
-		if float(p["walk"]) != 0.0:  # walkers stroll along the pavement, turning back now and then
+		if p.has("to"):
+			var to: Vector2 = p["to"]
+			p["look_in"] = float(p.get("look_in", rng.randf() * 0.25)) - delta
+			if float(p["look_in"]) <= 0.0:  # (gone behind something?)
+				p["look_in"] = 0.25
+				p["hid"] = g._hides(p["p"])
+			var face := (to - at).angle()
+			p["look"] = float(p["look"]) + wrapf(face - float(p["look"]), -PI, PI) * (1.0 - exp(-delta * float(p["rate"])))
+		elif float(p["walk"]) != 0.0:  # walkers stroll along the pavement, turning back now and then
 			p["len"] = float(p["len"]) + float(p["walk"]) * delta
 			if rng.randf() < delta * 0.05:
 				p["walk"] = -float(p["walk"])
@@ -124,7 +142,7 @@ func _draw() -> void:
 	var list: Array = []
 	for p in people:
 		var at: Vector2 = p["p"]
-		if at.distance_squared_to(car) > DRAW * DRAW:
+		if at.distance_squared_to(car) > DRAW * DRAW or p.get("hid", false):
 			continue
 		var c := cos(float(p["look"]))
 		var fx := signf(c) * maxf(0.75, minf(1.0, absf(c) * 2.2)) if c != 0.0 else 1.0  # never thinner than this

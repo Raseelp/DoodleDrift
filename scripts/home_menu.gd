@@ -16,13 +16,21 @@ const PIC := 430.0  # a map's picture
 const ROW := 250.0  # one way to play
 const CHOSEN := 0.42  # seconds the red ring is drawn for before the camera leaves
 ## Only what can be played now. `best` is worked out from the save (_best_of).
+## The maps to choose from. Each says in a line or two how it came to be drawn as far as it is, and shows what with
+## ("kit": tools/map_kit_art.py, map_kit_road.py).
 const MAPS := [
-	{"id": "car_park", "name": "The meet car park", "short": "car park", "sub": "gymkhana and time attack", "pic": preload("res://art/menu/car_park.png"), "modes": ["gym", "run"]},
-	{"id": "open_road", "name": "The open road", "short": "open road", "sub": "the endless run", "pic": preload("res://art/menu/open_road.png"), "modes": ["endless"]},
+	{"id": "city", "name": "The city", "short": "city", "sub": "match day, one lap", "pic": preload("res://art/menu/city.png"), "modes": ["city"],
+		"story": ["I coloured the houses first, and then the road.", "After that I ran out of paint."], "kit": preload("res://art/menu/kit_city.png")},
+	{"id": "mall", "name": "The parking lot", "short": "parking lot", "sub": "mall day, one lap", "pic": preload("res://art/menu/mall.png"), "modes": ["mall"],
+		"story": ["I got a new box of paints for my birthday.", "I used all of it here."], "kit": preload("res://art/menu/kit_mall.png")},
+	{"id": "open_road", "name": "The open road", "short": "open road", "sub": "the endless run", "pic": preload("res://art/menu/open_road.png"), "modes": ["endless"],
+		"story": ["This road never ends, and I tried to draw all of it.", "There was no time left to colour it."], "kit": preload("res://art/menu/kit_open_road.png")},
 ]
 const MODES := {
 	"gym": {"name": "Gymkhana", "lines": ["Round the tyres, through the gap,", "over the boxes, against the clock."]},
 	"run": {"name": "Time attack", "lines": ["Three laps against the clock.", "Your best run drives beside you."]},
+	"city": {"name": "City lap", "lines": ["Once round the whole city,", "against the clock and your ghost."]},
+	"mall": {"name": "Time attack", "lines": ["Once round the whole parking lot,", "with other cars driving about."]},
 	"endless": {"name": "Endless run", "lines": ["Drift as far as you can.", "The road never ends."]},
 }
 
@@ -42,6 +50,7 @@ const BOARDS := 2300.0  # how much of the desk its picture shows
 var at := {}  # where the camera looks for each part
 var maps_node: Node2D
 var cards: Array = []  # a node for each map
+var notes: Array = []  # and one for its story, under it
 var ring_map: Node2D
 var modes_node: Node2D
 var ring_mode: Node2D
@@ -99,10 +108,13 @@ func setup() -> void:
 		var card := _node(_draw_card.bind(i))
 		card.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		cards.append(card)
+		var note := _node(_draw_note.bind(i))
+		note.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		notes.append(note)
 	ring_map = _node(_draw_ring_map)
 	modes_node = _node(_draw_modes)
 	ring_mode = _node(_draw_ring_mode)
-	for n: Node2D in [veil, maps_node, ring_map, modes_node, ring_mode] + cards:
+	for n: Node2D in [veil, maps_node, ring_map, modes_node, ring_mode] + cards + notes:
 		n.z_index = 2  # (over the people by the road too: spectators.gd)
 	label = DrawNode.new()  # (on the screen itself: the pit is seen at a slant)
 	label.draw_fn = _draw_label
@@ -373,7 +385,7 @@ func _tap(p: Vector2) -> void:
 			sp.open_settings("maps")
 			return
 		for i in MAPS.size():
-			if absf(p.x - _card_x(i)) < PIC * 0.55 and absf(p.y - _card_y()) < PIC * 0.82:
+			if absf(p.x - _card_x(i)) < PIC * 0.55 * _fit() and absf(p.y - _card_y()) < PIC * 0.82 * _fit():
 				Sfx.tap()
 				_pick_map(i)
 				ring["map"] = 0.0
@@ -410,8 +422,31 @@ func _spare() -> float:
 	return maxf(0.0, half.y * 2.0 - 1190.0)
 
 
+## The maps page from its top down: the title, the map in its ring, its story, what it was drawn with, the dots. On a
+## short screen the map gets smaller first, then what it was drawn with; what finds no room at all is left out.
+func _fit() -> float:
+	return clampf((half.y * 2.0 - 691.0) / 680.0, 0.8, 1.0)
+
+
+func _under_ring() -> float:  # what is left for the drawing of the kit
+	return half.y * 2.0 - 278.0 - 680.0 * _fit() - 248.0
+
+
+func _loose() -> float:  # and what is left over then
+	return maxf(0.0, _under_ring() - 178.0)
+
+
+func _kit_h() -> float:
+	var h := clampf(_under_ring(), 0.0, 178.0)
+	return h if h > 70.0 else 0.0
+
+
 func _card_y() -> float:
-	return _top("maps") + 560.0 + _spare() * 0.42
+	return _top("maps") + 278.0 + 282.0 * _fit() + _loose() * 0.4
+
+
+func _note_y() -> float:
+	return _card_y() + 398.0 * _fit() + 44.0 + _loose() * 0.12
 
 
 func _card_x(i: int) -> float:
@@ -420,14 +455,17 @@ func _card_x(i: int) -> float:
 
 func _lay_cards() -> void:
 	for i in cards.size():
-		(cards[i] as Node2D).transform = sp.frame * Transform2D(0.0, Vector2(_card_x(i), _card_y()))
+		(cards[i] as Node2D).transform = sp.frame * Transform2D(0.0, Vector2.ONE * _fit(), 0.0, Vector2(_card_x(i), _card_y()))
+		(notes[i] as Node2D).transform = sp.frame * Transform2D(0.0, Vector2((at["maps"] as Vector2).x + (i - slide) * 90.0, _note_y()))
+		(notes[i] as Node2D).modulate.a = solid * clampf(1.0 - absf(i - slide) * 2.4, 0.0, 1.0)  # (one at a time: it goes as its map goes)
+		(notes[i] as Node2D).visible = (notes[i] as Node2D).modulate.a > 0.0
 		(cards[i] as Node2D).visible = solid > 0.0
 		# the ones at the side sit back a little, and are only there while you choose (the next part of the sheet is
 		# where they would be)
 		var here := 1.0 - smoothstep(half.x * 0.2, half.x * 0.9, (sp.unframe * (g.page_at as Vector2)).distance_to(at["maps"]))
 		(cards[i] as Node2D).modulate.a = solid * lerpf(1.0, 0.45 * maxf(here, wide), clampf(absf(i - slide), 0.0, 1.0))
 	if ring_map != null:
-		ring_map.transform = sp.frame * Transform2D(0.0, Vector2(_card_x(map_i), _card_y()))
+		ring_map.transform = sp.frame * Transform2D(0.0, Vector2.ONE * _fit(), 0.0, Vector2(_card_x(map_i), _card_y()))
 
 
 func _gear_at() -> Vector2:
@@ -457,9 +495,19 @@ func _best_of(id: String) -> String:
 	match id:
 		"car_park":
 			var n := 0
-			for k in ["gym", "run"]:
+			for k in ["run"]:  # (and "gym", while car_park.gd GYMKHANA is off: put away for now)
 				n += int(cfg.get_value("map_car_park", "medal_" + k, 0))
-			return "%d of 6 medals" % n if n > 0 else ""
+			return "%d of 3 medals" % n if n > 0 else ""
+		"city", "mall":
+			var kept := "map_mall2" if id == "mall" else "map_city_lap2"
+			var won := int(cfg.get_value(kept, "medal_run", 0))
+			var best := float(cfg.get_value(kept, "run_%s" % String(cfg.get_value("dev", "car", "datsun")), 0.0))
+			var said := PackedStringArray()
+			if won > 0:
+				said.append(["", "bronze", "silver", "gold"][won])
+			if best > 0.0:
+				said.append("best %d:%05.2f in this car" % [int(best / 60.0), fmod(best, 60.0)])
+			return ", ".join(said)
 		"open_road", "endless":
 			var s := int(cfg.get_value("best", "score", 0))
 			return "best %d" % s if s > 0 else ""
@@ -495,17 +543,17 @@ func _arrow(n: Node2D, p: Vector2) -> void:
 func _draw_maps(n: Node2D) -> void:
 	var c: Vector2 = at["maps"]
 	var y := _top("maps")
-	sp._write(n, _font(), "Doodle Drift", Vector2(c.x, y + 170.0 + _spare() * 0.12), 96, -0.03, 3)
-	sp._stroke(n, sp._wave(Vector2(c.x - 215, y + 194 + _spare() * 0.12), Vector2(c.x + 215, y + 188 + _spare() * 0.12), 5.0, 3.0), 2.6, sp.PENCIL, 4)
-	sp._write(n, _font(), "choose a map", Vector2(c.x, y + 256.0 + _spare() * 0.2), 40, -0.01, 910)
-	var low := _card_y() + PIC * 0.5 + 232.0
+	sp._write(n, _font(), "Doodle Drift", Vector2(c.x, y + 170.0 + _loose() * 0.12), 96, -0.03, 3)
+	sp._stroke(n, sp._wave(Vector2(c.x - 215, y + 194 + _loose() * 0.12), Vector2(c.x + 215, y + 188 + _loose() * 0.12), 5.0, 3.0), 2.6, sp.PENCIL, 4)
+	sp._write(n, _font(), "choose a map", Vector2(c.x, y + 256.0 + _loose() * 0.2), 40, -0.01, 910)
+	var low := _note_y() + 38.0 + (22.0 + _kit_h() if _kit_h() > 0.0 else 0.0) + 36.0 + _loose() * 0.2
 	for i in MAPS.size():
 		var p := Vector2(c.x + (i - (MAPS.size() - 1) * 0.5) * 40.0, low)
 		if i == map_i:
 			n.draw_circle(p, 8.0, Color(sp.PENCIL, 0.9), true, -1.0, true)
 		else:
 			n.draw_arc(p, 7.0, 0.0, TAU, 20, Color(sp.PENCIL, 0.6), 1.8, true)
-	_words(n, "Swipe to see the other map. Tap one to choose it.", Vector2(c.x, low + 54.0), 25, SHEET, true)
+	_words(n, "Swipe to see the other maps. Tap one to choose it.", Vector2(c.x, low + 54.0), 25, SHEET, true)
 	var gear: Vector2 = sp.gear
 	sp.gear = _gear_at()
 	_scrap(n, Rect2(_gear_at() - Vector2(41, 41), Vector2(82, 82)), 13, 1.0)  # (each on its scrap of paper, as over the pit)
@@ -513,6 +561,18 @@ func _draw_maps(n: Node2D) -> void:
 	sp.gear = gear
 	_scrap(n, Rect2(_map_at("maps") - Vector2(41, 41), Vector2(82, 82)), 12, 1.0)
 	_map_icon(n, _map_at("maps"))
+
+
+## A map's story, in its artist's words, and what it was drawn with.
+func _draw_note(n: Node2D, i: int) -> void:
+	var m: Dictionary = MAPS[i]
+	for k in 2:
+		_words(n, m["story"][k], Vector2(0, 10.0 + k * 38.0), 28, sp.PENCIL, true)
+	var h := _kit_h()
+	if h > 0.0:
+		var tex: Texture2D = m["kit"]
+		var w := h * tex.get_width() / tex.get_height()
+		n.draw_texture_rect(tex, Rect2(-w * 0.5, 60.0, w, h), false)
 
 
 func _draw_card(n: Node2D, i: int) -> void:
@@ -584,7 +644,7 @@ func _icon(n: Node2D, id: String, c: Vector2) -> void:
 				n.draw_set_transform(c + Vector2((k - 1) * 37.0, 10.0), 0.0, Vector2.ONE * 1.25)
 				Brush.cone(n, Vector2.ZERO, Vector2.UP)
 			n.draw_set_transform(Vector2.ZERO)
-		"run":  # a stopwatch
+		"run", "mall":  # a stopwatch
 			var rim := Brush.circle(c + Vector2(0, 6), 42.0, 40)
 			Brush.wash(n, rim, Color(0.95, 0.78, 0.36, 0.5))
 			rim.append_array([rim[0], rim[1]])
@@ -594,6 +654,43 @@ func _icon(n: Node2D, id: String, c: Vector2) -> void:
 			for k in 12:
 				var d := Vector2.from_angle(k * TAU / 12.0)
 				n.draw_line(c + Vector2(0, 6) + d * 33.0, c + Vector2(0, 6) + d * 37.0, sp.PENCIL, 2.0, true)
+		"city":  # towers, and a road that bends round before them
+			for b: Array in [[-50.0, -24.0, 30.0, Color(0.9, 0.66, 0.54, 0.6)], [-19.0, -56.0, 26.0, Color(0.6, 0.76, 0.88, 0.7)], [12.0, -34.0, 34.0, Color(0.95, 0.78, 0.36, 0.6)]]:
+				var x0: float = b[0]
+				var x1: float = x0 + float(b[2])
+				var top_: float = b[1]
+				var wall := PackedVector2Array([c + Vector2(x0, 14), c + Vector2(x0, top_), c + Vector2(x1, top_), c + Vector2(x1, 14)])
+				Brush.wash(n, wall, b[3])
+				Brush.line(n, wall, 4.0, sp.PENCIL)
+				var panes := PackedVector2Array()
+				var y := top_ + 12.0
+				while y < 6.0:
+					for e: float in [0.28, 0.66]:
+						panes.append_array([c + Vector2(lerpf(x0, x1, e), y), c + Vector2(lerpf(x0, x1, e) + 4.0, y)])
+					y += 11.0
+				Brush.strokes(n, panes, 3.4, sp.PENCIL)
+			Brush.strokes(n, PackedVector2Array([c + Vector2(-6, -56), c + Vector2(-6, -70)]), 3.4, sp.PENCIL)
+			Brush.strokes(n, PackedVector2Array([c + Vector2(-6, -70), c + Vector2(5, -66), c + Vector2(5, -66), c + Vector2(-6, -62)]), 3.4, RED)
+			var rims: Array = [PackedVector2Array(), PackedVector2Array(), PackedVector2Array()]
+			for k in 31:  # (a hairpin, seen from above)
+				var t := k / 30.0
+				var way := Vector2(lerpf(-62.0, 34.0, minf(1.0, t * 2.5)), 26.0)
+				if t > 0.4:
+					var a := lerpf(-PI * 0.5, PI * 0.5, minf(1.0, (t - 0.4) / 0.3))
+					way = Vector2(34.0, 41.0) + Vector2(cos(a), sin(a)) * 15.0
+				if t > 0.7:
+					way = Vector2(lerpf(34.0, -62.0, (t - 0.7) / 0.3), 56.0)
+				var out := Vector2(0, -1) if t <= 0.4 else (Vector2(0, 1) if t >= 0.7 else (way - Vector2(34.0, 41.0)).normalized())
+				rims[0].append(c + way + out * 8.0)
+				rims[1].append(c + way - out * 8.0)
+				rims[2].append(c + way)
+			var road := (rims[0] as PackedVector2Array).duplicate()
+			var back := (rims[1] as PackedVector2Array).duplicate()
+			back.reverse()
+			road.append_array(back)
+			Brush.wash(n, road, Color(0.5, 0.52, 0.58, 0.45))
+			Brush.line(n, rims[0], 3.6, sp.PENCIL)
+			Brush.line(n, rims[1], 3.6, sp.PENCIL)
 		"endless":  # a road winding away
 			var l := PackedVector2Array()
 			var r := PackedVector2Array()
@@ -642,7 +739,7 @@ func _draw_label(n: Node2D) -> void:
 	_words(n, "modes", Vector2(56.0, 44.0), 30, sp.PENCIL)
 	sp._stroke(n, [Vector2(18, 58), Vector2(120, 57), Vector2(214, 59)], 1.2, sp.SOFT, 991)
 	_words(n, MODES[mode_id()]["name"], Vector2(18.0, 94.0), 34, RED)
-	_words(n, "on the " + String(MAPS[map_i]["short"]) if map_i == 1 else "in the " + String(MAPS[map_i]["short"]), Vector2(18.0, 126.0), 24, sp.PENCIL)
+	_words(n, "on the " + String(MAPS[map_i]["short"]) if map_id() == "open_road" else "in the " + String(MAPS[map_i]["short"]), Vector2(18.0, 126.0), 24, sp.PENCIL)
 	n.draw_set_transform(_corner("map").get_center(), 0.0, Vector2.ONE * k)
 	_map_icon(n, Vector2.ZERO)
 	n.draw_set_transform(_corner("gear").get_center(), 0.0, Vector2.ONE * k * 0.92)

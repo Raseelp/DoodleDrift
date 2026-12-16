@@ -1,0 +1,44 @@
+	else:
+		main.start_map("mall"); await secs(0.3)
+		while main.current == null or main.current.get("traffic") == null or main.current.traffic.is_empty() or main.current.ready_t <= 0.0: await get_tree().process_frame
+		c = main.current; c.hd = c.hd; await secs(0.5)
+		var SH := func(n: String) -> void: RenderingServer.force_draw(false); get_viewport().get_texture().get_image().save_png("res://tools_tmp/%s.png" % n)
+		c.state = "ready"; c.first = false
+		for s in [["ml00", Vector2(1310, 2280)], ["ml01", Vector2(2350, 2700)], ["ml02", Vector2(150, 2240)]]:
+			for q in 60: c.pos = s[1]; c.ready_t = 5.0; await get_tree().process_frame
+			SH.call(s[0])
+		c._reset(); await secs(0.8)
+		var t: Dictionary
+		for x in c.traffic: if x["phase"] == "road": t = x
+		c.state = "play"; var u := Vector2.from_angle(t["ang"]); c.pos = t["at"] + u * 300.0; c.vdir = t["ang"] + PI; c.heading = c.vdir; c.speed = 300.0; var h0 := -1.0
+		for q in 90:
+			c.vdir = (t["at"] - c.pos).angle() if t["hit"] < 0.0 else c.vdir; c.heading = c.vdir + 0.2; await get_tree().process_frame
+			if t["hit"] > 0.0 and h0 < 0.0: h0 = c.clock
+			if h0 > 0.0 and c.clock - h0 > 0.35: break
+		print("AT hit: off ", t["off"], " spin ", t["spin"], " speed left ", c.speed, " honked ", c.honk_t); SH.call("ml03")
+		c.lap_on = false
+		c.towers.mat.shader.code = c.towers.mat.shader.code.replace(": 0.27)", ": 0.04)"); c.street.layer.modulate = Color.WHITE
+		var L2: Array = [["b", Vector2(1000, 270), Vector2(1270, 250), 0.46, 0.86], ["c", Vector2(1000, 270), Vector2(1330, 330), 0.4, 0.86]]
+		for s in L2:
+			var way2: PackedVector2Array = c.city.way; var kk: int = c.city.near_way(s[1]) - 46; var N := way2.size()
+			c._end_marks()
+			for ch in c.marks_layer.get_children(): ch.visible = false
+			c.set_process(true); c.state = "play"; c.ui.visible = false; c.arrow.visible = false
+			c.pos = way2[(kk + N) % N]; c.vdir = (way2[(kk + 4 + N) % N] - c.pos).angle(); c.speed = 0.0
+			for q in 50: c.pos = way2[(kk + N) % N]; c.speed = 0.0; await get_tree().process_frame
+			c._end_marks()
+			for ch in c.marks_layer.get_children(): ch.visible = false
+			for q in 400:
+				var best2 := kk
+				for e in range(kk, kk + 12):
+					if way2[(e + N) % N].distance_to(c.pos) < way2[(best2 + N) % N].distance_to(c.pos): best2 = e
+				kk = best2
+				if kk >= c.city.near_way(s[1]): break
+				c.vdir = lerp_angle(c.vdir, (way2[(kk + 9 + N) % N] - c.pos).angle(), 0.22)
+				var sl2 := clampf(wrapf((way2[(kk + 17 + N) % N] - way2[(kk + 13 + N) % N]).angle() - c.vdir, -PI, PI) * 0.9, -0.8, 0.8)
+				c.heading = c.vdir + sl2; c.slip = absf(sl2); c.speed = maxf(c.speed, 230.0)
+				await get_tree().process_frame
+			c.set_process(false); c.city.show_round(Rect2(s[2], Vector2.ZERO).grow(2600.0))
+			c._aim(s[2], s[3], 1.0, 0.0, s[4]); c.depth.update(0.016, c.pos, 0.0); c._aim(s[2], s[3], 1.0, 0.0, s[4])
+			await get_tree().process_frame; RenderingServer.force_draw(false); get_viewport().get_texture().get_image().save_png("res://tools_tmp/s_%s.png" % s[0])
+		print("AT shots done")

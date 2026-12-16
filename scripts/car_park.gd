@@ -63,6 +63,7 @@ const SLALOM := [2380.0, 2170.0, 1960.0, 1750.0, 1540.0]
 const RAMP := Rect2(1825, 945, 110, 110)
 const RAMP_H := 26.0
 ## The gymkhana: from its line through these in order, then back over the line: [what to do, where].
+const GYMKHANA := false  # put away for now (2026-12-16): its line isn't painted and starts nothing; the menu leaves it out too (home_menu.gd MAPS)
 const GYM_LINE := [Vector2(1560, 1835), Vector2(1560, 2035)]
 const GYM := [
 	["donut to the right round the top tyres", TYRE_A],
@@ -75,8 +76,8 @@ const GYM := [
 ## Gold, silver, bronze times (s) for each car: the timed run, then the gymkhana. (First guesses, set from a test
 ## driver's times: to be set again from real ones.)
 const MEDALS := {
-	"run": {"datsun": 98.5, "evo": 84.2, "s14": 75.3, "r34": 73.0, "mustang": 69.4, "polestar": 73.6, "shelby": 62.3},
-	"gym": {"datsun": 49.8, "evo": 47.5, "s14": 45.1, "r34": 45.1, "mustang": 43.9, "polestar": 46.3, "shelby": 41.5},
+	"run": {"datsun": 98.5, "pickup": 95.0, "evo": 84.2, "s14": 75.3, "r34": 73.0, "mustang": 69.4, "buggy": 70.5, "polestar": 73.6, "shelby": 62.3},
+	"gym": {"datsun": 49.8, "pickup": 49.2, "evo": 47.5, "s14": 45.1, "r34": 45.1, "mustang": 43.9, "buggy": 43.6, "polestar": 46.3, "shelby": 41.5},
 }
 const MEDAL_NAMES := ["", "bronze", "silver", "gold"]
 const MEDAL_PAY := [0, 50, 100, 200]  # confetti, the first time each is won
@@ -90,7 +91,7 @@ static var baked_lot := [{}, {}, {}, {}]
 var pen: StartPage  # its pencil and its parked cars, van and lamps (never shown as a page itself)
 var solids: Array = []  # what stops the car: {poly, box}
 var cars_at: Array = []  # [place, angle]
-var loose: Array = []  # what flies when hit: {kind (cone, box), gate, home, p, v, a, va, hit, t}
+var loose: Array = []  # what flies when hit: {kind (cone, box), gate, home, p, hit, t, body: what it is while it lies about (roadside.gd)}
 var cone_layer: Node2D
 var gate_layer: Node2D
 var ink_mat: ShaderMaterial  # what stands, in ink and brush (ink.gd), through the same camera
@@ -136,7 +137,10 @@ var res := {}  # the last event's result, shown for a while: {t, last, medal, fr
 var rec := PackedVector3Array()  # this run so far, every REC s: (x, y, heading)
 var ghost := PackedVector3Array()  # the best run like it, driven beside you
 var ghost_layer: Node2D
+var folk: Array = []  # the people standing about: {p, segs, rate, len, hit}
+var folk_layer: Node2D
 const REC := 0.1
+var save_as := "car_park"  # (the name its times and ghosts are kept under)
 var eight := []  # [which tyres, which way, when]: the first half of a figure of eight
 var weave := 0
 var weave_side := 0.0
@@ -145,6 +149,8 @@ var weave_side := 0.0
 func _ready() -> void:
 	super._ready()
 	depth.strength = 0.0  # level ground
+	if _elsewhere():
+		return
 	pen = StartPage.new()
 	pen.g = self
 	pen.mips = true
@@ -168,7 +174,7 @@ func _ready() -> void:
 		world.move_child(flat, road_layer.get_index() + 1)
 		pic.texture_changed.connect(func() -> void: flat.texture = pic.texture)
 		lot_pics.append(pic)
-		pen._bake(pic, part, _draw_lot, func() -> String: return "lot6", baked_lot[k])
+		pen._bake(pic, part, _draw_lot, func() -> String: return "lot8", baked_lot[k])
 	paper.visible = false
 	var sheet := _grid(LOT.grow(1300.0), 100.0, Vector2.ONE / paper.texture.get_size(), Vector2.ZERO)
 	sheet.texture = paper.texture
@@ -186,6 +192,11 @@ func _ready() -> void:
 	cone_layer.draw_fn = _draw_cones
 	world.add_child(cone_layer)
 	world.move_child(cone_layer, top.get_index())
+	folk_layer = DrawNode.new()
+	folk_layer.draw_fn = _draw_folk
+	world.add_child(folk_layer)
+	world.move_child(folk_layer, cone_layer.get_index())
+	_people()
 	var cfg := _load()
 	car_id = String(cfg.get_value("dev", "car", Vehicles.STARTER))
 	if not CARS.has(car_id):
@@ -195,7 +206,7 @@ func _ready() -> void:
 	ghost_layer.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	world.add_child(ghost_layer)
 	world.move_child(ghost_layer, top.get_index())
-	for id in cfg.get_value("map_car_park", "tasks", []):
+	for id in cfg.get_value("map_" + save_as, "tasks", []):
 		did[id] = true
 	fade_rect = ColorRect.new()
 	fade_rect.color = Color(0.97, 0.965, 0.95, 0.0)
@@ -222,18 +233,35 @@ func _ready() -> void:
 	_reset()
 
 
+## Another map built on this one says true, and lays itself out.
+func _elsewhere() -> bool:
+	return false
+
+
+## Draws a little more of the place; true while there is more to do. Never while driving.
+func _laying() -> bool:
+	if land.queue.is_empty():
+		return false
+	land.build()
+	return true
+
+
+func _laid() -> float:
+	return land.got()
+
+
 func _fit() -> void:
 	fade_rect.size = get_viewport_rect().size
 
 
 # ---------------------------------------------------------------- none of the endless road
 
-func _grow_road() -> void:
+func _grow_road(_ahead := 0.0) -> void:
 	pass
 
 
-func _chunk(_from: int, _to := -1, _parent: Node = null) -> Node2D:
-	return null
+func _chunk(from: int, to := -1, parent: Node = null) -> Node2D:
+	return super._chunk(from, to, parent) if _elsewhere() else null
 
 
 func _ground(p: Vector2) -> float:
@@ -273,10 +301,10 @@ func _marks() -> void:
 
 
 ## Tyre marks and rips last about a lap: each bit is stamped with how far the car had gone when it was made.
-func _still(fn: Callable, pts: PackedVector2Array) -> void:
+func _still(parts: Array, pts: PackedVector2Array) -> void:
 	if mark_bucket != null and not still_marks.is_empty() and gone - float(still_marks[-1]["from"]) > 200.0:
 		mark_bucket = null  # (not in with much older marks, which go sooner)
-	super._still(fn, pts)
+	super._still(parts, pts)
 	var last: Dictionary = still_marks[-1]
 	if not last.has("from"):
 		last["from"] = gone
@@ -341,7 +369,7 @@ func _lay_out() -> void:
 
 
 func _loose(kind: String, at: Vector2, gate := false) -> void:
-	loose.append({"kind": kind, "gate": gate, "home": at, "p": at, "v": Vector2.ZERO, "a": 0.0, "va": 0.0, "hit": false, "t": 0.0})
+	loose.append({"kind": kind, "gate": gate, "home": at, "p": at, "hit": false, "t": 0.0, "body": {}})
 
 
 ## Stacks of tyres: a pillar in the middle of each donut pad, and one at each end of the parked rows.
@@ -432,9 +460,10 @@ func _draw_lot(n: Node2D) -> void:
 		pen._donut(n, c + Vector2(6, -4), 120.0, 5, 33 + int(c.y), 0.6)
 	# the box corner's ground, the gymkhana's line, the start and finish line
 	n.draw_colored_polygon(_corners(Rect2(296, 1996, 290, 112)), Color(0.9, 0.74, 0.5, 0.22))
-	Brush.line(n, PackedVector2Array([GYM_LINE[0], GYM_LINE[1]]), 7.0, RED_INK)
-	Brush.line(n, PackedVector2Array([GYM_LINE[0] + Vector2(13, 0), GYM_LINE[1] + Vector2(13, 0)]), 2.6, RED_INK)
-	pen._write(n, font, "gymkhana", Vector2(1550, 2074), 28, 0.0, 167)
+	if GYMKHANA:
+		Brush.line(n, PackedVector2Array([GYM_LINE[0], GYM_LINE[1]]), 7.0, RED_INK)
+		Brush.line(n, PackedVector2Array([GYM_LINE[0] + Vector2(13, 0), GYM_LINE[1] + Vector2(13, 0)]), 2.6, RED_INK)
+		pen._write(n, font, "gymkhana", Vector2(1550, 2074), 28, 0.0, 167)
 	var squares: Array = []  # chequered
 	for k in 20:
 		for row in 2:
@@ -453,20 +482,29 @@ func _draw_lot(n: Node2D) -> void:
 	for e in [Rect2(a.position.x, a.position.y, a.size.x, 12), Rect2(a.position.x, a.position.y, 10, a.size.y)]:  # (the far walls' fall inside)
 		jobs.append(["fill", _corners(e), Color(0.12, 0.12, 0.16, 0.1)])
 	street._paint(n, jobs)
-	# people: round the van and the parked friends
-	var r2 := RandomNumberGenerator.new()
-	r2.seed = 11
-	var list: Array = []
-	for sp in [[Vector2(1250, 2436), 7], [Vector2(1345, 2438), 6], [Vector2(577, 1525), 6], [Vector2(1425, 700), 3], [Vector2(1425, 1100), 3]]:
-		for k in sp[1]:
-			var at: Vector2 = sp[0] + Vector2(r2.randf_range(-34, 34), r2.randf_range(-9, 9))
-			list.append([at, 1.0, StartPage._segments(pen._doodle(StartPage.DOODLE_KINDS[r2.randi() % StartPage.DOODLE_KINDS.size()], r2))])
-	Brush.people(n, list, YAW)
 	# the things to try, written on the ground
 	for id in TASKS:
 		var lines: PackedStringArray = String(TASKS[id][0]).split("|")
 		for k in lines.size():
 			pen._write(n, font, lines[k], TASKS[id][1] + Vector2(0, k * 32), 28, 0.0, 900 + k)
+
+
+## People: round the van and the parked friends. (Drawn by themselves: the car may hit one, roadside.gd.)
+func _people() -> void:
+	var r2 := RandomNumberGenerator.new()
+	r2.seed = 11
+	for sp in [[Vector2(1250, 2436), 7], [Vector2(1345, 2438), 6], [Vector2(577, 1525), 6], [Vector2(1425, 700), 3], [Vector2(1425, 1100), 3]]:
+		for k in sp[1]:
+			var at: Vector2 = sp[0] + Vector2(r2.randf_range(-34, 34), r2.randf_range(-9, 9))
+			folk.append({"p": at, "segs": StartPage._segments(pen._doodle(StartPage.DOODLE_KINDS[r2.randi() % StartPage.DOODLE_KINDS.size()], r2)), "rate": folk.size() * 0.07 + (folk.size() / 5) * 0.01, "len": INF, "hit": -1.0})
+
+
+func _draw_folk(n: Node2D) -> void:
+	var list: Array = []
+	for p in folk:
+		if float(p["hit"]) < 0.0:
+			list.append([p["p"], 1.0, p["segs"], int(float(p["rate"]) * 100.0)])
+	Brush.people(n, list, YAW)
 
 
 ## A wide band along a closed line, strongest in its middle and gone at its edges.
@@ -526,6 +564,8 @@ func _draw_cones(n: Node2D) -> void:
 	var order := loose.duplicate()
 	order.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return (x["p"] as Vector2).dot(down) < (y["p"] as Vector2).dot(down))
 	for c in order:
+		if c["hit"]:
+			continue  # (a body of its own now: roadside.gd)
 		var p: Vector2 = c["p"]
 		var fills: Array = []
 		var ink := PackedVector2Array()
@@ -534,8 +574,8 @@ func _draw_cones(n: Node2D) -> void:
 			var b := PackedVector2Array()
 			var shade := PackedVector2Array()
 			for q in [Vector2(-19, -17), Vector2(19, -17), Vector2(19, 17), Vector2(-19, 17)]:
-				b.append(p + (q as Vector2).rotated(c["a"]))
-				shade.append(p + Kit.SUN * 9.0 + (q as Vector2).rotated(c["a"]))
+				b.append(p + (q as Vector2))
+				shade.append(p + Kit.SUN * 9.0 + (q as Vector2))
 			fills.append([shade, Color(0.2, 0.22, 0.34, 0.2)])
 			var lid := PackedVector2Array([b[0] + up, b[1] + up, b[2] + up, b[3] + up])
 			for i in 4:
@@ -554,7 +594,7 @@ func _draw_cones(n: Node2D) -> void:
 			fills.append([PackedVector2Array([lid[0].lerp(lid[1], 0.38), lid[0].lerp(lid[1], 0.62), lid[3].lerp(lid[2], 0.62), lid[3].lerp(lid[2], 0.38)]), Color(0.86, 0.68, 0.42)])  # (its tape)
 			Brush.edges(lid, ink)
 		else:
-			Brush.cone(n, p, _up(1.0), c["a"] if c["hit"] else INF)
+			Brush.cone(n, p, _up(1.0))
 			continue
 		Brush.shapes(n, fills)
 		Brush.strokes(n, ink, 1.5, PEN)
@@ -617,7 +657,7 @@ func _draw_load(n: Node2D) -> void:
 	n.draw_line(a, b, Color(0.2, 0.2, 0.24, 0.12), 3.0)
 	var pts := PackedVector2Array()
 	for i in 25:
-		pts.append(a.lerp(a.lerp(b, maxf(0.01, land.got())), i / 24.0) + Vector2(0, sin(i * 1.7) * 0.8))
+		pts.append(a.lerp(a.lerp(b, maxf(0.01, _laid())), i / 24.0) + Vector2(0, sin(i * 1.7) * 0.8))
 	n.draw_polyline(pts, Color(0.2, 0.2, 0.24, 0.85), 3.0, true)
 
 
@@ -630,8 +670,7 @@ func _go() -> void:
 func _process(delta: float) -> void:
 	match state:
 		"ready":
-			if not land.queue.is_empty():  # (still drawing what is round the lot, under the cover: never while driving)
-				land.build()
+			if _laying():  # (still drawing it, under the cover)
 				load_line.queue_redraw()
 			else:
 				ready_t += delta
@@ -666,7 +705,8 @@ func _move(delta: float) -> void:
 	if lap_on or gym >= 0:
 		run_t += delta
 	_gates(was, delta)
-	_gym_line(was, delta)
+	if GYMKHANA:
+		_gym_line(was, delta)
 	if lap_on or gym >= 0:
 		while rec.size() * REC <= run_t:
 			rec.append(Vector3(pos.x, pos.y, heading))
@@ -754,24 +794,29 @@ func _hits(was: Vector2) -> void:
 	var hl: float = hd["CAR_LEN"] * 0.46
 	var hw: float = hd["CAR_R"] * 0.82
 	for c in loose:
-		if c["hit"] and (c["kind"] == "cone" or clock - float(c["t"]) < 0.4) or pos.distance_to(c["p"]) > 80.0:
+		if c["hit"] or pos.distance_to(c["p"]) > 80.0:
 			continue
 		var r := CONE_R if c["kind"] == "cone" else 17.0
 		var o: Vector2 = (c["p"] - pos).rotated(-heading)
 		var near := Vector2(clampf(o.x, -hl, hl), clampf(o.y, -hw, hw))
 		if o.distance_to(near) >= r:
 			continue
-		var fresh: bool = not c["hit"]
 		c["hit"] = true
 		c["t"] = clock
-		c["v"] = Vector2.from_angle(vdir) * speed * rng.randf_range(0.8, 1.25) + (c["p"] - pos).normalized() * 70.0
-		c["va"] = rng.randf_range(-9.0, 9.0)
+		var p: Vector2 = c["p"]
+		if c["kind"] == "cone":
+			c["body"] = roadside.toss(Ink._ob(p, Vector2.RIGHT, CONE_R, CONE_R), 20.0, func(ink: Ink) -> void: ink.round_cone(p, CONE_R, 19.0))
+		else:
+			c["body"] = roadside.toss(Ink._ob(p, Vector2.RIGHT, 19.0, 17.0), 24.0, _cardboard.bind(p))
 		cone_layer.queue_redraw()
-		_play("bump", -9.0, 1.5 if c["kind"] == "cone" else 1.1)
-		Game.vibrate(15)
-		if fresh and lap_on and c["gate"]:
+		if lap_on and c["gate"]:
 			cones_hit += 1
 			_word("+1 s", c["p"] + Vector2(0, -20).rotated(cam_rot), RED_INK)
+	for p in folk:
+		if float(p["hit"]) < 0.0 and pos.distance_squared_to(p["p"]) < 3000.0 and roadside.person(p):
+			p["hit"] = clock
+			folk_layer.queue_redraw()
+	roadside.meet()  # (the lamps)
 	var hit := _touching(_car_poly())
 	if hit.is_empty():
 		return
@@ -787,6 +832,16 @@ func _knock(nrm: Vector2, was: Vector2) -> void:
 		if _touching(_car_poly()).is_empty():
 			break
 		pos += nrm * 3.0
+	for k in 3:  # and wholly clear of whatever else is there (parked close together, there's another car behind the first)
+		var clear := true
+		for s in solids:
+			if pos.distance_squared_to((s["box"] as Rect2).get_center()) < 90000.0:
+				var out: Vector2 = Roadside.apart(_car_poly(), s["poly"])
+				if out != Vector2.ZERO:
+					pos += out * 1.02
+					clear = false
+		if clear:
+			break
 	var along := d - nrm * d.dot(nrm)
 	if along.length() < 0.15:  # straight in: off to the side being held
 		along = nrm.orthogonal() * (-1.0 if held_side > 0 else 1.0)
@@ -806,31 +861,29 @@ func _knock(nrm: Vector2, was: Vector2) -> void:
 	knock_t = clock
 
 
+## A cardboard box, taped shut.
+func _cardboard(ink: Ink, p: Vector2) -> void:
+	ink.small_box(Ink._ob(p, Vector2.RIGHT, 19.0, 17.0), 0.0, 24.0, Ink.PLAIN, Color(0.76, 0.5, 0.2), Color(0.93, 0.74, 0.4), 1.6)  # (the wash comes out paler: as the standing ones)
+	ink.line(p - Vector2(0.0, 16.0), p + Vector2(0.0, 16.0), 24.2, 24.2, 3.0, Color(0.8, 0.58, 0.3), 0.0)
+
+
 func _stand(c: Dictionary) -> void:
-	c["p"] = c["home"]
-	c["v"] = Vector2.ZERO
+	if c["hit"]:
+		roadside.take_back(c["body"])
 	c["hit"] = false
-	c["a"] = 0.0
 	cone_layer.queue_redraw()
 
 
-func _roll(delta: float) -> void:
-	var moved := false
-	for c in loose:
-		var v: Vector2 = c["v"]
-		if v.length_squared() > 16.0:
-			var p: Vector2 = c["p"] + v * delta
-			if not LOT.grow(-16.0).has_point(p):  # (off the wall)
-				v = -v * 0.4
-				p = c["p"]
-			c["p"] = p
-			c["a"] = float(c["a"]) + float(c["va"]) * delta * minf(1.0, v.length() / 120.0)
-			c["v"] = v * exp(-3.0 * delta)
-			moved = true
-		elif c["hit"] and clock - float(c["t"]) > 8.0 and pos.distance_to(c["home"]) > 1000.0 and pos.distance_to(c["p"]) > 1000.0:
-			_stand(c)  # put back while nobody is looking
-	if moved:
-		cone_layer.queue_redraw()
+func _roll(_delta: float) -> void:
+	for c in loose:  # (how they fly: roadside.gd)
+		if c["hit"] and clock - float(c["t"]) > 8.0 and pos.distance_to(c["home"]) > 1000.0:
+			var b: Dictionary = c["body"]
+			if b.is_empty() or pos.distance_to(Vector2(b["p"].x, b["p"].y)) > 1000.0:
+				_stand(c)  # put back while nobody is looking
+	for p in folk:
+		if float(p["hit"]) >= 0.0 and clock - float(p["hit"]) > 12.0 and pos.distance_to(p["p"]) > 1000.0:
+			p["hit"] = -1.0  # (up again, and back where they were)
+			folk_layer.queue_redraw()
 
 
 # ---------------------------------------------------------------- the things to try
@@ -852,7 +905,7 @@ func _done(id: String) -> void:
 	did_t = clock
 	did_last = id
 	var cfg := _load()
-	cfg.set_value("map_car_park", "tasks", did.keys())
+	cfg.set_value("map_" + save_as, "tasks", did.keys())
 	cfg.save(SAVE)
 	_pay(TASK_PAY)
 	_play("stamp", -2.0, 0.9)
@@ -1008,14 +1061,14 @@ func _through_gap(was: Vector2) -> bool:
 # ---------------------------------------------------------------- times, medals and the ghost
 
 func _ghost_file(kind: String) -> String:
-	return "user://ghost_car_park_%s_%s.dat" % [kind, car_id]
+	return "user://ghost_%s_%s_%s.dat" % [save_as, kind, car_id]
 
 
 ## An event starts: its best time and that run's ghost, in this car.
 func _begin(kind: String) -> void:
 	rec = PackedVector3Array()
 	ghost = PackedVector3Array()
-	best_t = float(_load().get_value("map_car_park", "%s_%s" % [kind, car_id], 0.0))
+	best_t = float(_load().get_value("map_" + save_as, "%s_%s" % [kind, car_id], 0.0))
 	if best_t > 0.0 and FileAccess.file_exists(_ghost_file(kind)):
 		var f := FileAccess.open(_ghost_file(kind), FileAccess.READ)
 		var got = f.get_var() if f != null else null
@@ -1036,15 +1089,15 @@ func _finish(kind: String) -> void:
 	var cfg := _load()
 	if best_t <= 0.0 or final_t < best_t:
 		best_t = final_t
-		cfg.set_value("map_car_park", "%s_%s" % [kind, car_id], best_t)
+		cfg.set_value("map_" + save_as, "%s_%s" % [kind, car_id], best_t)
 		var f := FileAccess.open(_ghost_file(kind), FileAccess.WRITE)
 		if f != null:
 			f.store_var(rec)
 	var tg := _targets(kind)
 	var medal := 3 if final_t <= tg[0] else (2 if final_t <= tg[1] else (1 if final_t <= tg[2] else 0))
-	var had := int(cfg.get_value("map_car_park", "medal_" + kind, 0))
+	var had := int(cfg.get_value("map_" + save_as, "medal_" + kind, 0))
 	if medal > had:
-		cfg.set_value("map_car_park", "medal_" + kind, medal)
+		cfg.set_value("map_" + save_as, "medal_" + kind, medal)
 		var pay := 0
 		for k in range(had + 1, medal + 1):
 			pay += MEDAL_PAY[k]
@@ -1077,7 +1130,7 @@ func _draw_ghost(n: Node2D) -> void:
 	var rel := ang - cam_rot
 	var k := int(roundf(fposmod(rel, TAU) / TAU * 64.0)) % 64
 	var sz := Vector2.ONE * car_px * car_scale
-	var fade := 0.32 * smoothstep(40.0, 130.0, p.distance_to(pos))  # (never hiding your own car)
+	var fade := 0.55 * smoothstep(40.0, 130.0, p.distance_to(pos))  # (never hiding your own car)
 	n.draw_set_transform(p, wrapf(rel - TAU * k / 64.0, -PI, PI) + cam_rot, Vector2(1.0, car_tall))
 	n.draw_texture_rect_region(car_tex, Rect2(-sz * 0.5, sz), Rect2((k % 8) * car_px, (k / 8) * car_px, car_px, car_px), Color(0.75, 0.8, 0.95, fade))
 	n.draw_set_transform(Vector2.ZERO)
@@ -1087,6 +1140,8 @@ func _draw_ghost(n: Node2D) -> void:
 func _draw_top(n: Node2D) -> void:
 	super._draw_top(n)
 	if state != "play" or not (lap_on or gym >= 0):
+		return
+	if _elsewhere():
 		return
 	var to: Vector2 = GYM[gym][1] if gym >= 0 else (GATES[next_gate][0] + GATES[next_gate][1]) * 0.5
 	var d := to - pos
@@ -1174,8 +1229,9 @@ func _slant_all() -> void:
 	car_tall = 1.0 / sin(PITCH)  # (the car's pictures are already drawn at the slant)
 
 
-func _lift_car(_up_by: float) -> void:
-	pass  # (_follow does it: up the ramp too)
+func _lift_car(up_by: float) -> void:
+	if _elsewhere():
+		super._lift_car(up_by)  # (_follow does it: up the ramp too)
 
 
 func _slant_in(n: Node) -> void:
@@ -1187,7 +1243,7 @@ func _slant_in(n: Node) -> void:
 
 ## Drawn through the slant, and never left out for being off a straight-down view.
 func _slanted(c: CanvasItem) -> void:
-	if c.material != null and c.material in [ink_mat, slant_pic]:
+	if c.material != null and (c.material in [ink_mat, slant_pic] or c.material.has_meta("own")):
 		RenderingServer.canvas_item_set_custom_rect(c.get_canvas_item(), true, Rect2(-1e6, -1e6, 2e6, 2e6))
 		return  # (drawn at its real height, by the same camera)
 	c.material = null
@@ -1219,6 +1275,13 @@ func _stand_up() -> void:
 	ink_mat.set_shader_parameter("cam_h", 0.0)
 	ink_mat.set_shader_parameter("strength", 1.0)
 	ink_mat.set_shader_parameter("spread", Vector2.ONE)
+	roadside.look_through(ink_mat, flat_end, "v = vec2(v.x, v.y * pitch.y - up * pitch.x) * k; return focus + vec2(v.x * turn.x - v.y * turn.y, v.x * turn.y + v.y * turn.x);")
+	roadside.own_walls = true
+	roadside.max_bodies = 24
+	for s in solids:
+		roadside.add(s["poly"], HEIGHTS["fuel"] if FUEL.encloses(s["box"]) else 16.0, INF)
+	for q: Rect2 in [Rect2(LOT.position - Vector2(30, 30), Vector2(LOT.size.x + 60, 30)), Rect2(Vector2(LOT.position.x - 30, LOT.end.y), Vector2(LOT.size.x + 60, 30)), Rect2(LOT.position - Vector2(30, 0), Vector2(30, LOT.size.y)), Rect2(Vector2(LOT.end.x, LOT.position.y), Vector2(30, LOT.size.y))]:
+		roadside.add(_corners(q), HEIGHTS["wall"], INF)
 	var list: Array = []  # [shape on the ground, what draws it]
 	for i in cars_at.size():
 		list.append([solids[i]["poly"], func(ink: Ink) -> void: ink.show_car(cars_at[i][0], cars_at[i][1], StartPage.CAR_TINTS[(i * 5 + i / 3) % StartPage.CAR_TINTS.size()], {"hood": i % 9 == 4, "boot": i % 11 == 7})])
@@ -1260,6 +1323,8 @@ func _stand_up() -> void:
 		world.move_child(n, cone_layer.get_index())
 		ink.build(n, ink_mat)
 		stands.append({"node": n, "at": it[2], "poly": it[0]})
+		if LAMPS.any(func(q: Vector2) -> bool: return q.distance_to(it[2]) < 1.0):  # (a lamp post goes over when it is hit)
+			roadside.add(it[0], 60.0, INF, ["stand", it[0], 60.0, it[1], "level"], {"node": n, "ready": true}, 0, ink.v.size(), 21, {"solid": false})
 
 
 ## A length of the wall: painted blocks, red and white in turn.
@@ -1327,6 +1392,9 @@ func _ramp(ink: Ink) -> void:
 ## The car is in the middle of the screen when slow, and a little behind it when quick, by where it is
 ## travelling (smoothed past the swing of a drift). Nothing turns and nothing zooms.
 func _follow(delta: float) -> void:
+	if _elsewhere():  # (the endless road's own camera)
+		super._follow(delta)
+		return
 	cam_rot = YAW
 	cam.ignore_rotation = false
 	var z := _drive_zoom()
@@ -1344,6 +1412,9 @@ func _follow(delta: float) -> void:
 	land.step(cam.position, view / z * 0.5)
 	ink_mat.set_shader_parameter("focus", cam.position)
 	ink_mat.set_shader_parameter("cam_d", LENS * view.y / z)
+	for m: ShaderMaterial in roadside.live:
+		m.set_shader_parameter("focus", cam.position)
+		m.set_shader_parameter("cam_d", LENS * view.y / z)
 	car_off = _up(car_z)
 	# what stands nearer the camera than the car is drawn over it (not while it's up the ramp or in the air)
 	var deep := Vector2.DOWN.rotated(YAW)
@@ -1375,6 +1446,10 @@ func _draw_hud(n: Node2D) -> void:
 	if fade_rect == null:
 		return
 	super._draw_hud(n)  # the points, the combo and the stamps, as in the endless run
+	if _elsewhere():
+		_own_hud(n)
+		_draw_result(n, view.y * 0.24)
+		return
 	var font: Font = ui_font()
 	var y := _top() + 70.0
 	_text(n, font, "%d of %d things done" % [did.size(), TASKS.size()], Vector2(30, y + 68), 24, Color(PEN, 0.7))
@@ -1389,6 +1464,19 @@ func _draw_hud(n: Node2D) -> void:
 		_mid(n, "Over the line starts the gymkhana." if event == "gym" else "Over the line starts the clock, for %d laps." % LAPS, view.y * 0.3 + 52, 28, Color(PEN, 0.8))
 		_mid(n, "Or drive anywhere: things to try are on the ground.", view.y * 0.3 + 88, 28, Color(PEN, 0.8))
 	var h := view.y * 0.24
+	_draw_result(n, h)
+	if clock - lap_done >= 4.0 and clock - did_t < 2.6:
+		var a := smoothstep(0.0, 0.15, clock - did_t) * (1.0 - smoothstep(2.1, 2.6, clock - did_t))
+		_mid(n, String(TASKS[did_last][0]).replace("|", " "), h, 40, Color(PEN, a))
+		_mid(n, "done, %d of %d" % [did.size(), TASKS.size()], h + 46, 34, Color(RED_INK, a))
+
+
+func _own_hud(_n: Node2D) -> void:
+	pass
+
+
+## The last run's time, its medal, and how it compares.
+func _draw_result(n: Node2D, h: float) -> void:
 	if clock - lap_done < 4.0:
 		var a := 1.0 - smoothstep(3.5, 4.0, clock - lap_done)
 		_mid(n, clock_text(res["t"]), h, 84, Color(PEN, a))
@@ -1402,7 +1490,3 @@ func _draw_hud(n: Node2D) -> void:
 		var lb: float = res["last"]
 		if lb > 0.0:
 			_mid(n, ("new best, %.2f s quicker" if float(res["t"]) < lb else "%.2f s from your best") % absf(float(res["t"]) - lb), yy, 28, Color(PEN, 0.75 * a))
-	elif clock - did_t < 2.6:
-		var a := smoothstep(0.0, 0.15, clock - did_t) * (1.0 - smoothstep(2.1, 2.6, clock - did_t))
-		_mid(n, String(TASKS[did_last][0]).replace("|", " "), h, 40, Color(PEN, a))
-		_mid(n, "done, %d of %d" % [did.size(), TASKS.size()], h + 46, 34, Color(RED_INK, a))

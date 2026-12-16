@@ -2,6 +2,7 @@ extends Node2D
 ## The Kaze's own trail: as it slides, flecks of its own paint (teal, cream, coral, now and then a dot of ink)
 ## flick off the rear tyres, skid along the page and fade.
 
+const TyreFx = preload("res://scripts/tyre_fx.gd")
 const INK := Color(0.15, 0.15, 0.19)
 const PAINTS := [Color(0.15, 0.42, 0.5), Color(0.95, 0.9, 0.78), Color(0.94, 0.42, 0.3)]
 const MAX_FLECKS := 90
@@ -47,10 +48,14 @@ func step(delta: float) -> void:
 
 
 func _draw() -> void:
+	var dot: Texture2D = TyreFx.sprites["rubber"]  # (a picture, so that all the flecks go in one draw: circles took one each)
 	for p in flecks:
 		var t := (now - float(p["born"])) / float(p["life"])
 		var col: Color = p["col"]
 		col.a = 0.85 * (1.0 - smoothstep(0.55, 1.0, t))
 		var r: float = p["r"]
-		draw_circle(p["p"], r, col)
-		draw_circle((p["p"] as Vector2) + Vector2(r * 0.3, -r * 0.3), r * 0.45, Color(col.lightened(0.35), col.a * 0.7))  # (the wash lighter where it's thin)
+		var at: Vector2 = p["p"]
+		var half := Vector2.ONE * r * 1.15  # (its edge is soft)
+		draw_texture_rect(dot, Rect2(at - half, half * 2.0), false, col)
+		at += Vector2(r * 0.3, -r * 0.3)
+		draw_texture_rect(dot, Rect2(at - half * 0.45, half * 0.9), false, Color(col.lightened(0.35), col.a * 0.7))  # (the wash lighter where it's thin)

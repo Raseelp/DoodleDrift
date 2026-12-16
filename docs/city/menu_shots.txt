@@ -1,0 +1,60 @@
+	else:
+		main.start_map("city"); await secs(0.3); var t0 := Time.get_ticks_msec(); var big := 0.0
+		tag = "load"
+		while main.current == null or main.current.get("city") == null or main.current._laying(): await get_tree().process_frame
+		tag = ""; for x in ft: big = maxf(big, x[0])
+		c = main.current; v = c.view; print("AT laid ms ", Time.get_ticks_msec() - t0, " longest frame %.0f things %d nodes %d" % [big, c.roadside.squares.size(), c.towers.all.size()])
+		if true:
+			var L = c.city; var d := {"way": [], "blocks": [], "streets": [], "feet": [], "bends": []}
+			var fl := func(p): return Array(p).map(func(q): return [int(q.x), int(q.y)])
+			d["way"] = fl.call(L.way); var bad := 0
+			for p in L.blocks: d["blocks"].append([L._kind(p), fl.call(p), int(L._area(p))])
+			for s in L.lines: d["streets"].append(fl.call(s[2]))
+			for b in L.bends: d["bends"].append(b[1])
+			var seen := {}
+			for sq in c.roadside.squares:
+				for it in c.roadside.squares[sq]:
+					var ft2: PackedVector2Array = it["foot"]
+					if ft2.size() < 3 or seen.has(ft2[0]) or ft2[0].x < -170 or ft2[0].x > 6150 or ft2[0].y > 5160 or ft2[0].y < 800: continue
+					seen[ft2[0]] = true
+					var hit := 0
+					for k in ft2.size():
+						for e in [0.0, 0.33, 0.66]:
+							var q := ft2[k].lerp(ft2[(k + 1) % ft2.size()], e)
+							if L.off_lap(q) < 88.0: hit = 2
+							elif hit == 0 and it["h"] > 22.0:
+								for s in L.lines:
+									if Array(s[1]).any(func(w): return w.distance_to(q) < s[0] - 3.0): hit = 1
+					if it["h"] > 22.0: d["feet"].append([fl.call(ft2), int(it["h"]), hit])
+					if hit > 0 and it["h"] > 22.0 and bad < 14: bad += 1; print("AT ON ROAD ", hit, " h %.0f " % it["h"], ft2[0], " size %.0f" % ft2[0].distance_to(ft2[2]), " ", (it["job"][0] if it.get("job") else "-"))
+			var r0 := 1e9
+			for k in L.way.size():
+				var a := absf(L._turn(k)); r0 = minf(r0, 168.0 / maxf(a, 0.001))
+			print("AT lap px ", L.way.size() * 14, " tightest radius %.0f blocks %d bends %d" % [r0, L.blocks.size(), L.bends.size()])
+			FileAccess.open("res://tools_tmp/plan.json", FileAccess.WRITE).store_string(JSON.stringify(d))
+		c.city.bends = c.city.bends; await secs(1.0); finger(true); await secs(0.4); finger(false); await secs(0.5); c.lap_on = false
+		c.towers.mat.shader.code = c.towers.mat.shader.code.replace(": 0.27)", ": 0.04)"); c.street.layer.modulate = Color.WHITE
+		var L2: Array = [["b", Vector2(3640, 1860), Vector2(3760, 1720), 0.42, 0.86], ["c", Vector2(3640, 1860), Vector2(3700, 1640), 0.5, 0.86]]
+		for s in L2:
+			var way2: PackedVector2Array = c.city.way; var kk: int = c.city.near_way(s[1]) - 46; var N := way2.size()
+			c._end_marks()
+			for ch in c.marks_layer.get_children(): ch.visible = false
+			c.set_process(true); c.state = "play"; c.ui.visible = false; c.arrow.visible = false
+			c.pos = way2[(kk + N) % N]; c.vdir = (way2[(kk + 4 + N) % N] - c.pos).angle(); c.speed = 0.0
+			for q in 50: c.pos = way2[(kk + N) % N]; c.speed = 0.0; await get_tree().process_frame
+			c._end_marks()
+			for ch in c.marks_layer.get_children(): ch.visible = false
+			for q in 400:
+				var best2 := kk
+				for e in range(kk, kk + 12):
+					if way2[(e + N) % N].distance_to(c.pos) < way2[(best2 + N) % N].distance_to(c.pos): best2 = e
+				kk = best2
+				if kk >= c.city.near_way(s[1]): break
+				c.vdir = lerp_angle(c.vdir, (way2[(kk + 9 + N) % N] - c.pos).angle(), 0.22)
+				var sl2 := clampf(wrapf((way2[(kk + 17 + N) % N] - way2[(kk + 13 + N) % N]).angle() - c.vdir, -PI, PI) * 0.9, -0.8, 0.8)
+				c.heading = c.vdir + sl2; c.slip = absf(sl2); c.speed = maxf(c.speed, 230.0)
+				await get_tree().process_frame
+			c.set_process(false); c.city.show_round(Rect2(s[2], Vector2.ZERO).grow(2600.0))
+			c._aim(s[2], s[3], 1.0, 0.0, s[4]); c.depth.update(0.016, c.pos, 0.0); c._aim(s[2], s[3], 1.0, 0.0, s[4])
+			await get_tree().process_frame; RenderingServer.force_draw(false); get_viewport().get_texture().get_image().save_png("res://tools_tmp/s_%s.png" % s[0])
+		print("AT shots done")

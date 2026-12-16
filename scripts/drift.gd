@@ -23,6 +23,15 @@ const Wonders = preload("res://scripts/wonders.gd")
 const Mountains = preload("res://scripts/mountains.gd")
 const TyreFx = preload("res://scripts/tyre_fx.gd")
 const WindFx = preload("res://scripts/wind_fx.gd")
+const SmokeFx = preload("res://scripts/smoke_fx.gd")
+const LeafFx = preload("res://scripts/leaf_fx.gd")
+const DustFx = preload("res://scripts/dust_fx.gd")
+const WakeFx = preload("res://scripts/wake_fx.gd")
+const TearFx = preload("res://scripts/tear_fx.gd")
+const MudFx = preload("res://scripts/mud_fx.gd")
+const SlickFx = preload("res://scripts/slick_fx.gd")
+const Roadside = preload("res://scripts/roadside.gd")
+const Siren = preload("res://scripts/siren.gd")
 const StartPage = preload("res://scripts/start_page.gd")
 const PauseNote = preload("res://scripts/pause_note.gd")
 
@@ -30,13 +39,15 @@ const PauseNote = preload("res://scripts/pause_note.gd")
 ## "painted": the car's length in the first picture, px (measured from the sheet: the sheets are kept
 ## compressed on the graphics chip, so they're never read back to measure them in the game).
 const CARS := {
-	"evo": {"name": "Red Evo", "sheet": "res://cars/evo.png", "px": 192, "painted": 157},
+	"evo": {"name": "Inazuma", "sheet": "res://cars/inazuma.png", "px": 192, "painted": 154, "fx": "leaves"},  # (our own car: tools/make_car.gd)
 	"s14": {"name": "Kaze S2", "sheet": "res://cars/kaze.png", "px": 192, "painted": 154, "fx": "wind"},  # (our own car: tools/make_car.gd)
-	"r34": {"name": "Skyline R34", "sheet": "res://cars/r34.png", "px": 192, "painted": 154},
-	"polestar": {"name": "Polestar 1", "sheet": "res://cars/polestar.png", "px": 192, "painted": 154},
-	"mustang": {"name": "Mustang GT", "sheet": "res://cars/mustang.png", "px": 192, "painted": 154},
-	"shelby": {"name": "Shelby GT500", "sheet": "res://cars/shelby.png", "px": 192, "painted": 154},
-	"datsun": {"name": "Datsun 240K", "sheet": "res://cars/datsun.png", "px": 192, "painted": 154},
+	"r34": {"name": "Tsuki", "sheet": "res://cars/tsuki.png", "px": 192, "painted": 154, "fx": "dust"},  # (our own car: tools/make_car.gd)
+	"polestar": {"name": "Nishiki", "sheet": "res://cars/nishiki.png", "px": 192, "painted": 154, "fx": "wake"},  # (our own car: tools/make_car.gd)
+	"mustang": {"name": "Hagane", "sheet": "res://cars/hagane.png", "px": 192, "painted": 154, "fx": "forge"},  # (our own car: tools/make_car.gd)
+	"shelby": {"name": "Okami", "sheet": "res://cars/okami.png", "px": 192, "painted": 154, "siren": true, "fx": "tear"},  # (our own car: tools/make_car.gd)
+	"pickup": {"name": "Doro", "sheet": "res://cars/doro.png", "px": 192, "painted": 154, "fx": "mud"},  # (our own car: tools/make_car.gd)
+	"buggy": {"name": "Hayate", "sheet": "res://cars/hayate.png", "px": 192, "painted": 138, "fx": "slick"},  # (our own car: tools/make_car.gd)
+	"datsun": {"name": "Kumo", "sheet": "res://cars/kumo.png", "px": 192, "painted": 154, "fx": "smoke"},  # (our own car: tools/make_car.gd)
 }
 const Vehicles = preload("res://scripts/vehicles.gd")
 ## Papers: seamless textures, no printed lines.
@@ -171,6 +182,8 @@ const ENGINES := {
 	"mustang": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500]},  # a big cross-plane V8
 	"shelby": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500]},  # the same V8, supercharged
 	"datsun": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500]},  # a straight six
+	"pickup": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500], "as": "mustang"},  # (borrows the Hagane's V8)
+	"buggy": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000], "as": "r34"},  # (borrows the Tsuki's six, the highest revving)
 	"generic": {"layers": [["res://sounds/engine_generic/loop_5.ogg", 3000.0]]},
 }
 ## The road's ink, per drawing style: texture, colour, width, chance a stroke is gone over again, chance of
@@ -182,6 +195,7 @@ const INK := {
 	3: ["pencil_soft", Color(0.13, 0.13, 0.15, 0.95), 5.6, 0.3, 0.6],
 	4: ["pencil", Color(0.17, 0.17, 0.2, 0.95), 4.2, 0.4, 0.3],
 }
+const HAZE := {"tear": 0.2, "mud": 0.2, "slick": 0.3}  # how much tyre smoke, where a car's own trail has to be seen through it
 const MARK_POINTS := 28  # a skid or tear being drawn is handed to a still node after this many points
 
 ## Kept for the whole session: the 3D car model (slow to load) and each car sheet's measured length.
@@ -190,6 +204,7 @@ static var page_tex := {}  # page and stroke textures, the hand font
 static var car_len_px := {}
 const SHEET_TILT_COS := 0.8660254  # the cars' pictures are drawn from 30 degrees off overhead (tools/render_cars.gd)
 var car_spec: Dictionary = {}  # the driven car's real measures (vehicles.gd SPECS), for where its tyres are
+var car_pipe := Vector3.ZERO  # (where its exhaust is: vehicles.gd EXHAUST)
 var car_fade := 1.0  # the car's picture, faded while the garage's close look has it (garage.gd)
 
 var rng := RandomNumberGenerator.new()
@@ -229,6 +244,8 @@ var car_scale := 1.0
 var hd: Dictionary = Vehicles.handling(Vehicles.STARTER)  # the driven car's handling, from its real specs (vehicles.gd)
 
 # The road: centre points, their widths, running length
+var roams := false  # (a place to drive about in, not one road: city_map.gd)
+var edge_sides: Array = [-1.0, 1.0]  # which of its edges _chunk strokes
 var road := PackedVector2Array()
 var widths := PackedFloat32Array()
 var lens := PackedFloat32Array()
@@ -280,7 +297,9 @@ var mark_group := 24  # how many finished marks share a node (car_park.gd has fe
 var still_marks: Array = []
 var prune_jobs: Array = []  # (the clean-up behind the car still to do: _track does one a frame)
 var mark_bucket: Node2D
-var bucket_fns: Array = []  # {node, p}
+var bucket: Array = []  # the triangles of the group being filled (_mark_parts), and how many marks are in it
+var bucket_n := 0
+var tri_idx := PackedInt32Array()
 var towers: Towers  # the tall buildings that really stand up (towers.gd)
 var world: Node2D  # everything on the paper (the 3D cameras film it; the screen hides it then)
 const PACE := 1.18  # how much quicker than vehicles.gd's numbers everything about the car's speed is, everywhere
@@ -311,8 +330,17 @@ var cam_goal_pos := Vector2.ZERO
 var car_model := ""
 var coins: Array = []  # {p, got}
 var flakes: Array = []  # torn paper bits flying
-var car_fx := ""  # the car's own effect, if it has one ("wind": the Kaze)
+var car_siren := false  # it has a light bar, flashing (siren.gd)
+var car_fx := ""  # the car's own effect, if it has one ("wind": the Kaze, "smoke": the Kumo, "leaves": the Inazuma, "dust": the Tsuki, "forge": the Hagane, "wake": the Nishiki, "tear": the Okami, "mud": the Doro, "slick": the Hayate)
 var wind: WindFx  # the Kaze's own trail: flecks of its paint (wind_fx.gd)
+var smoke: SmokeFx  # the Kumo's: one drawn bank of smoke (smoke_fx.gd)
+var leaves: LeafFx  # the Inazuma's: maple leaves blown up off the road (leaf_fx.gd)
+var wake: WakeFx  # the Nishiki's: a wake on the road (wake_fx.gd)
+var roadside: Roadside  # what the car runs into beside the road (roadside.gd)
+var tear: TearFx  # the Okami's: the page ripped open (tear_fx.gd)
+var mud: MudFx  # the Doro's: thin mud with its tread in it (mud_fx.gd)
+var slick: SlickFx  # the Hayate's: wide marks of rubber, bits of it, sparks (slick_fx.gd)
+var dust: DustFx  # the Tsuki's: moon dust with stars in it (dust_fx.gd)
 var fx: TyreFx  # smoke and rubber while sliding, graphite and eraser crumbs while tearing (tyre_fx.gd)
 var pop_t := -9.0  # when the last piece was collected (the HUD handful pops)
 var chads_up: Array = []  # collected confetti tumbling away: {p, v, a, t, dir}
@@ -428,6 +456,7 @@ func _ready() -> void:
 	hd = Vehicles.handling(car_id)
 	_quicken()
 	car_spec = Vehicles.SPECS[car_id]
+	car_pipe = Vehicles.EXHAUST.get(car_id, Vector3(-2.2, 0.3, 0.3))
 	var pap: Dictionary = PAPERS.get(String(cfg.get_value("dev", "paper", "white")), PAPERS["white"])
 	var jump: Dictionary = JUMPS.get(String(cfg.get_value("dev", "jump", "off")), JUMPS["off"])
 	if jump.has("district"):
@@ -438,6 +467,7 @@ func _ready() -> void:
 		jump_forced = false
 	car_tex = load(car["sheet"])
 	car_fx = String(car.get("fx", ""))
+	car_siren = car.get("siren", false)
 	car_model = String(car.get("model", ""))
 	car_px = int(car["px"])
 	if not car_len_px.has(car["sheet"]):
@@ -505,6 +535,8 @@ func _build(paper_tex: Texture2D) -> void:
 	world.add_child(page_under)
 	var street_layer := Node2D.new()  # kerbs, lines and the rest of the street: under the road's pencil edges
 	world.add_child(street_layer)
+	roadside = Roadside.new()
+	add_child(roadside)
 	street = Street.new()
 	add_child(street)
 	street.setup(self, street_layer)
@@ -549,6 +581,36 @@ func _build(paper_tex: Texture2D) -> void:
 	wind = WindFx.new()
 	wind.density = fx.density
 	world.add_child(wind)
+	smoke = SmokeFx.new()
+	smoke.g = self
+	smoke.density = fx.density
+	world.add_child(smoke)
+	leaves = LeafFx.new()
+	leaves.g = self
+	leaves.density = fx.density
+	world.add_child(leaves)
+	dust = DustFx.new()
+	dust.g = self
+	dust.density = fx.density
+	world.add_child(dust)
+	wake = WakeFx.new()
+	wake.g = self
+	wake.density = fx.density
+	world.add_child(wake)
+	tear = TearFx.new()
+	tear.g = self
+	tear.density = fx.density
+	world.add_child(tear)
+	mud = MudFx.new()
+	mud.g = self
+	mud.density = fx.density
+	world.add_child(mud)
+	slick = SlickFx.new()
+	slick.g = self
+	slick.density = fx.density
+	world.add_child(slick)
+	_trails_under()
+	roadside.setup(self, top)
 	wonders = Wonders.new()
 	add_child(wonders)
 	wonders.setup(self)
@@ -750,10 +812,10 @@ const PHRASES := [
 var dbg := {"grow": 0, "grow_us": 0, "marks_us": 0, "rushed": 0}  # benchmark counters (scripts/bench.gd reads them)
 
 
-func _grow_road() -> void:
+func _grow_road(ahead := 2200.0) -> void:
 	var t0 := Time.get_ticks_usec()
 	var grown := 0
-	while lens[lens.size() - 1] < _progress_len() + 2200.0:
+	while lens[lens.size() - 1] < _progress_len() + ahead:
 		if grown >= 1 and clock > 0.1 and Street.spread:
 			break  # one piece a frame while driving (it's laid far ahead), so a frame never does several
 		if street.booking() and lens[lens.size() - 1] > _progress_len() + 900.0:
@@ -1066,7 +1128,7 @@ func _chunk(from: int, to := -1, parent: Node = null) -> Node2D:
 	var red_ink: Array = inks.edge_ink(ls[0])
 	if not red_ink.is_empty():  # a red-ink chapter: the edges are walls
 		ink = red_ink
-	for side in [-1.0, 1.0]:
+	for side: float in edge_sides:
 		var edge := PackedVector2Array()
 		edge.resize(m)
 		for i in m:
@@ -1345,6 +1407,7 @@ func _levels(delta: float) -> void:
 				over_group.add_child(mk)
 				on_upper["marks"] = mk
 				chunks.append({"node": mk, "end_len": float(on_upper["up_b"]) + 900.0})
+		_trails_under()
 	var under := on_upper.is_empty() and depth.under_something(pos)  # (never faded while on top of it)
 	var a := over_group.self_modulate.a
 	# raised things are drawn as one group, whose size goes by their plain places, not where the slant shows them:
@@ -1624,6 +1687,7 @@ func _process(delta: float) -> void:
 			heading += spin * delta
 			speed = move_toward(speed, 0.0, 300.0 * delta)
 			pos += Vector2.from_angle(vdir) * speed * delta
+			roadside.meet()
 	_effects(delta)
 	bank_t += delta
 	if bank_t > 1.0:
@@ -1634,6 +1698,14 @@ func _process(delta: float) -> void:
 		start_page.after(delta)  # the drone heads back to the pit
 	fx.step(delta)
 	wind.step(delta)
+	smoke.step(delta)
+	leaves.step(delta)
+	dust.step(delta)
+	wake.step(delta)
+	tear.step(delta)
+	mud.step(delta)
+	slick.step(delta)
+	roadside.step(delta)
 	inks.update()
 	_squeal(delta)
 	_engine(delta)
@@ -1778,8 +1850,10 @@ func apply_dev(key: String, value: Variant) -> void:
 			hd = Vehicles.handling(cid)
 			_quicken()
 			car_spec = Vehicles.SPECS[cid]
+			car_pipe = Vehicles.EXHAUST.get(cid, Vector3(-2.2, 0.3, 0.3))
 			car_tex = load(car["sheet"])
 			car_fx = String(car.get("fx", ""))
+			car_siren = car.get("siren", false)
 			_load_engine(cid)
 			car_px = int(car["px"])
 			if not car_len_px.has(car["sheet"]):
@@ -1790,6 +1864,13 @@ func apply_dev(key: String, value: Variant) -> void:
 		"graphics":
 			fx.density = 0.5 if String(value) == "low" else 1.0
 			wind.density = fx.density
+			smoke.density = fx.density
+			leaves.density = fx.density
+			dust.density = fx.density
+			wake.density = fx.density
+			tear.density = fx.density
+			mud.density = fx.density
+			slick.density = fx.density
 		"music":
 			_radio()
 
@@ -1823,6 +1904,7 @@ func _move(delta: float) -> void:
 	else:
 		speed += (cruise - speed) * (1.0 - exp(-delta * 0.7))
 	pos += Vector2.from_angle(vdir) * speed * delta
+	roadside.meet()
 	_air(delta)
 	_seam_bump()
 	if in_lot:
@@ -1833,6 +1915,38 @@ func _move(delta: float) -> void:
 		_crash("Over the red line")
 	if off > half + 170.0:
 		_crash("Lost the road")
+
+
+var wall_hit := -9.0  # when it last struck something solid
+
+
+## Against something solid: moved out of it (`way`), its travel turned along it, the rest of its speed lost. The more
+## straight into it, the more is lost. `rail`: a crash barrier, which gives: it only scrapes.
+func _against(way: Vector2, rail: bool) -> void:
+	var nrm := way.normalized()
+	pos += way
+	var d := Vector2.from_angle(vdir)
+	var into := -d.dot(nrm)
+	if into <= 0.0:
+		return  # (already coming away from it)
+	var along := d + nrm * into
+	if along.length() < 0.15:  # straight in: off to the side being held
+		along = nrm.orthogonal() * (-1.0 if held_side > 0 else 1.0) * 0.15
+	var back := 0.06 if rail else 0.12 + 0.2 * into
+	vdir = (along.normalized() + nrm * back).angle()
+	slide["b"] = clampf(wrapf(heading - vdir, -PI, PI), -1.2, 1.2)
+	heading = vdir + slide["b"]
+	if not rail or into > 0.4:
+		slip_v *= 0.3
+	speed *= (1.0 - 0.3 * into) if rail else lerpf(1.0, 0.3, into)
+	if clock - wall_hit > 0.25:
+		_play("crash" if into > 0.5 and not rail else "bump", lerpf(-16.0, -5.0, into), 1.25 if rail else 1.0)
+		Game.vibrate(int(lerpf(8.0, 45.0, into)))
+		jolt_t = clock
+		jolt_k = lerpf(0.1, 0.8, into)
+		if into > 0.5 and state == "play":
+			_bank_chain()
+	wall_hit = clock
 
 
 ## The car's height: on the ground it follows the ground; over a sharp crest at speed the ground falls away
@@ -1898,16 +2012,41 @@ func _jolt() -> float:
 func _wheels() -> Array:
 	var m: float = hd["CAR_LEN"] / float(car_spec.get("len", 4.5))  # (page units per metre)
 	var tr: float = float(car_spec.get("tr", 0.73)) * m
+	var ftr: float = float(car_spec.get("ftr", car_spec.get("tr", 0.73))) * m  # (the fronts, where they stand wider or closer)
 	var fa: float = float(car_spec.get("fa", 1.27)) * m
 	var ra: float = float(car_spec.get("ra", -1.31)) * m
 	var f := Vector2.from_angle(heading)
 	var r := f.orthogonal()
 	var out := []
-	for o in [f * ra + r * tr, f * ra - r * tr, f * fa + r * tr, f * fa - r * tr]:
+	for o in [f * ra + r * tr, f * ra - r * tr, f * fa + r * ftr, f * fa - r * ftr]:
 		var v: Vector2 = (o as Vector2).rotated(-cam_rot)
 		v.y *= SHEET_TILT_COS
 		out.append(pos + v.rotated(cam_rot))
 	return out
+
+
+## The two ends of its exhaust on the page, seen as its picture is (higher up is further up the screen): where its own
+## effect comes out.
+func _pipes() -> Array:
+	var m: float = hd["CAR_LEN"] / float(car_spec.get("len", 4.5))
+	var ex: Vector3 = car_pipe * m
+	var out := []
+	for e: float in [1.0, -1.0]:
+		var v := Vector2(ex.x, ex.z * e).rotated(heading - cam_rot)
+		v.y = v.y * SHEET_TILT_COS - ex.y * 0.5
+		out.append(pos + v.rotated(cam_rot))
+	return out
+
+
+## The cars' own effects are drawn just under the car, so nothing that comes out of it shows over it, and the tyre smoke
+## just over it: all of it under whatever the car is under (a bridge, an upper road, a building), and seen through that
+## only as much as the car is.
+func _trails_under() -> void:
+	for n: Node2D in [wind, smoke, leaves, dust, wake, tear, mud, slick, fx.over]:
+		var at := top.get_index() + (1 if n == fx.over else 0)
+		world.move_child(n, at - (1 if n.get_index() < top.get_index() else 0))
+		n.use_parent_material = on_upper.is_empty()  # (up on a bridge, they're at its height too)
+		n.material = null if on_upper.is_empty() else on_upper["mat"]
 
 
 ## Graphite skids whenever it slides; past a hard slide the tyres start ripping the paper itself.
@@ -1929,7 +2068,7 @@ func _marks() -> void:
 		var front := k >= 2
 		if skid_on[1 if front else 0]:
 			if live_skid[k] == null:
-				live_skid[k] = {"pts": PackedVector2Array([w]), "a": 0.6 if front else 1.0, "col": inks.skid_col(), "w": 4.5 if front else 6.0}
+				live_skid[k] = {"pts": PackedVector2Array([w]), "a": 0.6 if front else 0.35 if car_fx in ["mud", "slick"] else 1.0, "col": inks.skid_col(), "w": 4.5 if front else 6.0}
 			var sk: Dictionary = live_skid[k]
 			var pts: PackedVector2Array = sk["pts"]
 			if pts[pts.size() - 1].distance_to(w) > 5.0:
@@ -1963,9 +2102,25 @@ func _marks() -> void:
 					live_tear[k] = {"pts": PackedVector2Array([tp[tp.size() - 2], w]), "w": PackedFloat32Array([ww[ww.size() - 2], ww[ww.size() - 1]]), "seed": t["seed"] + 7.0, "joined": true}
 		elif live_tear[k] != null:
 			_still_tear(k, true)
+	fx.haze = HAZE.get(car_fx, 1.0)
 	fx.emit(get_process_delta_time(), [wheels[0], wheels[1]], vdir, speed, slip, hd["SPEED"], skid_on[0], ripping)
 	if car_fx == "wind":
-		wind.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], [wheels[0], wheels[1]])
+		wind.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], _pipes())
+	elif car_fx == "smoke" or car_fx == "forge":
+		smoke.forge = car_fx == "forge"
+		smoke.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], _pipes())
+	elif car_fx == "leaves":
+		leaves.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], _pipes())
+	elif car_fx == "wake":
+		wake.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], _pipes())
+	elif car_fx == "tear":
+		tear.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], _pipes())
+	elif car_fx == "mud":
+		mud.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], [wheels[0], wheels[1]])
+	elif car_fx == "slick":
+		slick.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], [wheels[0], wheels[1]])
+	elif car_fx == "dust":
+		dust.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], _pipes())
 
 
 func _still_skid(k: int) -> void:
@@ -1973,7 +2128,9 @@ func _still_skid(k: int) -> void:
 	live_skid[k] = null
 	if (sk["pts"] as PackedVector2Array).size() < 2:
 		return
-	_still(func(c: Node2D, ph: int): if ph == 0: _draw_skid(c, sk), sk["pts"])
+	var parts := _mark_parts()
+	_skid_tris(sk, parts)
+	_still(parts, sk["pts"])
 
 
 func _still_tear(k: int, ends: bool) -> void:
@@ -1982,32 +2139,33 @@ func _still_tear(k: int, ends: bool) -> void:
 	if (t["pts"] as PackedVector2Array).size() < 2:
 		return
 	t["end"] = ends
-	_still(func(c: Node2D, ph: int): if ph > 0: _draw_tear(c, t, ph), t["pts"])
+	var parts := _mark_parts()
+	_tear_tris(t, parts)
+	_still(parts, t["pts"])
 
 
 ## Finished marks are drawn in groups of up to 24 per node (one node each cost the phone hundreds of draw
 ## calls on a drifty run). A group is redrawn when a mark joins it, then stays still.
-func _still(fn: Callable, pts: PackedVector2Array) -> void:
+func _still(parts: Array, pts: PackedVector2Array) -> void:
 	var box := Rect2(pts[0], Vector2.ZERO)
 	for q in pts:
 		box = box.expand(q)
 	box = box.grow(16.0)
 	var parent: Node = on_upper["marks"] if on_upper.has("marks") and is_instance_valid(on_upper["marks"]) else marks_layer
-	if mark_bucket == null or not is_instance_valid(mark_bucket) or bucket_fns.size() >= mark_group or mark_bucket.get_parent() != parent:
-		var fns: Array = []
-		bucket_fns = fns
+	if mark_bucket == null or not is_instance_valid(mark_bucket) or bucket_n >= mark_group or mark_bucket.get_parent() != parent:
+		var all := _mark_parts()
+		bucket = all
+		bucket_n = 0
 		mark_bucket = DrawNode.new()
 		mark_bucket.draw_fn = func(c: Node2D):
-			# in passes, one kind of drawing at a time (skids; then each part of every rip), so each pass is
-			# one batch: drawn mark by mark, a rip's four kinds of drawing broke the batch every time
-			for ph in 5:
-				for f in fns:
-					(f as Callable).call(c, ph)
+			_draw_parts(c, all)
 		parent.add_child(mark_bucket)
 		if parent != marks_layer:
 			mark_bucket.use_parent_material = true  # (drawn through the bridge's lift, on its deck)
 		still_marks.append({"node": mark_bucket, "box": box})
-	bucket_fns.append(fn)
+	for k in parts.size():  # (only the new mark's triangles are worked out; the rest are kept)
+		_add_tris(bucket[k], parts[k][0], parts[k][1])
+	bucket_n += 1
 	var last: Dictionary = still_marks[still_marks.size() - 1]
 	last["box"] = (last["box"] as Rect2).merge(box)  # a group is dropped only once all of it is off screen
 	mark_bucket.queue_redraw()
@@ -2047,7 +2205,7 @@ func launch(car_id: String) -> void:
 	if starter == null:
 		starter = AudioStreamPlayer.new()
 		add_child(starter)
-	var start := "res://sounds/engines/%s/start.wav" % car_id
+	var start := "res://sounds/engines/%s/start.wav" % ENGINES.get(car_id, {}).get("as", car_id)
 	if Game.sound_on and ResourceLoader.exists(start):  # (a car without one: its engine just comes in)
 		starter.stream = load(start)
 		starter.volume_db = -6.0
@@ -2077,10 +2235,10 @@ func _load_engine(car_id: String) -> void:
 	if eng.has("rpm"):
 		for r in eng["rpm"]:
 			var on := AudioStreamPlayer.new()
-			on.stream = load("res://sounds/engines/%s/on_%d.wav" % [car_id, r])
+			on.stream = load("res://sounds/engines/%s/on_%d.wav" % [eng.get("as", car_id), r])
 			add_child(on)
 			var off := AudioStreamPlayer.new()
-			off.stream = load("res://sounds/engines/%s/off_%d.wav" % [car_id, r])
+			off.stream = load("res://sounds/engines/%s/off_%d.wav" % [eng.get("as", car_id), r])
 			add_child(off)
 			engine_layers.append([on, off, float(r)])
 		engine_top = float(eng["rpm"][eng["rpm"].size() - 1])
@@ -2415,7 +2573,7 @@ func _intro(delta: float) -> void:
 		pos += Vector2.from_angle(vdir) * speed * delta
 	var done := off_line or start_page.drive_exit(delta)
 	_marks()
-	if start_page.menu.map_id() == "car_park":
+	if start_page.menu.map_id() != "open_road":
 		off_line = done
 		if map_cover == null and (done or start_page.driver.s > start_page.driver.total * 0.5):
 			map_cover = ColorRect.new()
@@ -2428,6 +2586,8 @@ func _intro(delta: float) -> void:
 			if map_cover.color.a >= 1.0:
 				map_requested.emit(start_page.menu.mode_id())
 		return
+	if start_page.driver.s > 250.0:  # (well under way)
+		_grow_road(3200.0)  # further than the run needs at first: built now, not just as the road becomes yours
 	if done or start_page.can_take_over(road[START_JOIN]):  # as soon as it has turned onto the road, it's yours
 		state = "play"
 		slip_v = start_page.driver.slip_v
@@ -2529,12 +2689,71 @@ func _draw_road(n: Node2D, pts: PackedVector2Array, ls: PackedFloat32Array) -> v
 			n.draw_line(pts[i], pts[i + 3], Color(0.25, 0.25, 0.28, 0.4), 2.2, true)
 
 
-func _draw_skid(n: Node2D, sk: Dictionary) -> void:
+## Marks are kept as triangles, in the order they lie on each other: the skids, then each part of the rips (its
+## shadow, edge and hole, the wood's grain, its flaps, their creases). Each part is [points, colours].
+func _mark_parts() -> Array:
+	var out: Array = []
+	for k in 5:
+		out.append([PackedVector2Array(), PackedColorArray()])
+	return out
+
+
+## All of them in one draw call. (Drawn as lines, every mark was a call of its own: hundreds in a long drift.)
+func _draw_parts(n: Node2D, parts: Array) -> void:
+	var pts := PackedVector2Array()
+	var cols := PackedColorArray()
+	for p: Array in parts:
+		pts.append_array(p[0])
+		cols.append_array(p[1])
+	_tris(n, pts, cols)
+
+
+## A line along the points as triangles, added to a part.
+func _line_tris(pts: PackedVector2Array, col: Color, wide: float, part: Array) -> void:
+	var m := pts.size()
+	if m < 2:
+		return
+	var v := PackedVector2Array()
+	v.resize((m - 1) * 6)
+	var l0 := Vector2.ZERO
+	var r0 := Vector2.ZERO
+	for i in m:
+		var side := (pts[mini(m - 1, i + 1)] - pts[maxi(0, i - 1)]).normalized().orthogonal() * wide * 0.5
+		var l1 := pts[i] + side
+		var r1 := pts[i] - side
+		if i > 0:
+			var o := (i - 1) * 6
+			v[o] = l0
+			v[o + 1] = l1
+			v[o + 2] = r1
+			v[o + 3] = l0
+			v[o + 4] = r1
+			v[o + 5] = r0
+		l0 = l1
+		r0 = r1
+	var c := PackedColorArray()
+	c.resize(v.size())
+	c.fill(col)
+	_add_tris(part, v, c)
+
+
+## More triangles for a part. (Put back into it: what comes out of an array may be a copy.)
+func _add_tris(part: Array, pts: PackedVector2Array, cols: PackedColorArray) -> void:
+	var v: PackedVector2Array = part[0]
+	var c: PackedColorArray = part[1]
+	v.append_array(pts)
+	c.append_array(cols)
+	part[0] = v
+	part[1] = c
+
+
+func _skid_tris(sk: Dictionary, parts: Array) -> void:
 	var col: Color = sk.get("col", Color(0.2, 0.2, 0.22, 0.45))
-	n.draw_polyline(sk["pts"], Color(col, col.a * float(sk["a"])), float(sk.get("w", 5.0)), false)  # no antialiasing: soft enough, and it batches
+	_line_tris(sk["pts"], Color(col, col.a * float(sk["a"])), float(sk.get("w", 5.0)), parts[0])
 
 
 func _draw_live(n: Node2D) -> void:
+	var parts := _mark_parts()
 	for k in 4:
 		if live_skid[k] != null:  # drawn on to the tyre itself, so the end doesn't jump as points are added
 			var tip: Dictionary = (live_skid[k] as Dictionary).duplicate()
@@ -2543,15 +2762,16 @@ func _draw_live(n: Node2D) -> void:
 				pts.append(skid_tip[k])
 			tip["pts"] = pts
 			if pts.size() >= 2:
-				_draw_skid(n, tip)
+				_skid_tris(tip, parts)
 	for k in 2:
 		if live_tear[k] != null:
-			_draw_tear(n, live_tear[k])
+			_tear_tris(live_tear[k], parts)
+	_draw_parts(n, parts)
 
 
 ## A rip: a soft shadow where the torn edge lifts, the white fibrous core of the paper, the wooden desk
 ## through the hole, and little curled flaps along it.
-func _draw_tear(n: Node2D, t: Dictionary, ph := -1) -> void:  # ph: only that part (1-4), or all (-1)
+func _tear_tris(t: Dictionary, parts: Array) -> void:
 	var pts: PackedVector2Array = t["pts"]
 	var ww: PackedFloat32Array = t["w"]
 	var m := pts.size()
@@ -2591,15 +2811,10 @@ func _draw_tear(n: Node2D, t: Dictionary, ph := -1) -> void:  # ph: only that pa
 			tp.append_array([L[i] + o, L[i + 1] + o, R[i + 1] + o, L[i] + o, R[i + 1] + o, R[i] + o])
 			for k in 6:
 				tc.append(ly[3])
-	if ph == -1 or ph == 1:
-		_tris(n, tp, tc)
-	if ph == -1 or ph == 2:
-		n.draw_polyline(pts, Color(0.32, 0.2, 0.11, 0.55), maxf(1.0, ww[m / 2] * 0.22), false)  # wood grain
-	if ph == 1 or ph == 2:
-		return
+	_line_tris(pts, Color(0.32, 0.2, 0.11, 0.55), maxf(1.0, ww[m / 2] * 0.22), parts[2])  # wood grain
+	_add_tris(parts[1], tp, tc)
 	var fp := PackedVector2Array()
 	var fc := PackedColorArray()
-	var fl := PackedVector2Array()
 	for i in range(2, m - 1, 4):  # curled flaps of paper along the rip
 		var a := pts[i - 1]
 		var b := pts[i + 1]
@@ -2610,22 +2825,20 @@ func _draw_tear(n: Node2D, t: Dictionary, ph := -1) -> void:  # ph: only that pa
 		fp.append_array([base - along * 3.5, tip, base + along * 3.5])
 		for k in 3:
 			fc.append(Color(0.97, 0.96, 0.93))
-		fl.append_array([base, tip])
-	if ph == -1 or ph == 3:
-		_tris(n, fp, fc)
-	if fl.size() >= 2 and (ph == -1 or ph == 4):
-		n.draw_multiline(fl, Color(0, 0, 0, 0.1), 1.0)
+		_line_tris(PackedVector2Array([base, tip]), Color(0, 0, 0, 0.1), 1.0, parts[4])
+	_add_tris(parts[3], fp, fc)
 
 
 ## Plain triangles (3 points each) in one draw call.
 func _tris(n: Node2D, pts: PackedVector2Array, cols: PackedColorArray) -> void:
 	if pts.size() < 3:
 		return
-	var idx := PackedInt32Array()
-	idx.resize(pts.size())
-	for k in pts.size():
-		idx[k] = k
-	RenderingServer.canvas_item_add_triangle_array(n.get_canvas_item(), idx, pts, cols)
+	var had := tri_idx.size()
+	if had < pts.size():  # (0, 1, 2...: kept, and only ever made longer)
+		tri_idx.resize(pts.size() * 2)
+		for k in range(had, tri_idx.size()):
+			tri_idx[k] = k
+	RenderingServer.canvas_item_add_triangle_array(n.get_canvas_item(), tri_idx.slice(0, pts.size()), pts, cols)
 
 
 ## How wide the solid part of the first picture on a car sheet is (faint edge pixels don't count). It faces
@@ -2690,12 +2903,20 @@ func _draw_top(n: Node2D) -> void:
 		var p: Vector2 = Vector2(ch["p"]) + Vector2(ch["dir"]) * t * 55.0 + Vector2(0, -up)
 		_draw_chad(n, p, int(ch["v"]), int(t * 32.0) % 16, float(ch["a"]) + t * 3.0, 1.0 + 0.35 * sin(t * PI), 1.0 - smoothstep(0.6, 1.0, t), 1.0 + up * 0.08)
 	chads_up = keep
-	for f in flakes:
-		var k := (clock - float(f["t"])) / 0.9
-		var s := float(f["s"])
-		n.draw_set_transform(f["p"], float(f["a"]), Vector2.ONE)
-		n.draw_colored_polygon(PackedVector2Array([Vector2(-s, -s * 0.6), Vector2(s, -s * 0.3), Vector2(s * 0.4, s), Vector2(-s * 0.8, s * 0.5)]), Color(0.98, 0.97, 0.94, 1.0 - k))
-	n.draw_set_transform(Vector2.ZERO)
+	if not flakes.is_empty():  # (all in one draw)
+		var fp := PackedVector2Array()
+		var fc := PackedColorArray()
+		for f in flakes:
+			var s := float(f["s"])
+			var u := Vector2.from_angle(float(f["a"])) * s
+			var w := u.orthogonal() * -1.0
+			var at: Vector2 = f["p"]
+			var a := at - u - w * 0.6
+			var c := at + u * 0.4 + w
+			fp.append_array([a, at + u - w * 0.3, c, a, c, at - u * 0.8 + w * 0.5])
+			var col := Color(0.98, 0.97, 0.94, 1.0 - (clock - float(f["t"])) / 0.9)
+			fc.append_array([col, col, col, col, col, col])
+		_tris(n, fp, fc)
 	# The car: its shadow on the paper, then the car itself.
 	# The nearest of the 64 baked angles, turned the last few degrees so the car rotates smoothly instead of
 	# stepping from picture to picture.
@@ -2708,8 +2929,14 @@ func _draw_top(n: Node2D) -> void:
 	var sz := Vector2.ONE * car_px * car_scale * (1.0 - 0.07 * _jolt()) * depth.scale_for(up * 3.0)
 	n.draw_set_transform(pos + (Vector2.ZERO if airborne else car_off) + Vector2(-6, 8).rotated(cam_rot) + Vector2(0.55, 0.8) * up * 2.5, rest, Vector2(1.0, car_tall))
 	n.draw_texture_rect_region(car_tex, Rect2(-sz * 0.5, sz), src, Color(0.1, 0.08, 0.05, 0.28 / (1.0 + up * 0.05) * car_fade))
+	if car_siren:
+		n.draw_set_transform(pos + car_off, cam_rot, Vector2(1.0, car_tall))
+		Siren.road(n, clock, rel, hd["CAR_LEN"], SHEET_TILT_COS, car_fade)
 	n.draw_set_transform(pos + car_off, rest, Vector2(1.0, car_tall))
 	n.draw_texture_rect_region(car_tex, Rect2(-sz * 0.5, sz), src, Color(1, 1, 1, car_fade))
+	if car_siren:
+		n.draw_set_transform(pos + car_off, cam_rot, Vector2(1.0, car_tall))
+		Siren.lamps(n, clock, rel, hd["CAR_LEN"] * sz.x / (car_px * car_scale), SHEET_TILT_COS, car_fade)
 	n.draw_set_transform(Vector2.ZERO)
 	var font: Font = Game.title_font
 	for w in words:

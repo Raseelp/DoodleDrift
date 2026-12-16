@@ -181,11 +181,12 @@ static func _stand_home(jobs: Array, f: Dictionary, r: RandomNumberGenerator) ->
 	for e: Array in round_:
 		var a := Kit.at(f, e[0].x, e[0].y)
 		var b := Kit.at(f, e[1].x, e[1].y)
-		Kit.stand(jobs, Kit._obox((a + b) * 0.5, (b - a).normalized(), Vector2(a.distance_to(b) * 0.5, 3.0)), 8.0, func(pen) -> void:
-			if hedged:
-				pen.hedge(a, b, 6.0, 8.0, leaf)
-			else:
-				pen.fence(a, b, 8.0, 7.0, 2))
+		for c: Array in Kit.cut(a, b):
+			Kit.stand(jobs, Kit._obox((c[0] + c[1]) * 0.5, (b - a).normalized(), Vector2((c[0] as Vector2).distance_to(c[1]) * 0.5, 3.0)), 8.0, func(pen) -> void:
+				if hedged:
+					pen.hedge(c[0], c[1], 6.0, 8.0, leaf)
+				else:
+					pen.fence(c[0], c[1], 8.0, 7.0, 2))
 	var left := r.randf() < 0.5
 	var gw := 24.0
 	var hw := minf(w - gw - 22.0, r.randf_range(52.0, 78.0))

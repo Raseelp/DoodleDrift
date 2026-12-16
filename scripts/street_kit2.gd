@@ -55,6 +55,7 @@ static func _container_row(jobs: Array, f: Dictionary, r: RandomNumberGenerator,
 						pen.line(a, b, 11.0 * stack, 11.0 * stack, 0.8, pen.INK, 0.0))
 				x += (cl if long else cw) + (2.0 if r.randf() < 0.8 else 10.0)
 				continue
+			jobs.append(["wall", foot, 11.0 * stack])
 			# each box in the stack stands on the one below: its walls show, its top lifted by its height
 			var lf := f
 			for lvl in stack:
@@ -90,7 +91,8 @@ static func yard(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
 		var b := fence[k + 1]
 		if not Kit.old:
 			var out := (b - a).normalized().orthogonal()
-			Kit.stand(jobs, PackedVector2Array([a - out, b - out, b + out, a + out]), 15.0, func(pen) -> void: pen.fence(a, b, 15.0, 16.0, 2))
+			for e: Array in Kit.cut(a, b):
+				Kit.stand(jobs, PackedVector2Array([e[0] - out, e[1] - out, e[1] + out, e[0] + out]), 15.0, func(pen) -> void: pen.fence(e[0], e[1], 15.0, 16.0, 2))
 			continue
 		var n := int(a.distance_to(b) / 14.0)
 		for j in n + 1:

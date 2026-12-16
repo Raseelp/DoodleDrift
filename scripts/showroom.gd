@@ -11,6 +11,8 @@ extends RefCounted
 ## line to sign for it; the circled x (or back) plays it all backwards to the meet.
 
 const Vehicles = preload("res://scripts/vehicles.gd")
+const StudioFx = preload("res://scripts/studio_fx.gd")
+const Siren = preload("res://scripts/siren.gd")
 const OPEN_S := 1.9  # seconds of the camera's move in (and out)
 const HERO_EL := 13.0  # the low view: degrees above the floor ...
 const HERO_FOV := 30.0
@@ -73,6 +75,10 @@ var ppm_now := 100.0  # pixels per metre at the car, as last posed
 var swing_c := INF  # the camera's way round to the hero view, kept continuous
 var riser: AudioStreamPlayer  # held to buy: a tone rising as the ticket fills
 var puffs: Array = []  # the next car braking in: its tyre smoke, one puff each ({spr, on, p, v, age, life, s0})
+var own_fx: StudioFx  # what comes off a car that has an effect of its own, in place of the smoke
+var own_on := false
+var own_at := Vector3.ZERO  # (its exhaust, and how wide)
+var own_z := 0.3
 var smoke_on := false  # (puffs are being made, at smoke_at, spread smoke_z either side)
 var smoke_at := Vector3.ZERO
 var smoke_z := 0.8  # (the rear tyres' half track)
@@ -81,8 +87,12 @@ var smoke_box := Vector3.ZERO  # (its half length, height, half width)
 var puffs_on := 0  # (how many are in the air: none, and there's nothing to do)
 var smoke_acc := 0.0
 var grit: CPUParticles3D
+var lid_done := false  # (it has had its wink, this time in)
 var skids: Array = []  # four strips (rear right, rear left, front right, front left)
 var skid_from := 0.0  # where along the floor the marks begin (the car's own x, at the start of its braking)
+var lids: Array = [0.0, 0.0]  # pop-up headlights, on a car that has them: how far each is shut, 0 open .. 1 shut
+var lid_car: Node3D  # whose they are
+var wink_t := -1.0  # seconds into its wink (-1: not yet, it has only just come in)
 var fx_until := -1.0  # (the 3D keeps being drawn while smoke is still in the air)
 var warm: Array = []  # ids still to load and show once, so nothing is compiled when you tap
 var warming := ""
@@ -150,7 +160,7 @@ func open(car_id: String, parked: Dictionary) -> void:
 	id = car_id
 	spot = parked
 	opening = true
-	if clack.has_meta("done"):
+	if is_instance_valid(clack) and clack.has_meta("done"):
 		clack.remove_meta("done")
 	g._play("studio_in", -7.0, 1.0, false)  # (air rising as the camera sweeps down, a thump as the lamp takes)
 	for c in crowd:
@@ -285,6 +295,7 @@ func warm_now(ids: Array) -> void:
 	warming = "*"  # (put back to normal in warm_step once drawn)
 	grit.emitting = true
 	(puffs[0]["spr"] as Sprite3D).visible = true
+	own_fx.warm()
 	for sk in skids:
 		(sk as MeshInstance3D).visible = true
 	_textures()
@@ -343,6 +354,7 @@ func warm_step() -> void:
 				(cars[c] as Node3D).visible = false
 			grit.emitting = false
 			(puffs[0]["spr"] as Sprite3D).visible = false
+			own_fx.start("")
 			_clear_skids()
 			warming = ""
 		return
@@ -400,6 +412,14 @@ func dispose() -> void:
 			n.queue_free()
 	vp = null
 	cars.clear()
+	lid_car = null
+	lids = [0.0, 0.0]
+	car = null  # (gone with the 3D)
+	siren_light = null
+	siren_glow.clear()
+	puffs.clear()
+	skids.clear()
+	own_fx = null
 	warm.clear()
 	heads.clear()
 	id = ""
@@ -686,6 +706,11 @@ func update(delta: float) -> void:
 		_switch_step(delta)
 	if not puffs.is_empty():
 		_smoke_step(delta)
+		if own_on:
+			own_fx.emit(delta, own_at, own_z)
+		if own_fx.step(delta, cam, _clear_of_car):
+			fx_until = t + 0.05
+	_siren_step()
 	if handed >= 0.0:
 		handed += delta
 	if signing:  # held: PURCHASE, or DRIVE for one that's yours
@@ -715,6 +740,7 @@ func update(delta: float) -> void:
 		for l in [back_layer, layer3d, front_layer]:
 			(l as CanvasLayer).offset = off
 	if ready3d:
+		_wink(delta)
 		_lights()
 		_adapt(delta)
 	var wrote := clampf((t - write_from) / write_len, 0.0, 1.0) if opening else 1.0
@@ -799,6 +825,60 @@ func late_update() -> void:
 		_render_if_changed()
 
 
+var siren_now := Vector2.ZERO  # a patrol car's light bar: red, blue, 0..1, in steps (the 3D is drawn again only when it changes)
+var siren_light: OmniLight3D  # (its light on the floor)
+var siren_glow: Array = []  # the glare off each side, red and blue
+
+
+## The light bar flashing, on a car that has one, whether it stands here or is on its way in or out.
+func _siren_step() -> void:
+	var lit: Node3D = null
+	for which: String in [id, sw_to, sw_from if sw_to != "" else ""]:
+		if which != "" and g.CARS[which].get("siren", false) and cars.has(which):
+			lit = cars[which]
+	if lit == null:
+		siren_now = Vector2.ZERO
+		if siren_light != null:
+			siren_light.visible = false
+			for s: Sprite3D in siren_glow:
+				s.visible = false
+		return
+	var on := Siren.beat(t).snappedf(0.2)
+	if on != siren_now or siren_light == null or not siren_light.visible:
+		siren_now = on
+		((lit.get_child(0) as MeshInstance3D).mesh.surface_get_material(0) as ShaderMaterial).set_shader_parameter("siren", on)
+		if siren_light == null:
+			siren_light = OmniLight3D.new()
+			siren_light.omni_range = 7.0
+			siren_light.light_specular = 0.4
+			car_root.add_child(siren_light)
+			for k in 2:
+				for size: float in [2.6, 1.0]:  # (wide and faint, and close in)
+					var s := Sprite3D.new()
+					s.texture = Siren._glow()
+					s.pixel_size = size / 64.0
+					var m := StandardMaterial3D.new()
+					m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+					m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+					m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+					m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+					m.no_depth_test = true
+					m.albedo_texture = s.texture
+					s.material_override = m
+					car_root.add_child(s)
+					siren_glow.append(s)
+		siren_light.visible = true
+		siren_light.light_color = Siren.RED if on.x >= on.y else Siren.BLUE
+		siren_light.light_energy = maxf(on.x, on.y) * 9.0
+		for i in 4:
+			var b := on[i / 2]
+			(siren_glow[i] as Sprite3D).visible = b > 0.0
+			((siren_glow[i] as Sprite3D).material_override as StandardMaterial3D).albedo_color = Color(Siren.RED if i < 2 else Siren.BLUE, b * (0.5 if i % 2 == 0 else 0.75))
+	for i in 4:
+		(siren_glow[i] as Sprite3D).position = lit.transform * Vector3(-0.18, 1.45, 0.4 if i < 2 else -0.4)
+	siren_light.position = lit.position + Vector3(-0.2, 1.9, 0.9 if siren_now.x >= siren_now.y else -0.9)
+
+
 ## The 3D is drawn only while something in it changes (the camera, a light, the headlights, a fade): a
 ## still picture stays on screen as it was last drawn, and the phone's graphics rest.
 func _render_if_changed() -> void:
@@ -807,7 +887,7 @@ func _render_if_changed() -> void:
 		key.global_transform, rim.light_energy, rim.global_transform, glint.light_energy, glint.position,
 		env.ambient_light_energy, ha, (pool.material_override as StandardMaterial3D).albedo_color,
 		(shadow.material_override as StandardMaterial3D).albedo_color.a, (marks.material_override as StandardMaterial3D).albedo_color.a,
-		vp.size, vp.msaa_3d, car_root.global_transform, sw_t if sw_to != "" else -1.0, id, t if t < fx_until else -1.0]
+		vp.size, vp.msaa_3d, car_root.global_transform, sw_t if sw_to != "" else -1.0, id, t if t < fx_until else -1.0, lids[0], lids[1], siren_now]
 	if key == last_3d:
 		still_frames += 1
 	else:
@@ -927,11 +1007,15 @@ func _lights() -> void:
 		lamps_last = lamps
 	var to_cam := (car_root.global_transform.affine_inverse() * cam.global_position).normalized()
 	var facing := smoothstep(0.0, 0.45, to_cam.x)  # (a lamp only glows at you from in front)
-	for h in heads:
-		var ga := snappedf(0.7 * lamps * facing, 0.02)
+	var wide: Array = [1.0, 1.0]  # (how open each lamp is: the pop-ups' light goes with them as they fold)
+	if car == lid_car and car != null:
+		wide = [1.0 - smoothstep(0.0, 0.7, lids[0]), 1.0 - smoothstep(0.0, 0.7, lids[1])]
+	for k in heads.size():
+		var h: Array = heads[k]
+		var ga := snappedf(0.7 * lamps * facing * float(wide[k]), 0.02)
 		if not is_equal_approx((h[1] as Sprite3D).modulate.a, ga):
 			(h[1] as Sprite3D).modulate.a = ga
-	var pc := Color(0.16, 0.17, 0.2) * snappedf(lamps, 0.02)
+	var pc := Color(0.16, 0.17, 0.2) * snappedf(lamps * (float(wide[0]) + float(wide[1])) * 0.5, 0.02)
 	var pm := pool.material_override as StandardMaterial3D
 	if not pm.albedo_color.is_equal_approx(pc):
 		pm.albedo_color = pc
@@ -967,8 +1051,8 @@ func _lights() -> void:
 		var lo := 2000.0
 		var hi := 5000.0
 		if eng.has("rpm"):
-			audio.stream = load("res://sounds/engines/%s/on_%d.wav" % [id, lo])
-			audio_hi.stream = load("res://sounds/engines/%s/on_%d.wav" % [id, hi])
+			audio.stream = load("res://sounds/engines/%s/on_%d.wav" % [eng.get("as", id), lo])
+			audio_hi.stream = load("res://sounds/engines/%s/on_%d.wav" % [eng.get("as", id), hi])
 		else:
 			audio.stream = load("res://sounds/engine_generic/loop_5.ogg")
 			audio_hi.stream = audio.stream
@@ -989,6 +1073,63 @@ func _lights() -> void:
 			pl.pitch_scale = clampf(rpm / float(pl.get_meta("base", 3000.0)), 0.4, 2.2)
 		elif pl.playing:
 			pl.stop()
+
+
+# ---------------------------------------------------------------- a wink (pop-up headlights)
+
+const WINK_WAIT := 0.45  # seconds it stands still before it winks
+const WINK_SHUT := 0.2  # a lid going down, staying down, coming up, and the wait before the other one
+const WINK_HOLD := 0.07
+const WINK_OPEN := 0.34
+const WINK_GAP := 0.16
+
+
+## How far shut a lid is, `s` seconds into its own wink: down smoothly, a moment's rest, up again and the least bit
+## past open before it settles. It starts and ends at 0, standing still.
+static func _lid(s: float) -> float:
+	if s <= 0.0 or s >= WINK_SHUT + WINK_HOLD + WINK_OPEN:
+		return 0.0
+	if s < WINK_SHUT:
+		return smoothstep(0.0, WINK_SHUT, s)
+	var u := clampf((s - WINK_SHUT - WINK_HOLD) / WINK_OPEN, 0.0, 1.0)
+	return 1.0 - smoothstep(0.0, 0.72, u) - 0.05 * pow(sin(PI * clampf((u - 0.5) / 0.5, 0.0, 1.0)), 2.0)
+
+
+## A car with pop-up headlights winks once it has come in and stopped: one eye, then the other. Sent away in the
+## middle of it, its lids come up quickly from wherever they are, so they're open when its picture takes over.
+func _wink(delta: float) -> void:
+	var still: bool = opening and p >= 1.0 and sw_to == "" and handed < 0.0
+	if still and lid_car != car:
+		_set_lids(0.0, 0.0)  # (the last one's, by now out of sight)
+		lid_car = car if car.has_meta("fold") else null
+		wink_t = -1.0
+	if lid_car == null:
+		return
+	if not still:
+		wink_t = -1.0
+		if lids[0] != 0.0 or lids[1] != 0.0:
+			_set_lids(move_toward(lids[0], 0.0, delta / 0.2), move_toward(lids[1], 0.0, delta / 0.2))
+		if not opening or sw_to != "":
+			lid_done = false
+		return
+	if lid_done:
+		return
+	wink_t = maxf(0.0, wink_t) + minf(delta, 0.05)  # (a long frame holds it up a moment: it never skips a piece)
+	var one := WINK_SHUT + WINK_HOLD + WINK_OPEN
+	var s := wink_t - WINK_WAIT
+	_set_lids(_lid(s), _lid(s - one - WINK_GAP))
+	lid_done = s >= one * 2.0 + WINK_GAP
+
+
+func _set_lids(a: float, b: float) -> void:
+	lids[0] = a
+	lids[1] = b
+	if lid_car == null or not is_instance_valid(lid_car):
+		return
+	var fold: float = lid_car.get_meta("fold")
+	for k in 2:
+		var pod: Node3D = lid_car.get_node("LampB" if k == 0 else "LampA")  # (in the order of `heads`)
+		pod.rotation.z = fold * float(lids[k])
 
 
 # ---------------------------------------------------------------- changing car (the arrows)
@@ -1017,6 +1158,7 @@ func switch_car(side: int) -> void:
 	sw_t = 0.0
 	sw_dims = [_dims(cars[id]), _dims(cars[next])]
 	_clear_skids()
+	own_fx.start(String(g.CARS[next].get("fx", "")))
 	var c: Node3D = cars[next]
 	c.visible = false
 	c.position = Vector3.ZERO
@@ -1100,6 +1242,8 @@ func _make_brake_fx() -> void:
 		spr.visible = false
 		car_root.add_child(spr)
 		puffs.append({"spr": spr, "on": false, "p": Vector3.ZERO, "v": Vector3.ZERO, "age": 0.0, "life": 1.0, "s0": 1.0})
+	own_fx = StudioFx.new()
+	car_root.add_child(own_fx)
 	var bit := StandardMaterial3D.new()
 	bit.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	bit.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
@@ -1187,6 +1331,9 @@ func _clear_skids() -> void:
 	for sk in skids:
 		(sk as MeshInstance3D).visible = false
 	smoke_on = false
+	own_on = false
+	if own_fx != null and is_instance_valid(own_fx):
+		own_fx.start("")
 	smoke_car = null
 	puffs_on = 0
 	for pf in puffs:
@@ -1306,11 +1453,16 @@ func _brake_fx(c: Node3D, b: float) -> void:
 	var fx: float = wheel.x
 	var rx: float = -wheel.x
 	var braking := b > 0.3 and b < 0.97
-	smoke_on = braking
+	smoke_on = braking and own_fx.kind == ""
+	own_on = braking and own_fx.kind != ""
 	grit.emitting = braking and b < 0.8
 	var rear := Vector3(c.position.x + rx, 0.05, 0.0)
 	smoke_at = rear
 	smoke_z = half_track
+	if Vehicles.EXHAUST.has(sw_to):
+		var ex: Vector3 = Vehicles.EXHAUST[sw_to] * (dm.x / float(Vehicles.SPECS[sw_to]["len"]))
+		own_at = Vector3(c.position.x + ex.x, ex.y, 0.0)
+		own_z = ex.z
 	smoke_car = c
 	smoke_box = Vector3(dm.x * 0.5, dm.y * 0.92, dm.z * 0.5)
 	grit.position = rear

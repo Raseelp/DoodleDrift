@@ -781,7 +781,8 @@ static func _hedge(jobs: Array, poly: PackedVector2Array, r: RandomNumberGenerat
 				var p1 := a.lerp(b, minf(1.0, rn[1]))
 				var tint: Color = Kit.LEAVES[r.randi() % 4]
 				if p0.distance_to(p1) > 12.0:
-					Kit.stand(jobs, Kit._obox((p0 + p1) * 0.5, (p1 - p0).normalized(), Vector2(p0.distance_to(p1) * 0.5, 3.5)), 8.0, func(pen) -> void: pen.hedge(p0, p1, 6.0, 8.0, tint))
+					for e: Array in Kit.cut(p0, p1, 44.0):
+						Kit.stand(jobs, Kit._obox((e[0] + e[1]) * 0.5, (p1 - p0).normalized(), Vector2((e[0] as Vector2).distance_to(e[1]) * 0.5, 3.5)), 8.0, func(pen) -> void: pen.hedge(e[0], e[1], 6.0, 8.0, tint))
 		var x := r.randf_range(20.0, 70.0)
 		while x < len - 10.0:
 			Kit.tree(jobs, a.lerp(b, x / len), r.randf_range(7.0, 12.0), r)

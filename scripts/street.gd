@@ -54,6 +54,7 @@ const DrawNode = preload("res://scripts/draw_node.gd")
 const Kit = preload("res://scripts/street_kit.gd")
 const Kit2 = preload("res://scripts/street_kit2.gd")
 const Kit3 = preload("res://scripts/street_kit3.gd")
+const Roadside = preload("res://scripts/roadside.gd")
 const Ink = preload("res://scripts/ink.gd")
 const Brush = preload("res://scripts/brush.gd")
 const Kit4 = preload("res://scripts/street_kit4.gd")
@@ -314,6 +315,8 @@ func _finish(piece: Dictionary) -> void:
 			var vals: Array = jobs[k]
 			if vals[0] == "tex_poly":
 				vals = [vals[1]]  # (its second list is the texture's coordinates, not places)
+			elif String(vals[0]).trim_prefix("~") == "patch":
+				vals = [vals[1]]  # (its second pair is its size, not a place: taken for one, the piece reached back to the world's origin)
 			for v in vals:
 				if v is PackedVector2Array:
 					for q in (v as PackedVector2Array):
@@ -359,7 +362,7 @@ func _finish(piece: Dictionary) -> void:
 	pieces.append({"node": n, "end_len": end_len})
 
 
-const BAND := Vector2(420.0, 100.0)  # small standing things are gathered into one mesh per strip of the screen this big
+var band := Vector2(420.0, 100.0)  # small standing things are gathered into one mesh per strip of the screen this big
 const STAND_N := 10  # how many are drawn in a step
 
 
@@ -369,8 +372,13 @@ func _stand_up(piece: Dictionary) -> bool:
 	var flat: Array = []
 	var strips := {}
 	var big: Array = []
+	var walls := false
 	for jb: Array in piece["jobs"]:
 		var kind := String(jb[0]).trim_prefix("~")
+		if kind == "wall":  # (not drawn: what is solid of a thing left in pencil)
+			g.roadside.add(jb[1], float(jb[2]), float(piece["end_len"]) + 300.0)
+			walls = true
+			continue
 		if kind != "stand" and kind != "prop":
 			flat.append(jb)
 			continue
@@ -379,10 +387,12 @@ func _stand_up(piece: Dictionary) -> bool:
 			big.append([at, jb])
 			continue
 		var seen := at.rotated(-g.YAW)
-		var key := Vector2i(floori(seen.x / BAND.x), floori(seen.y / BAND.y))
+		var key := Vector2i(floori(seen.x / band.x), floori(seen.y / band.y))
 		if not strips.has(key):
 			strips[key] = []
 		(strips[key] as Array).append([at, jb])
+	if walls:
+		piece["jobs"] = flat
 	if strips.is_empty() and big.is_empty():
 		return false
 	piece["jobs"] = flat
@@ -393,36 +403,29 @@ func _stand_up(piece: Dictionary) -> bool:
 	for key: Vector2i in strips:
 		var list: Array = strips[key]
 		list.sort_custom(func(a: Array, b: Array) -> bool: return (a[0] as Vector2).dot(Ink.away) > (b[0] as Vector2).dot(Ink.away))
-		var o := (Vector2(key) * BAND).rotated(g.YAW)
-		var u := Vector2(BAND.x, 0).rotated(g.YAW)
-		var v := Vector2(0, BAND.y).rotated(g.YAW)
+		var o := (Vector2(key) * band).rotated(g.YAW)
+		var u := Vector2(band.x, 0).rotated(g.YAW)
+		var v := Vector2(0, band.y).rotated(g.YAW)
 		_more.append(func() -> void: _stand_some(list, PackedVector2Array([o, o + u, o + u + v, o + v]), 0.0, end_len, null, {}))  # (too low to hide the road: never faded)
 	return true
 
 
 func _stand_some(list: Array, foot: PackedVector2Array, h: float, end_len: float, pen: RefCounted, tw: Dictionary) -> void:
 	if pen == null:
-		pen = Ink.new(g.depth, {}, rng)
-		tw = g.towers._new(foot, h, end_len)
+		pen = Ink.new(g.depth, {}, RandomNumberGenerator.new())
+		tw = g.towers._new(foot, h, end_len, false)
 	else:
 		g.depth.settle()
 	var n := 0.0
 	while not list.is_empty() and n < STAND_N:
 		var jb: Array = list.pop_front()[1]
-		if String(jb[0]).ends_with("prop"):
-			pen.level_at(g.depth.height_at(jb[1]))
-			pen.sprite(jb[1], 0.0, float(jb[2]), int(jb[3]), int(jb[4]), jb[5])
-			n += 0.15
-		else:
-			var q: PackedVector2Array = jb[1]
-			var long := q[0].distance_to(q[1])
-			var wide := q[0].distance_to(q[3])
-			if long > 0.5 and wide > 0.5:
-				pen.lot({"o": q[0], "u": (q[1] - q[0]) / long, "n": (q[3] - q[0]) / wide, "w": long, "d": wide})
-			else:
-				pen.level_at(g.depth.height_at(q[0]))
-			(jb[3] as Callable).call(pen)
-			n += 1.0
+		var from: int = pen.v.size()
+		var sd := randi()
+		pen.r.seed = sd  # (so that it can be drawn the same again, by itself, when the car sends it flying)
+		Roadside.draw_one(pen, jb)
+		var prop := String(jb[0]).ends_with("prop")
+		g.roadside.add(PackedVector2Array() if prop else jb[1], 0.0 if prop else float(jb[2]), end_len, jb, tw, from, pen.v.size(), sd)
+		n += 0.15 if prop else clampf((pen.v.size() - from) / 300.0, 0.25, 1.0)
 	if list.is_empty():
 		g.towers._finish(tw, pen)
 	else:
@@ -566,9 +569,11 @@ func _paint_next() -> void:
 		var vp: SubViewport = b[0]
 		if not is_instance_valid(vp) or int(vp.get_meta("tok", -1)) != int(b[1]):
 			continue
-		for ch in vp.get_children():
-			vp.remove_child(ch)  # (the batch before: already painted; out now, or it is painted again)
-			ch.queue_free()
+		if int(vp.get_meta("painted", -1)) != Engine.get_process_frames():  # (one given this frame is still to be painted)
+			for ch in vp.get_children():
+				vp.remove_child(ch)  # (the batch before: already painted; out now, or it is painted again)
+				ch.queue_free()
+		vp.set_meta("painted", Engine.get_process_frames())
 		var jobs: Array = b[2]
 		var dn := DrawNode.new()
 		dn.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED  # (the sea's tile)
@@ -593,7 +598,7 @@ func _drop_far(car: Vector2) -> void:
 			continue
 		var r: Rect2 = a[2]
 		var dd := Vector2(maxf(0.0, maxf(r.position.x - car.x, car.x - r.end.x)), maxf(0.0, maxf(r.position.y - car.y, car.y - r.end.y))).length()
-		if dd > BAKE_DROP:
+		if dd > (1550.0 if g.roams else BAKE_DROP):
 			(a[4] as Node).queue_free()
 			(a[1] as Array).erase(a[5])
 			_give_vp(a[5])
@@ -609,7 +614,7 @@ func _bake_due() -> void:
 	_paint_next()
 	if g.road.is_empty():
 		return
-	var car: Vector2 = g.road[clampi(g.progress_i, 0, g.road.size() - 1)]
+	var car: Vector2 = g.pos if g.roams else g.road[clampi(g.progress_i, 0, g.road.size() - 1)]
 	_drop_far(car)  # (even with nothing waiting: far pictures still give their memory back)
 	if _waiting.is_empty():
 		return
@@ -630,7 +635,7 @@ func _bake_due() -> void:
 				bd = dd
 				best = k
 			k += 1
-		if best < 0 or (bd > BAKE_NEAR and not at_start):
+		if best < 0 or (bd > (1350.0 if g.roams else BAKE_NEAR) and not at_start):
 			return
 		var w: Array = _waiting[best]
 		_waiting.remove_at(best)
@@ -723,6 +728,7 @@ func prune(behind: float) -> void:
 		else:
 			keep.append(pc)
 	pieces = keep
+	g.roadside.prune(behind)
 	solid = solid.filter(func(so): return float(so["len"]) >= behind - 600.0)
 	skips = skips.filter(func(sk): return float(sk[1]) >= behind - 600.0)
 	red_spans = red_spans.filter(func(sk): return float(sk[1]) >= behind - 600.0)
@@ -2149,6 +2155,7 @@ func _rail(jobs: Array, line: PackedVector2Array) -> void:
 				pen.quad([part[j], part[j + 1], part[j + 1], part[j]], [4.5, 4.5, 11.0, 11.0], [Vector2(j * 0.03, 0.1), Vector2(j * 0.03 + 0.03, 0.1), Vector2(j * 0.03 + 0.03, 0.06), Vector2(j * 0.03, 0.06)], 10, Color(0.72, 0.78, 0.82), [0.35, 0.35, 0.1, 0.1])
 			for e: Array in [[11.0, 1.3], [4.5, 1.0]]:
 				pen.trace(part, [e[0]], e[1]))
+		(jobs[-1] as Array).append("rail")  # (roadside.gd: it holds the car, and only scrapes it)
 
 
 ## Along a downtown pavement: lamp posts at intervals reaching over the road, trees between some of them,

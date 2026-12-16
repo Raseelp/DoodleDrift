@@ -9,6 +9,7 @@ const CRUMB_COLS := [Color("e9a4ad"), Color("e4949f"), Color("bdb8b3"), Color("c
 const DIRTY := Color("8f8a88")  # a crumb that picked up graphite
 const RUBBER := Color("1d1d21")
 
+var haze := 1.0  # how much tyre smoke (the Okami's is thin, so its rip is seen: tear_fx.gd)
 var over := Node2D.new()
 ## Per kind, a fixed ring of slots, one packed array a field (life 0: an empty slot), so a particle keeps its place in
 ## the buffer. (Each particle was a dictionary, looked up some 20 times a frame: 3 ms a frame on the phone in a drift.)
@@ -78,7 +79,7 @@ func emit(delta: float, wheels: Array, vdir: float, speed: float, slip: float, t
 	var sp := speed / top_speed
 	var back := vdir + PI
 	var carry := Vector2.from_angle(vdir) * speed * 0.15
-	for _n in _rate("smoke", 39.0 * maxf(light, smoothstep(0.2, 0.9, slip)) * sp, delta):
+	for _n in _rate("smoke", 39.0 * haze * maxf(light, smoothstep(0.2, 0.9, slip)) * sp, delta):
 		var a := back + rng.randf_range(-0.6, 0.6)
 		_push("smoke", {"p": wheels[rng.randi() % 2], "v": Vector2.from_angle(a) * rng.randf_range(20, 60) + carry, "t": 0.0, "life": rng.randf_range(2.6, 4.0),
 			"s0": rng.randf_range(14, 22), "s1": rng.randf_range(70, 110), "rot": rng.randf() * TAU, "vr": rng.randf_range(-0.4, 0.4), "peak": 0.7})  # 0.7: a denser smoke than the lab's 0.5

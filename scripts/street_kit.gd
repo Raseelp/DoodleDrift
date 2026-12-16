@@ -17,6 +17,7 @@ const LEAVES := [Color(0.42, 0.64, 0.34), Color(0.34, 0.56, 0.36), Color(0.56, 0
 ## true while something is drawn the old way: thin pencil, flat on the page, as if the drawing had been left unfinished
 ## (street.gd _in_pencil: a small share of the plots). Otherwise what stands is handed on as "stand" jobs.
 static var old := false
+static var tall := 1.6  # how much higher than drawn flat a building stands (the city's apartments more)
 static var most := 1000.0  # the highest a building may be here before it hides the road (street.gd sets it for each plot)
 const TREES := 12
 const THINGS := 15
@@ -26,6 +27,15 @@ const THINGS := 15
 ## given (ink.gd). street.gd _stand_up builds them, what is further up the screen first.
 static func stand(jobs: Array, foot: PackedVector2Array, h: float, fn: Callable) -> void:
 	jobs.append(["stand", foot, h, fn])
+
+
+## From a to b in short lengths, [from, to] each (a fence, a hedge): run into, only the part that is hit gives way.
+static func cut(a: Vector2, b: Vector2, long := 34.0) -> Array:
+	var n := maxi(1, roundi(a.distance_to(b) / long))
+	var out: Array = []
+	for k in n:
+		out.append([a.lerp(b, float(k) / n), a.lerp(b, float(k + 1) / n)])
+	return out
 
 
 ## A picture that stands (ink.gd TREES, THINGS): its place, its size, which one, its colour.
@@ -263,6 +273,7 @@ static func building(jobs: Array, f: Dictionary, r: RandomNumberGenerator, shop:
 		_stand_building(jobs, f, r, shop, parts, shape, [x0, x1, y0])
 		return
 	for pt in parts:
+		jobs.append(["wall", _around(pt[0], f["u"]), float(pt[1])])  # (solid, even left in pencil)
 		shadow(jobs, pt[0], float(pt[1]))
 	var pitched: bool = shape == "rect" and r.randf() < 0.3
 	var order := range(parts.size())
@@ -292,7 +303,7 @@ static func _stand_building(jobs: Array, f: Dictionary, r: RandomNumberGenerator
 	var roof: Color = [Color(0.88, 0.86, 0.8), Color(0.8, 0.82, 0.82), Color(0.9, 0.78, 0.66)][r.randi() % 3]
 	for k in parts.size():
 		var foot: PackedVector2Array = parts[k][0]
-		var h := clampf(float(parts[k][1]) * 1.6, 16.0, maxf(18.0, most))
+		var h := clampf(float(parts[k][1]) * tall, 16.0, maxf(18.0, most))
 		shadow(jobs, foot, h)
 		var ground_floor := shop or (h > 40.0 and r.randf() < 0.5)
 		var tiles: Color = ROOF_TINTS[r.randi() % ROOF_TINTS.size()]
@@ -579,6 +590,7 @@ static func car(jobs: Array, c: Vector2, ang: float, r: RandomNumberGenerator) -
 		stand(jobs, _obox(c, along, Vector2(long * 0.5, 9.0)), 12.0, func(pen) -> void: pen.car(c, along, 0.0, paint, long))
 		return
 	var fwd := Vector2.from_angle(ang)
+	jobs.append(["wall", _obox(c, fwd, Vector2(18.0, 9.0)), 12.0])  # (solid, even left in pencil)
 	var side := fwd.orthogonal()
 	var L := r.randf_range(36.0, 42.0)
 	var W := r.randf_range(17.0, 19.0)
