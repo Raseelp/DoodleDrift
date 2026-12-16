@@ -27,8 +27,6 @@ const MAPS := [
 		"story": ["This road never ends, and I tried to draw all of it.", "There was no time left to colour it."], "kit": preload("res://art/menu/kit_open_road.png")},
 ]
 const MODES := {
-	"gym": {"name": "Gymkhana", "lines": ["Round the tyres, through the gap,", "over the boxes, against the clock."]},
-	"run": {"name": "Time attack", "lines": ["Three laps against the clock.", "Your best run drives beside you."]},
 	"city": {"name": "City lap", "lines": ["Once round the whole city,", "against the clock and your ghost."]},
 	"mall": {"name": "Time attack", "lines": ["Once round the whole parking lot,", "with other cars driving about."]},
 	"endless": {"name": "Endless run", "lines": ["Drift as far as you can.", "The road never ends."]},
@@ -493,11 +491,6 @@ func _back_rect(part: String) -> Rect2:
 func _best_of(id: String) -> String:
 	var cfg: ConfigFile = sp._cfg()
 	match id:
-		"car_park":
-			var n := 0
-			for k in ["run"]:  # (and "gym", while car_park.gd GYMKHANA is off: put away for now)
-				n += int(cfg.get_value("map_car_park", "medal_" + k, 0))
-			return "%d of 3 medals" % n if n > 0 else ""
 		"city", "mall":
 			var kept := "map_mall2" if id == "mall" else "map_city_lap2"
 			var won := int(cfg.get_value(kept, "medal_run", 0))
@@ -511,15 +504,6 @@ func _best_of(id: String) -> String:
 		"open_road", "endless":
 			var s := int(cfg.get_value("best", "score", 0))
 			return "best %d" % s if s > 0 else ""
-		"gym", "run":
-			var medal := int(cfg.get_value("map_car_park", "medal_" + id, 0))
-			var t := float(cfg.get_value("map_car_park", "%s_%s" % [id, String(cfg.get_value("dev", "car", "datsun"))], 0.0))
-			var out := PackedStringArray()
-			if medal > 0:
-				out.append(["", "bronze", "silver", "gold"][medal])
-			if t > 0.0:
-				out.append("best %d:%05.2f in this car" % [int(t / 60.0), fmod(t, 60.0)])
-			return ", ".join(out)
 	return ""
 
 
@@ -635,16 +619,7 @@ func _draw_ring_mode(n: Node2D) -> void:
 
 func _icon(n: Node2D, id: String, c: Vector2) -> void:
 	match id:
-		"gym":  # the way round three cones
-			var way := PackedVector2Array()
-			for k in 41:
-				way.append(c + Vector2(lerpf(-56.0, 56.0, k / 40.0), -sin(k / 40.0 * TAU * 1.5) * 34.0))
-			Brush.line(n, way, 4.0, Color(0.16, 0.16, 0.2, 0.5))
-			for k in 3:
-				n.draw_set_transform(c + Vector2((k - 1) * 37.0, 10.0), 0.0, Vector2.ONE * 1.25)
-				Brush.cone(n, Vector2.ZERO, Vector2.UP)
-			n.draw_set_transform(Vector2.ZERO)
-		"run", "mall":  # a stopwatch
+		"mall":  # a stopwatch
 			var rim := Brush.circle(c + Vector2(0, 6), 42.0, 40)
 			Brush.wash(n, rim, Color(0.95, 0.78, 0.36, 0.5))
 			rim.append_array([rim[0], rim[1]])

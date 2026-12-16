@@ -110,7 +110,7 @@ var people: Array = []  # {p, ang, look, kind, sd, rate}
 var cars: Array = []  # {p, ang, opts}
 var lights: Array = []  # world points the night shading leaves lit
 var lamps: Array = []  # the lamp posts
-var mips := false  # pictures seen at a slant are kept in smaller sizes too, so that fine grain never shimmers (car_park.gd)
+var mips := false  # pictures seen at a slant are kept in smaller sizes too, so that fine grain never shimmers
 var beams: Node2D  # the light the headlights throw on the ground
 var glints: Node2D  # the lit lamps themselves
 var lit := {}  # each garage car: how far its headlights are on (0..1)

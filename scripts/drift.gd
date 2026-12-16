@@ -9,7 +9,7 @@ extends Node2D
 
 signal home_requested
 signal again_requested
-signal map_requested(event: String)  # the car park map (car_park.gd): "gym" or "run"
+signal map_requested(event: String)  # a map against the clock: "city" or "mall" (main.gd)
 
 const DrawNode = preload("res://scripts/draw_node.gd")
 const Radio = preload("res://scripts/radio.gd")
@@ -293,7 +293,7 @@ var skid_tip := [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]  # wher
 var skid_quiet := 0.0  # how long the car has been gripping with no side held; the marks stop after SKID_GRACE
 const SKID_GRACE := 0.6
 var live_tear := [null, null]  # {pts, w, seed}
-var mark_group := 24  # how many finished marks share a node (car_park.gd has fewer, so that they fade bit by bit)
+var mark_group := 24  # how many finished marks share a node (timed_map.gd has fewer, so that they fade bit by bit)
 var still_marks: Array = []
 var prune_jobs: Array = []  # (the clean-up behind the car still to do: _track does one a frame)
 var mark_bucket: Node2D
@@ -323,7 +323,7 @@ var page_at := Vector2.ZERO  # on the start page: what the camera looks at, how 
 var page_z := 1.0  # down on the sheet .. 1: the drive's own slant, in the pit)
 var page_lean := 0.0
 var cam_rot := 0.0
-var car_tall := 1.0  # the car stretched up the screen, where the ground is seen at a slant (car_park.gd)
+var car_tall := 1.0  # the car stretched up the screen, where the ground is seen at a slant
 var car_off := Vector2.ZERO  # and shown higher by this, when it is off the ground or up a ramp there
 var cam_goal_zoom := 1.0
 var cam_goal_pos := Vector2.ZERO
@@ -2577,7 +2577,7 @@ func _intro(delta: float) -> void:
 		off_line = done
 		if map_cover == null and (done or start_page.driver.s > start_page.driver.total * 0.5):
 			map_cover = ColorRect.new()
-			map_cover.color = Color(0.97, 0.965, 0.95, 0.0)  # (the cover the map itself starts under: car_park.gd)
+			map_cover.color = Color(0.97, 0.965, 0.95, 0.0)  # (the cover the map itself starts under: city_map.gd)
 			map_cover.size = get_viewport_rect().size
 			map_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			ui.add_child(map_cover)

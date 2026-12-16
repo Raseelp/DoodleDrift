@@ -1,6 +1,6 @@
-extends "res://scripts/car_park.gd"
+extends "res://scripts/timed_map.gd"
 ## The city, on match day: a lap through every part of it against the clock and your own ghost, or just a drive about.
-## The city itself is city_land.gd; the timing, the medals and the ghost are the car park's. A building may stand
+## The city itself is city_land.gd; the timing, the medals and the ghost are timed_map.gd's. A building may stand
 ## between the camera and the car: it is seen through round the car, as an overpass is.
 
 const City = preload("res://scripts/city_land.gd")
@@ -28,10 +28,6 @@ var cut_n := 0  # the last penalty,
 var cut_at := -9.0  # and when it was given
 var cleared := false
 var shown := 0.0  # how far round the writing says: it fills up after a cut
-
-
-func _elsewhere() -> bool:
-	return true
 
 
 ## What another place built on this one has of its own (mall_map.gd): its land, how many laps, the gold time, its first words.
@@ -178,22 +174,6 @@ func _reset() -> void:
 		crowd.people.append(p)
 
 
-func _tasks(_delta: float) -> void:
-	pass
-
-
-func _weave(_was: Vector2) -> void:
-	pass
-
-
-func _fly(_was: Vector2, _delta: float) -> void:
-	pass
-
-
-func _ground(_p: Vector2) -> float:
-	return 0.0
-
-
 ## On the lap, where it should be.
 func _found() -> void:
 	lost = 0.0
@@ -228,7 +208,7 @@ func _cut(k: int) -> void:
 		pace = clampf(so_far / maxf(near_t, 1.0), slow * 0.7, slow)
 	cut_n = maxi(1, ceili((k - at_i) / pace - (run_t - near_t)))
 	cut_at = clock
-	cones_hit += cut_n  # (seconds on the clock, as the car park's cones are)
+	cones_hit += cut_n  # (seconds on the clock)
 	at_i = k
 	_found()
 	_play("bump", -8.0, 0.8)
@@ -356,7 +336,7 @@ func _own_hud(n: Node2D) -> void:
 		_mid(n, _hint(), view.y * 0.3 + 52, 28, Color(PEN, 0.8))
 
 
-## The arrow by the car: the car park's own (car_park.gd _draw_top), always there, pointing along the lap. (On a layer of its
+## The arrow by the car: always there, pointing along the lap. (On a layer of its
 ## own over the buildings, so that none hides it.)
 func _draw_arrow(n: Node2D) -> void:
 	if state != "play" and state != "ready" or point == Vector2.ZERO:

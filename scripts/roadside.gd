@@ -42,9 +42,7 @@ var low_dolls: Node2D
 var air_dolls: Node2D
 var mats: Array = []  # spare materials
 var live: Array = []  # those in use
-var base: ShaderMaterial  # the camera they are seen by (towers.gd's, or the car park's own)
-var own_camera := false
-var own_walls := false  # the car park: its solid things stop the car by themselves (car_park.gd _knock); here they only stop what flies
+var base: ShaderMaterial  # the camera they are seen by (towers.gd's)
 var max_bodies := 14
 var shader: Shader
 var look := 0  # (each look round: a thing lying over several squares is found once)
@@ -76,15 +74,6 @@ func setup(game: Node, under: Node) -> void:
 	var b := code.find("void fragment()")
 	shader.code = "shader_type canvas_item;" + Ink.Depth.SEEN + code.substr(0, a) + FLY + code.substr(b)
 	base = g.towers.mat
-	_warm()
-
-
-## Seen by another camera from now on (car_park.gd): its material, and what it changes in the shader.
-func look_through(mat: ShaderMaterial, was: String, now_: String) -> void:
-	own_camera = true
-	base = mat
-	shader.code = shader.code.replace(was, now_)
-	mats.clear()
 	_warm()
 
 
@@ -212,8 +201,6 @@ func meet() -> void:
 	for q in car:
 		box = box.expand(q)
 	for it: Dictionary in near:
-		if own_walls and it["solid"]:
-			continue
 		if not box.intersects(it["box"]):
 			continue
 		var way := apart(car, it["foot"])
@@ -284,19 +271,6 @@ func put_back() -> Array:
 	return who
 
 
-## Something that isn't part of the street's drawing, hit (the car park's cones and boxes): its body from now on.
-func toss(foot: PackedVector2Array, h: float, fn: Callable) -> Dictionary:
-	return _launch({"foot": foot, "h": h, "end_len": INF, "jb": ["stand", foot, h, fn, "level"], "seed": randi(), "light": true})
-
-
-## That body taken away again.
-func take_back(b: Dictionary) -> void:
-	for k in bodies.size():
-		if is_same(bodies[k], b):
-			_drop(k)
-			return
-
-
 ## A stack of tyres that is only drawn flat on the road (inks.gd): whether the car has hit it; if so, off it goes.
 func tyres(p: Vector2, end_len: float) -> bool:
 	if not g.on_upper.is_empty() or p.distance_squared_to(g.pos) > 3600.0:
@@ -365,11 +339,7 @@ func _launch(it: Dictionary) -> Dictionary:
 	b["ease"] = 1.0 / maxf(6.0, (s2.x + s2.y + s2.z) * 0.6)  # (how readily it turns, for its weight)
 	var m: ShaderMaterial = mats.pop_back() if not mats.is_empty() else _new_mat()
 	live.append(m)
-	if own_camera:
-		for k: String in ["focus", "cam_d"]:
-			m.set_shader_parameter(k, base.get_shader_parameter(k))
-	else:
-		g.depth.mats.append(m)
+	g.depth.mats.append(m)
 	m.set_shader_parameter("com", com)
 	b["mat"] = m
 	var node := Node2D.new()
@@ -427,7 +397,7 @@ static func draw_one(pen: RefCounted, jb: Array) -> void:
 func _new_mat() -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = shader
-	m.set_meta("own", true)  # (car_park.gd leaves it be)
+	m.set_meta("own", true)
 	for k: String in ["ink", "strength", "turn", "pitch", "spread", "focus", "cam_h", "cam_d"]:
 		var was: Variant = base.get_shader_parameter(k)
 		if was != null:
