@@ -424,7 +424,11 @@ func _stand_some(list: Array, foot: PackedVector2Array, h: float, end_len: float
 		pen.r.seed = sd  # (so that it can be drawn the same again, by itself, when the car sends it flying)
 		Roadside.draw_one(pen, jb)
 		var prop := String(jb[0]).ends_with("prop")
-		g.roadside.add(PackedVector2Array() if prop else jb[1], 0.0 if prop else float(jb[2]), end_len, jb, tw, from, pen.v.size(), sd)
+		if jb.size() > 4 and jb[4] is Array:  # (what is solid of it: its wings, each by itself)
+			for part: PackedVector2Array in jb[4]:
+				g.roadside.add(part, float(jb[2]), end_len)
+		else:
+			g.roadside.add(PackedVector2Array() if prop else jb[1], 0.0 if prop else float(jb[2]), end_len, jb, tw, from, pen.v.size(), sd)
 		n += 0.15 if prop else clampf((pen.v.size() - from) / 300.0, 0.25, 1.0)
 	if list.is_empty():
 		g.towers._finish(tw, pen)

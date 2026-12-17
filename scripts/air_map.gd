@@ -14,15 +14,18 @@ vec3 pens(vec3 c) {
 }
 """
 const GLIDE := 0.075  # how steeply they come down (really 0.052)
-const EVERY := 16.0  # s between two
+const EVERY := 22.0  # s between two
 const FAST := 430.0
+const SLOW := 85.0  # and so fast along the taxiway
+const DOWN := 12.0  # s from where it begins (far outside what can be seen) until it touches
+const OFF := -667.0  # where it turns off the runway,
+const BEND := 172.5  # how wide it turns,
+const WAITS := -60.0  # and how far along the taxiway it goes before it waits
+const UNSEEN := 1700.0
 
-var flyer: Node2D
-var flyer_mat: ShaderMaterial
-var flyer_shade: Polygon2D
-var flyers: Array = []  # the kinds that land, one after another: [its node, its shadow]
-var fly_n := 0
-var fly_t := 4.0
+var flyers: Array = []  # the kinds that land, one after another: {mat, shade, nodes (the same plane drawn for five ways it heads: what hides what differs), t (s since it began, below 0: not there), gone (how far it has come on the ground), at}
+var fly_n := 0  # whose turn it is
+var fly_t := EVERY - 1.0
 var hop: Node2D  # a helicopter that comes over now and then, straight across
 var hop_mat: ShaderMaterial
 var hop_shade: Node2D
@@ -90,63 +93,115 @@ func _ready() -> void:
 	roller_shade.color = Color(0.1, 0.17, 0.45, 0.2)
 	world.add_child(roller_shade)
 	world.move_child(roller_shade, life.get_index())
-	flyer_mat = towers.mat.duplicate()
-	flyer_mat.shader = Shader.new()
-	flyer_mat.shader.code = towers.mat.shader.code.replace("void vertex() {", "uniform float lift = 0.0;\nvoid vertex() {").replace("seen(w, CUSTOM0.x)", "seen(w, CUSTOM0.x + lift)").replace("open * 0.86", "open * 0.0")
-	depth.mats.append(flyer_mat)
-	hop_mat = flyer_mat.duplicate()
-	depth.mats.append(hop_mat)
 	for k in 3:  # an everyday jet, a big one with four engines, a propeller plane
-		var l: float = [430.0, 540.0, 310.0][k]
-		var node := Node2D.new()
-		world.add_child(node)
-		world.move_child(node, towers.layer.get_index() + 1)
-		var pen := Ink.new(depth, {}, RandomNumberGenerator.new())
-		if k == 2:
-			Planes.prop_liner(pen, Vector2.ZERO, PI, l, Air.JET)
+		var mat: ShaderMaterial = towers.mat.duplicate()
+		if k == 0:
+			mat.shader = Shader.new()
+			mat.shader.code = towers.mat.shader.code.replace("void vertex() {", "uniform float lift = 0.0;\nvoid vertex() {").replace("seen(w, CUSTOM0.x)", "seen(w, CUSTOM0.x + lift)").replace("open * 0.86", "open * 0.0")
 		else:
-			Planes.plane(pen, Vector2.ZERO, PI, l, {"tail": Air.JET2} if k == 0 else {"tail": Air.JET, "four": true})
-		pen.build(node, flyer_mat)
+			mat.shader = flyers[0]["mat"].shader
+		depth.mats.append(mat)
+		var l: float = [430.0, 540.0, 310.0][k]
+		var nodes: Array = []
+		for w in 5:
+			var ang := PI - w * PI * 0.25
+			var node := Node2D.new()
+			world.add_child(node)
+			world.move_child(node, towers.layer.get_index() + 1)
+			var pen := Ink.new(depth, {}, RandomNumberGenerator.new())
+			pen.r.seed = 7 + k
+			if k == 2:
+				Planes.prop_liner(pen, Vector2.ZERO, ang, l, Air.JET)
+			else:
+				Planes.plane(pen, Vector2.ZERO, ang, l, {"tail": Air.JET2} if k == 0 else {"tail": Air.JET, "four": true})
+			pen.build(node, mat)
+			node.visible = false
+			nodes.append(node)
 		var shade := Polygon2D.new()
-		shade.polygon = Planes.flat(Vector2.ZERO, PI, l)
+		shade.polygon = Planes.flat(Vector2.ZERO, 0.0, l)
 		shade.color = Color(0.1, 0.17, 0.45, 0.2)
 		world.add_child(shade)
 		world.move_child(shade, towers.layer.get_index())
-		node.visible = false
 		shade.visible = false
-		flyers.append([node, shade])
+		flyers.append({"mat": mat, "shade": shade, "nodes": nodes, "t": -1.0, "gone": 0.0, "at": Vector2.ZERO, "low": false})
+	hop_mat = flyers[0]["mat"].duplicate()
+	depth.mats.append(hop_mat)
 	_make_hop()
 	var dot := Ink.new(depth, {}, RandomNumberGenerator.new())  # (too small to see: its shader is built now, not as the first one lands)
 	dot.quad([Vector2.ZERO, Vector2(0.01, 0), Vector2(0.01, 0.01), Vector2(0, 0.01)], [0.0, 0.0, 0.0, 0.0], [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO], Ink.PLAIN, Color.WHITE, [0.0, 0.0, 0.0, 0.0])
 	var first := Node2D.new()
 	first.position = pos
 	world.add_child(first)
-	dot.build(first, flyer_mat)
+	dot.build(first, flyers[0]["mat"])
 	get_tree().create_timer(1.5).timeout.connect(first.queue_free)
 	_fly_in(0.0)
 
 
-## The one that is landing: down the glide path, then along the runway, slower and slower.
+## One after another they come in from far outside: down the glide path, along the runway slower and slower, off it at its end and
+## round onto the taxiway, where each waits. It is taken away once you can't see it, and only then can it land again.
 func _fly_in(delta: float) -> void:
 	fly_t += delta
-	if fly_t >= EVERY:  # (the next one, of another kind)
-		fly_t -= EVERY
-		for n: Node2D in flyers[fly_n]:
-			n.visible = false
+	if fly_t >= EVERY and float(flyers[fly_n]["t"]) < 0.0 and _clear_to_land():
+		fly_t = 0.0
+		flyers[fly_n]["t"] = 0.0
+		flyers[fly_n]["gone"] = 0.0
 		fly_n = (fly_n + 1) % flyers.size()
-	flyer = flyers[fly_n][0]
-	flyer_shade = flyers[fly_n][1]
-	var down := 6.0  # (s until it touches)
-	var x := Air.TOUCH + (down - fly_t) * FAST
-	if fly_t > down:
-		var t := fly_t - down
-		x = Air.TOUCH - FAST * t + 18.0 * t * t
-	var h := maxf(0.0, x - Air.TOUCH) * GLIDE
-	flyer.position = Vector2(x, Air.NORTH)
-	flyer_mat.set_shader_parameter("lift", h)
-	flyer_shade.position = Vector2(x, Air.NORTH) + Ink.SUN * (h + 14.0)
-	for n: Node2D in [flyer, flyer_shade]:
-		n.visible = x > -700.0 and pos.distance_to(flyer.position) < 2400.0
+	for k in flyers.size():
+		var f: Dictionary = flyers[k]
+		if float(f["t"]) < 0.0:
+			continue
+		f["t"] = float(f["t"]) + delta
+		var t := float(f["t"]) - DOWN
+		var p := Vector2(Air.TOUCH - FAST * t, Air.NORTH)
+		var ang := PI
+		var h := maxf(0.0, -t) * FAST * GLIDE
+		var roll := Air.TOUCH - OFF
+		var brake := (FAST * FAST - SLOW * SLOW) / (2.0 * roll)
+		var long := (FAST - SLOW) / brake  # (s along the runway)
+		if t > 0.0 and t < long:
+			p.x += brake * t * t * 0.5
+		elif t >= long:
+			var before: float = INF  # (it stops behind one that is still waiting there)
+			for other: Dictionary in flyers:
+				if other != f and float(other["t"]) > DOWN + long and float(other["gone"]) > float(f["gone"]):
+					before = minf(before, float(other["gone"]) - 620.0)
+			var most := PI * BEND + WAITS - OFF
+			var left := maxf(0.0, minf(most, before) - float(f["gone"]))
+			f["gone"] = float(f["gone"]) + minf(left, SLOW * smoothstep(-20.0, 130.0, left) * delta)
+			var gone := float(f["gone"])
+			var a := minf(PI, gone / BEND)
+			p = Vector2(OFF - sin(a) * BEND + maxf(0.0, gone - PI * BEND), Air.NORTH + BEND - cos(a) * BEND)
+			ang = PI - a
+		f["at"] = p
+		if t > long and gone_by(p) and float(f["gone"]) > 60.0:
+			f["t"] = -1.0
+		if f["low"] != (t > 0.0):  # (in the air it is over everything, on the ground it stands among the rest)
+			f["low"] = t > 0.0
+			for n: Node2D in f["nodes"]:
+				var l: int = towers.layer.get_index()
+				world.move_child(n, l if f["low"] or n.get_index() < l else l + 1)  # (what it leaves from under the layer moves that down by one)
+		f["mat"].set_shader_parameter("lift", h)
+		var there := float(f["t"]) >= 0.0 and pos.distance_to(p) < 2600.0
+		var w := clampi(roundi((PI - ang) / (PI * 0.25)), 0, 4)
+		for q in 5:
+			var n: Node2D = f["nodes"][q]
+			n.visible = there and q == w
+			n.position = p
+			n.rotation = ang - (PI - q * PI * 0.25)
+		var shade: Polygon2D = f["shade"]
+		shade.visible = there
+		shade.position = p + Ink.SUN * (h + 14.0)
+		shade.rotation = ang
+
+
+## Their wings would touch if one rolled past another that waits: the next comes once the last is gone, or is sure to be in time.
+func _clear_to_land() -> bool:
+	var there := flyers.filter(func(f: Dictionary) -> bool: return float(f["t"]) >= 0.0).size()
+	return there == 0 or there == 1 and pos.distance_to(Vector2(OFF, Air.NORTH)) > 4000.0
+
+
+func gone_by(p: Vector2) -> bool:
+	return p.distance_to(pos) > UNSEEN and p.distance_to(cam.position) > UNSEEN
 
 
 func _make_hop() -> void:
@@ -201,8 +256,8 @@ func _roll_on(delta: float) -> void:
 	roll_x += 74.0 * delta
 	if roll_x > 4060.0:
 		roll_x = 4060.0
-		if pos.distance_to(Vector2(4060, -455)) > 1500.0 and pos.distance_to(Vector2(-700, -455)) > 1500.0:
-			roll_x = -700.0
+		if pos.distance_to(Vector2(4060, -455)) > 1500.0 and pos.distance_to(Vector2(640, -455)) > 1500.0:
+			roll_x = 640.0
 	roller.position = Vector2(roll_x, -455.0)
 	roller_shade.position = roller.position + Ink.SUN * 18.0
 	for n: Node2D in [roller, roller_shade]:

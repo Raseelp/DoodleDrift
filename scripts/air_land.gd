@@ -57,7 +57,7 @@ func _is(k: int) -> String:
 
 func start() -> void:
 	todo = [_grass, _hard, _between, _lap_wash, _lap_lines, _runway.bind(SOUTH, WEST, EAST, RW, "R", "L"), _runway.bind(NORTH, -900.0, 4450.0, 170.0, "L", "R"), _closed, _holds, _stands, _paint_out, _lap_edge, _rubber,
-		_hangars, _piers, _terminal, _control, _cargo, _tanks, _fire_station, _works, _repairs, _stores, _edges, _practice, _helicopters, _airfield_signs, _edge_lights, _radar, _approach, _small_ones, _museum, _watchers, _fences, _guard, _front, _parking, _rentals, _train_hall, _hotel_s, _school, _kitchen, _fields, _lap_paint, _woods]
+		_hangars, _piers, _terminal, _control, _cargo, _tanks, _fire_station, _works, _repairs, _stores, _practice, _helicopters, _airfield_signs, _edge_lights, _radar, _approach, _small_ones, _museum, _watchers, _fences, _guard, _front, _parking, _rentals, _train_hall, _hotel_s, _school, _kitchen, _fields, _lap_paint, _woods]
 	for p: Array in PARKED:
 		todo.append(_parked.bind(p))
 	all = todo.size()
@@ -671,15 +671,6 @@ func _stack(jobs: Array, at: Vector2, many: int) -> void:
 			pen.small_box(Ink._ob(at, Vector2.RIGHT, 35.0, 23.0), j * 33.0, j * 33.0 + 32.0, Ink.PLAIN, tint, tint, 1.8, Ink.RIBS))
 
 
-## The closed runway's edges hold, all along the line that is drawn there, but for where a way goes on or off it.
-func _edges() -> void:
-	for e: Array in [[Vector2(WEST, SOUTH - RW), Vector2(EAST + 170.0, SOUTH - RW)], [Vector2(WEST, SOUTH + RW), Vector2(EAST + 170.0, SOUTH + RW)], [Vector2(WEST, SOUTH - RW), Vector2(WEST, SOUTH + RW)], [Vector2(EAST + 170.0, SOUTH - RW), Vector2(EAST + 170.0, SOUTH + RW)]]:
-		var p := _even(PackedVector2Array(e), 30.0)
-		for k in p.size() - 1:
-			if minf(off_lap(p[k]), off_lap(p[k + 1])) > ROAD + 40.0:  # (no further than the white line is painted)
-				g.roadside.add(Ink._ob((p[k] + p[k + 1]) * 0.5, (p[k + 1] - p[k]).normalized(), 16.0, 3.0), 14.0, INF, [], {}, 0, 0, 0, {"rail": true})
-
-
 func _dug(jobs: Array, c: Vector2, rx: float, ry: float) -> void:
 	var p := PackedVector2Array()
 	for k in 28:
@@ -896,7 +887,7 @@ func _guard() -> void:
 		var at := Vector2(405, 2470 + k * 150.0)
 		if k != 2:
 			Kit.tree(jobs, at, 24.0, rng)
-			g.roadside.add(Ink._ob(at, Vector2.RIGHT, 16.0, 16.0), 30.0, INF)
+			g.roadside.add(Ink._ob(at, Vector2.RIGHT, 8.0, 8.0), 30.0, INF)
 	var c := Vector2(405, 2770)
 	for e: Array in [[Vector2(345, 2700), Vector2(345, 2840)], [Vector2(465, 2700), Vector2(465, 2840)]]:
 		Kit.stand(jobs, Ink._ob((e[0] + e[1]) * 0.5, Vector2.DOWN, 70.0, 7.0), 18.0, func(pen) -> void: pen.hedge(e[0], e[1], 14.0, 18.0, LEAF))
@@ -1011,7 +1002,9 @@ func _practice() -> void:
 	_put(jobs, true)
 	var gap := FIRE + Vector2(40, -4)  # where it broke in two
 	_put([["fill", Ink._ob(gap + Vector2(-66, -12) + Ink.SUN * 8.0, Vector2.from_angle(PI), 76.0, 13.0), Color(0.12, 0.2, 0.5, 0.26)], ["fill", Ink._ob(gap + Vector2(58, 20) + Ink.SUN * 8.0, Vector2.from_angle(PI + 0.46), 46.0, 10.0), Color(0.12, 0.2, 0.5, 0.26)]])
-	_big(Ink._ob(FIRE, Vector2.from_angle(PI + 0.1), 118.0, 14.0), 60.0, func(pen) -> void: Air.wreck(pen, gap, PI + 0.1, 264.0, Color(0.8, 0.36, 0.32), rng))
+	_big(Ink._ob(FIRE, Vector2.from_angle(PI + 0.1), 118.0, 14.0), 60.0, func(pen) -> void: Air.wreck(pen, gap, PI + 0.1, 264.0, Color(0.8, 0.36, 0.32), rng), false)
+	for e: Array in [[Vector2(-55, 2), -0.08, 82.0], [Vector2(95, 20), 0.46, 50.0]]:  # (its front, and its tail)
+		g.roadside.add(Ink._ob(FIRE + e[0], Vector2.from_angle(e[1]), e[2], 12.0), 60.0, INF)
 	moving.append(["hose", FIRE + Vector2(-72, 128), 46.0, gap + Vector2(-48, 28)])
 	moving.append(["hose", FIRE + Vector2(100, -116), 46.0, gap + Vector2(14, -36)])
 	moving.append(["hose", FIRE + Vector2(56, 126), 12.0, gap + Vector2(36, 2)])

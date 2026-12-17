@@ -273,7 +273,8 @@ static func building(jobs: Array, f: Dictionary, r: RandomNumberGenerator, shop:
 		_stand_building(jobs, f, r, shop, parts, shape, [x0, x1, y0])
 		return
 	for pt in parts:
-		jobs.append(["wall", _around(pt[0], f["u"]), float(pt[1])])  # (solid, even left in pencil)
+		for part in Geometry2D.decompose_polygon_in_convex(pt[0]):
+			jobs.append(["wall", part, float(pt[1])])  # (solid, even left in pencil)
 		shadow(jobs, pt[0], float(pt[1]))
 	var pitched: bool = shape == "rect" and r.randf() < 0.3
 	var order := range(parts.size())
@@ -320,6 +321,8 @@ static func _stand_building(jobs: Array, f: Dictionary, r: RandomNumberGenerator
 				_stand_roof(pen, foot, h, u, r)
 			if shop and k == 0:
 				_stand_awnings(pen, f, at3, r))
+		if foot.size() > 4:  # (nothing is solid in its open corner)
+			(jobs[-1] as Array).append(Geometry2D.decompose_polygon_in_convex(foot))
 
 
 ## The four corners round any outline, square to `u`.

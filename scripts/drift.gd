@@ -9,7 +9,7 @@ extends Node2D
 
 signal home_requested
 signal again_requested
-signal map_requested(event: String)  # a map against the clock: "city", "mall" or "airport" (main.gd)
+signal map_requested(event: String)  # a map against the clock: "city", "mall", "airport" or "winter" (main.gd)
 
 const DrawNode = preload("res://scripts/draw_node.gd")
 const Radio = preload("res://scripts/radio.gd")

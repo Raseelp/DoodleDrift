@@ -25,6 +25,8 @@ const MAPS := [
 		"story": ["I got a new box of paints for my birthday.", "I used all of it here."], "kit": preload("res://art/menu/kit_mall.png")},
 	{"id": "airport", "name": "The airport", "short": "airport", "sub": "flight day, one lap", "pic": preload("res://art/menu/airport.png"), "modes": ["airport"],
 		"story": ["I drew this while I waited for my plane.", "I had a blue pen, a red one and a yellow marker."], "kit": preload("res://art/menu/kit_airport.png")},
+	{"id": "winter", "name": "The last week of winter", "short": "winter", "sub": "thaw day, one lap", "pic": preload("res://art/menu/winter.png"), "modes": ["winter"],
+		"story": ["I started this in the snow.", "By the time I finished, most of it was gone."], "kit": preload("res://art/menu/kit_winter.png")},
 	{"id": "open_road", "name": "The open road", "short": "open road", "sub": "the endless run", "pic": preload("res://art/menu/open_road.png"), "modes": ["endless"],
 		"story": ["This road never ends, and I tried to draw all of it.", "There was no time left to colour it."], "kit": preload("res://art/menu/kit_open_road.png")},
 ]
@@ -32,6 +34,7 @@ const MODES := {
 	"city": {"name": "City lap", "lines": ["Once round the whole city,", "against the clock and your ghost."]},
 	"mall": {"name": "Time attack", "lines": ["Once round the whole parking lot,", "with other cars driving about."]},
 	"airport": {"name": "Airport lap", "lines": ["Once round the whole airport,", "while the planes come in to land."]},
+	"winter": {"name": "Village lap", "lines": ["Once round the whole village.", "The snow and the ice are slippery."]},
 	"endless": {"name": "Endless run", "lines": ["Drift as far as you can.", "The road never ends."]},
 }
 
@@ -494,8 +497,8 @@ func _back_rect(part: String) -> Rect2:
 func _best_of(id: String) -> String:
 	var cfg: ConfigFile = sp._cfg()
 	match id:
-		"city", "mall", "airport":
-			var kept: String = {"city": "map_city_lap2", "mall": "map_mall2", "airport": "map_airport4"}[id]
+		"city", "mall", "airport", "winter":
+			var kept: String = {"city": "map_city_lap2", "mall": "map_mall2", "airport": "map_airport4", "winter": "map_winter2"}[id]
 			var won := int(cfg.get_value(kept, "medal_run", 0))
 			var best := float(cfg.get_value(kept, "run_%s" % String(cfg.get_value("dev", "car", "datsun")), 0.0))
 			var said := PackedStringArray()
@@ -566,7 +569,7 @@ func _draw_card(n: Node2D, i: int) -> void:
 	var m: Dictionary = MAPS[i]
 	n.draw_texture_rect(m["pic"], Rect2(-Vector2.ONE * PIC * 0.6, Vector2.ONE * PIC * 1.2), false)
 	var y := PIC * 0.5 + 42.0
-	sp._write(n, _font(), m["name"], Vector2(0, y), 46, -0.015, 920 + i * 5)
+	sp._write(n, _font(), m["name"], Vector2(0, y), 46 if m["name"].length() < 20 else 36, -0.015, 920 + i * 5)
 	_words(n, m["sub"], Vector2(0, y + 42.0), 27, SHEET, true)
 	var best := _best_of(m["id"])
 	if best != "":
@@ -636,6 +639,21 @@ func _icon(n: Node2D, id: String, c: Vector2) -> void:
 			hull.append_array([hull[0], hull[1]])
 			Brush.line(n, hull, 4.0, sp.PENCIL)
 			Brush.strokes(n, PackedVector2Array([c + Vector2(0, 2), c + Vector2(0, 14)]), 5.0, RED)
+		"winter":  # a snowman, a little to one side
+			for b: Array in [[Vector2(0, 30), 25.0], [Vector2(4, -10), 18.0]]:
+				var ball := Brush.circle(c + b[0], b[1], 30)
+				Brush.wash(n, ball, Color(0.78, 0.87, 0.96, 0.6))
+				ball.append_array([ball[0], ball[1]])
+				Brush.line(n, ball, 4.0, sp.PENCIL)
+			var hat := PackedVector2Array([c + Vector2(-16, -27), c + Vector2(-7, -28), c + Vector2(-4, -52), c + Vector2(20, -49), c + Vector2(17, -25), c + Vector2(27, -24)])
+			Brush.wash(n, hat, Color(0.3, 0.3, 0.38, 0.6))
+			Brush.line(n, PackedVector2Array([hat[0], hat[5]]), 5.0, sp.PENCIL)
+			Brush.line(n, PackedVector2Array([hat[1], hat[2], hat[3], hat[4]]), 4.0, sp.PENCIL)
+			Brush.strokes(n, PackedVector2Array([c + Vector2(6, -9), c + Vector2(-13, -5)]), 5.0, Color(0.93, 0.5, 0.16))
+			Brush.strokes(n, PackedVector2Array([c + Vector2(-14, 5), c + Vector2(18, 7), c + Vector2(13, 8), c + Vector2(18, 30)]), 6.0, RED)
+			Brush.strokes(n, PackedVector2Array([c + Vector2(-23, 20), c + Vector2(-48, 4), c + Vector2(23, 22), c + Vector2(46, 2)]), 4.0, sp.PENCIL)
+			n.draw_circle(c + Vector2(-2, -15), 2.4, sp.PENCIL)
+			n.draw_circle(c + Vector2(9, -14), 2.4, sp.PENCIL)
 		"mall":  # a stopwatch
 			var rim := Brush.circle(c + Vector2(0, 6), 42.0, 40)
 			Brush.wash(n, rim, Color(0.95, 0.78, 0.36, 0.5))

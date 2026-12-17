@@ -17,3 +17,11 @@ desktop.ini
 
 # review screenshots (kept locally, not part of the game)
 preview/
+
+# concept pictures (kept locally; the scripts that paint them are in docs/style/concepts/source)
+/docs/style/concepts/*
+!/docs/style/concepts/source/
+/docs/style/concepts/source/*
+!/docs/style/concepts/source/*.py
+/docs/style/ski_concepts/
+/docs/style/winter_map/

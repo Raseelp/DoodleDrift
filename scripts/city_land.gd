@@ -1534,7 +1534,7 @@ func _outside() -> void:
 func _round_it() -> void:
 	var wall := func(x0: float, y0: float, x1: float, y1: float) -> void: g.roadside.add(_box(x0, y0, x1, y1), 14.0, INF)
 	var o := ROAD + 14.0
-	for y: Array in [[BANK[1] - 30.0, BANK[1] + 14.0], [BANK[0] - 14.0, BANK[0] + 30.0]]:
+	for y: Array in [[BANK[1] - 30.0, BANK[1] + 2.0], [BANK[0] - 2.0, BANK[0] + 30.0]]:
 		for e: Array in [[-900.0, BRIDGES[0] - o], [BRIDGES[0] + o, BRIDGES[1] - o], [BRIDGES[1] + o, 6900.0]]:
 			wall.call(e[0], y[0], e[1], y[1])
 	wall.call(LAND[0] - 210.0, -1300.0, LAND[0] - 8.0, LAND[3] + 210.0)
