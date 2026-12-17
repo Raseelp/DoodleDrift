@@ -142,6 +142,10 @@ func _reset() -> void:
 	speed = 0.0
 	slip = 0.0
 	slip_v = 0.0
+	wall_t = 0.0
+	wall_w = 0.0
+	wall_v = INF
+	shove = Vector2.ZERO
 	steer = 0.0
 	spin = 0.0
 	drift_amt = 0.0
@@ -174,6 +178,10 @@ func _reset() -> void:
 		crowd.people.append(p)
 
 
+func _way_on() -> Vector2:
+	return point if point != Vector2.ZERO else super._way_on()
+
+
 ## On the lap, where it should be.
 func _found() -> void:
 	lost = 0.0
@@ -182,36 +190,78 @@ func _found() -> void:
 	back = 0.0
 
 
-## Off the lap: has it come back to it further on? Then that is a cut. (More than half the lap isn't: it has to go back.)
+## Off the lap: has it come back to it further on, be it past the line? Then that is a cut. (More than half the lap isn't: it has
+## to go back.)
 func _look_back(delta: float) -> void:
 	lost += delta
 	if look_n % 6 == 0:
 		further = -1
 		var best := (City.ROAD + 10.0) * (City.ROAD + 10.0)
-		for k in range(at_i + 30, mini(city.way.size(), at_i + city.way.size() / 2), 2):
-			var d := pos.distance_squared_to(city.way[k])
-			if d < best and Vector2.from_angle(vdir).dot(city._dir(k)) > 0.2:
+		var n := city.way.size()
+		for k in range(at_i + 30, at_i + n / 2, 2):
+			var d := pos.distance_squared_to(city.way[k % n])
+			if d < best and Vector2.from_angle(vdir).dot(city._dir(k % n)) > 0.2:
 				best = d
 				further = k
 	back = back + delta if further >= 0 else 0.0
 	if back > 0.6:
+		var past := further - city.way.size()
 		_cut(further)
+		if past >= 0:
+			_passed(past)
 
 
 ## The lap goes on from k. The penalty is the time that was saved: what the part left out takes at a bronze medal's pace, or
 ## at the driver's own on this lap if that is slower, less the time spent off it. (So cutting never pays.)
 func _cut(k: int) -> void:
-	var slow: float = city.way.size() * _laps() / float(_targets("run")[2])  # points of the lap a second
+	var slow := _slow()
 	var pace := slow
 	var so_far := at_i + (lap_no - 1) * city.way.size()
 	if so_far > 150:
 		pace = clampf(so_far / maxf(near_t, 1.0), slow * 0.7, slow)
-	cut_n = maxi(1, ceili((k - at_i) / pace - (run_t - near_t)))
-	cut_at = clock
-	cones_hit += cut_n  # (seconds on the clock)
+	if k >= city.way.size():  # (a wide finish at speed is no cut: what counts is how fast the car goes there)
+		pace = maxf(pace, speed / 14.0)
+	var saved := (k - at_i) / pace - (run_t - near_t)
+	if k < city.way.size() or saved > 0.3:  # (past the line without gaining by it: no more than a wide finish)
+		cut_n = maxi(1, ceili(saved))
+		cut_at = clock
+		cones_hit += cut_n  # (seconds on the clock)
+		_play("bump", -8.0, 0.8)
 	at_i = k
 	_found()
-	_play("bump", -8.0, 0.8)
+
+
+## Points of the lap a second, at a bronze medal's pace.
+func _slow() -> float:
+	return city.way.size() * _laps() / float(_targets("run")[2])
+
+
+## Over the line at the end of a lap, or past it by `past` points of the next one (the time those take belongs to that one).
+func _passed(past := 0) -> void:
+	if lap_no < _laps():  # (round again)
+		lap_no += 1
+		_play("clip", -8.0, 1.1, false)
+	else:
+		var since := past / maxf(_slow(), speed / 14.0)
+		run_t = maxf(0.0, run_t - since)
+		_finish("run")
+		_set_off()
+		run_t = since
+	at_i = past
+	shown = past
+	_found()
+
+
+func _set_off() -> void:
+	lap_on = true
+	lap_no = 1
+	_begin("run")
+	run_t = 0.0
+	cones_hit = 0
+	at_i = 0
+	shown = 0.0
+	_found()
+	_play("clip", -8.0, 1.0, false)
 
 
 ## Round the lap: how far the car has come, kept to by following it (a street cut off costs time: _cut).
@@ -222,35 +272,24 @@ func _gates(was: Vector2, delta: float) -> void:
 	if over:
 		if lap_on and at_i <= n - 60 and at_i > n / 2:  # (the end of it cut off)
 			_cut(n - 1)
-		if lap_on and at_i > n - 60 and lap_no < _laps():  # (round again)
-			lap_no += 1
-			at_i = 0
-			shown = 0.0
-			_found()
-			_play("clip", -8.0, 1.1, false)
-			return
 		if lap_on and at_i > n - 60:
-			_finish("run")
-		lap_on = true
-		lap_no = 1
-		_begin("run")
-		run_t = 0.0
-		cones_hit = 0
-		at_i = 0
-		shown = 0.0
-		_found()
-		_play("clip", -8.0, 1.0, false)
+			_passed()
+		else:
+			_set_off()
 		return
 	if not lap_on:
 		return
 	var best := 175.0 * 175.0
 	var to := at_i
-	for k in range(maxi(0, at_i - 4), mini(n, at_i + 30)):
-		var d := pos.distance_squared_to(city.way[k])
+	for k in range(maxi(0, at_i - 4), at_i + 30):
+		var d := pos.distance_squared_to(city.way[k % n])
 		if d < best:
 			best = d
 			to = k
-	at_i = to
+	if to > n and pos.y < line.y:  # (past the line, but beside its gate)
+		_passed(to - n)
+		return
+	at_i = mini(to, n - 1)
 	if best < 175.0 * 175.0:
 		_found()
 	else:

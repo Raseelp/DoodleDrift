@@ -617,8 +617,12 @@ func update(delta: float) -> void:
 		if tick % 12 == 1:
 			var was := near
 			near = all.filter(func(tw: Dictionary) -> bool: return (tw["at"] as Vector2).distance_to(g.pos) < 1500.0 + float(tw["r"]))
-			for tw: Dictionary in was:
-				tw["node"].visible = false
+			var still := {}
+			for tw: Dictionary in near:
+				still[tw["node"]] = true
+			for tw: Dictionary in was:  # (only what has been left behind: hiding and showing them all again cost 3 ms)
+				if not still.has(tw["node"]):
+					tw["node"].visible = false
 		look = near
 	for tw in look:
 		var node: Node2D = tw["node"]

@@ -26,9 +26,9 @@ const KINDS := {
 	"bus": {"w": 21.0, "roof": 19.5, "sh": 26.0, "axle": [56.0, -50.0], "line": [[92, 8, ""], [91.5, 25, "p"], [88, 49, "g"], [-90, 49, "p"], [-92, 44, "p"], [-92, 8, "p"]]},
 	"cab": {"w": 19.0, "roof": 17.0, "sh": 24.0, "axle": [54.0, -36.0], "line": [[68, 9, ""], [67, 23, "p"], [62, 44, "g"], [46, 46, "p"], [44, 12, "p"]]},
 }
-const LONG := {"hatch": 33.0, "sedan": 40.0, "suv": 40.0, "estate": 41.0, "sport": 38.0, "classic": 38.0, "pickup": 44.0, "minivan": 41.0, "van": 47.0, "camper": 50.0, "taxi": 40.0, "auto": 23.0, "scooter": 15.0, "motorbike": 18.0, "bus": 92.0, "lorry": 68.0, "tanker": 68.0, "forklift": 17.0}
-const WIDE := {"hatch": 15.0, "sedan": 15.5, "suv": 17.0, "estate": 15.5, "sport": 16.5, "classic": 14.5, "pickup": 16.5, "minivan": 16.5, "van": 18.0, "camper": 19.0, "taxi": 15.5, "auto": 11.0, "scooter": 6.0, "motorbike": 7.0, "bus": 21.0, "lorry": 20.0, "tanker": 20.0, "forklift": 9.0}
-const TALL := {"hatch": 25.0, "sedan": 24.0, "suv": 30.0, "estate": 25.0, "sport": 20.0, "classic": 26.0, "pickup": 29.0, "minivan": 31.0, "van": 38.0, "camper": 42.0, "taxi": 28.0, "auto": 28.0, "scooter": 18.0, "motorbike": 19.0, "bus": 49.0, "lorry": 58.0, "tanker": 48.0, "forklift": 30.0}
+const LONG := {"hatch": 33.0, "sedan": 40.0, "suv": 40.0, "estate": 41.0, "sport": 38.0, "classic": 38.0, "pickup": 44.0, "minivan": 41.0, "van": 47.0, "camper": 50.0, "taxi": 40.0, "auto": 23.0, "scooter": 15.0, "motorbike": 18.0, "bus": 92.0, "lorry": 68.0, "tanker": 68.0, "forklift": 17.0, "tug": 18.0, "cart": 17.0, "stairs": 34.0, "firetruck": 62.0, "follow": 40.0}
+const WIDE := {"hatch": 15.0, "sedan": 15.5, "suv": 17.0, "estate": 15.5, "sport": 16.5, "classic": 14.5, "pickup": 16.5, "minivan": 16.5, "van": 18.0, "camper": 19.0, "taxi": 15.5, "auto": 11.0, "scooter": 6.0, "motorbike": 7.0, "bus": 21.0, "lorry": 20.0, "tanker": 20.0, "forklift": 9.0, "tug": 9.0, "cart": 9.0, "stairs": 14.0, "firetruck": 19.0, "follow": 15.5}
+const TALL := {"hatch": 25.0, "sedan": 24.0, "suv": 30.0, "estate": 25.0, "sport": 20.0, "classic": 26.0, "pickup": 29.0, "minivan": 31.0, "van": 38.0, "camper": 42.0, "taxi": 28.0, "auto": 28.0, "scooter": 18.0, "motorbike": 19.0, "bus": 49.0, "lorry": 58.0, "tanker": 48.0, "forklift": 30.0, "tug": 22.0, "cart": 18.0, "stairs": 64.0, "firetruck": 50.0, "follow": 26.0}
 
 
 ## One taken at random for a bay: [kind, paint, what is special about it].
@@ -73,6 +73,45 @@ static func draw(pen, kind: String, at: Vector2, ang: float, tint: Color, o := {
 		"taxi":
 			_body(pen, "sedan", at, ang, Color(0.97, 0.76, 0.16), {"check": true})
 			_crate(pen, at, ang, -4.0, 0.0, 3.0, 7.0, 24.5, 29.0, WHITE)
+		"tug":  # it pulls the luggage
+			for e: float in [-1.0, 1.0]:
+				for x: float in [10.0, -10.0]:
+					_wheel(pen, at + Vector2.from_angle(ang) * x + Vector2.from_angle(ang).orthogonal() * e * 8.2, Vector2.from_angle(ang), Vector2.from_angle(ang).orthogonal() * e, 4.0)
+			_crate(pen, at, ang, 4.0, 0.0, 13.0, 8.0, 4.0, 13.0, tint)
+			_crate(pen, at, ang, -9.0, 0.0, 5.0, 8.0, 4.0, 22.0, tint)
+		"cart":
+			for e: float in [-1.0, 1.0]:
+				for x: float in [9.0, -9.0]:
+					_wheel(pen, at + Vector2.from_angle(ang) * x + Vector2.from_angle(ang).orthogonal() * e * 8.2, Vector2.from_angle(ang), Vector2.from_angle(ang).orthogonal() * e, 3.4)
+			_crate(pen, at, ang, 0.0, 0.0, 15.0, 8.5, 5.0, 8.0, Color(0.8, 0.82, 0.86))
+			for j in 6:
+				var paint: Color = [Color(0.2, 0.32, 0.7), WHITE, Color(0.85, 0.2, 0.2), Color(0.42, 0.58, 0.9), Color(0.96, 0.76, 0.26), WHITE][(j + int(tint.r * 9.0)) % 6]
+				_crate(pen, at, ang, -11.0 + j * 4.4, -3.8 + (j % 2) * 7.4, 2.5, 3.5, 8.0, 14.0 + (j * 3) % 5, paint, 0.8)
+		"stairs":  # steps on a lorry, for planes without a bridge
+			var su := Vector2.from_angle(ang)
+			for e: float in [-1.0, 1.0]:
+				for x: float in [20.0, -22.0]:
+					_wheel(pen, at + su * x + su.orthogonal() * e * 13.4, su, su.orthogonal() * e, 6.0)
+			_crate(pen, at, ang, 0.0, 0.0, 34.0, 13.0, 8.0, 15.0, WHITE, 1.3)
+			_crate(pen, at, ang, 26.0, -6.0, 7.0, 6.0, 15.0, 30.0, tint, 1.2)
+			for k in 9:
+				_crate(pen, at, ang, -28.0 + k * 7.0, 3.0, 3.6, 9.0, 16.0 + k * 4.6, 20.0 + k * 4.6, Color(0.8, 0.82, 0.86), 0.8)
+		"firetruck":  # an airport's own: big, with a water gun on its roof
+			var fu := Vector2.from_angle(ang)
+			for e: float in [-1.0, 1.0]:
+				for x: float in [40.0, 2.0, -38.0]:
+					_wheel(pen, at + fu * x + fu.orthogonal() * e * 18.4, fu, fu.orthogonal() * e, 9.5)
+			_crate(pen, at, ang, -12.0, 0.0, 48.0, 18.0, 12.0, 40.0, Color(0.86, 0.2, 0.18), 1.8)
+			_crate(pen, at, ang, 48.0, 0.0, 13.0, 18.0, 12.0, 34.0, Color(0.86, 0.2, 0.18), 1.8)
+			_crate(pen, at, ang, 50.0, 0.0, 11.4, 16.0, 26.0, 42.0, Color(0.5, 0.62, 0.85), 1.2)
+			for e: float in [-1.0, 1.0]:
+				var fside := fu.orthogonal() * e
+				_flat(pen, [at + fu * 34.0 + fside * 18.3, at - fu * 58.0 + fside * 18.3], 22.0, 27.0, WHITE, fside.angle())
+			_crate(pen, at, ang, 30.0, 0.0, 12.0, 2.4, 44.0, 49.0, WHITE, 1.2)
+			_crate(pen, at, ang, -30.0, 0.0, 14.0, 10.0, 40.0, 44.0, WHITE, 1.2)
+		"follow":  # the car that shows planes the way
+			_body(pen, "estate", at, ang, Color(0.97, 0.78, 0.16), {"check": true})
+			_crate(pen, at, ang, -12.0, 0.0, 3.0, 11.0, 25.0, 33.0, DARK)
 		"forklift":
 			var u := Vector2.from_angle(ang)
 			var v := u.orthogonal()

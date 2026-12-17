@@ -142,7 +142,7 @@ func _draw() -> void:
 	var list: Array = []
 	for p in people:
 		var at: Vector2 = p["p"]
-		if at.distance_squared_to(car) > DRAW * DRAW or p.get("hid", false):
+		if at.distance_squared_to(car) > DRAW * DRAW or p.get("hid", false) or not g.on_page(at):  # (off the page: need not be drawn)
 			continue
 		var c := cos(float(p["look"]))
 		var fx := signf(c) * maxf(0.75, minf(1.0, absf(c) * 2.2)) if c != 0.0 else 1.0  # never thinner than this

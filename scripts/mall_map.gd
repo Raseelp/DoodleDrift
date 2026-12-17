@@ -98,11 +98,25 @@ func _reset() -> void:
 
 # ---------------------------------------------------------------- those who walk
 
-## Some of the people go to and fro between the mall and their cars, a few with a trolley before them or bags in hand.
-func _people_walk() -> void:
-	var paths := [[Vector2(1000, 560), Vector2(1400, 560)], [Vector2(1780, 600), Vector2(2040, 600)], [Vector2(1534, 780), Vector2(1534, 1010)], [Vector2(2150, 820), Vector2(2420, 820)], [Vector2(2730, 1868), Vector2(2925, 1868)], [Vector2(2900, 1166), Vector2(2900, 1380)], [Vector2(3840, 100), Vector2(4110, 100)], [Vector2(1400, -1290), Vector2(1400, -1066)], [Vector2(-910, 1060), Vector2(-600, 1060)], [Vector2(-400, 3360), Vector2(-400, 3640)], [Vector2(1900, 3360), Vector2(1900, 3630)], [Vector2(2660, 2700), Vector2(2940, 2700)], [Vector2(-580, 3340), Vector2(400, 3340)], [Vector2(1300, 3340), Vector2(2600, 3340)], [Vector2(-600, 832), Vector2(-280, 832)], [Vector2(3780, 685), Vector2(4280, 685)], [Vector2(4120, 280), Vector2(4860, 280)],
+## Where they walk: from, to.
+func _walks() -> Array:
+	return [[Vector2(1000, 560), Vector2(1400, 560)], [Vector2(1780, 600), Vector2(2040, 600)], [Vector2(1534, 780), Vector2(1534, 1010)], [Vector2(2150, 820), Vector2(2420, 820)], [Vector2(2730, 1868), Vector2(2925, 1868)], [Vector2(2900, 1166), Vector2(2900, 1380)], [Vector2(3840, 100), Vector2(4110, 100)], [Vector2(1400, -1290), Vector2(1400, -1066)], [Vector2(-910, 1060), Vector2(-600, 1060)], [Vector2(-400, 3360), Vector2(-400, 3640)], [Vector2(1900, 3360), Vector2(1900, 3630)], [Vector2(2660, 2700), Vector2(2940, 2700)], [Vector2(-580, 3340), Vector2(400, 3340)], [Vector2(1300, 3340), Vector2(2600, 3340)], [Vector2(-600, 832), Vector2(-280, 832)], [Vector2(3780, 685), Vector2(4280, 685)], [Vector2(4120, 280), Vector2(4860, 280)],
 		[Vector2(1510, 150), Vector2(1510, 760)], [Vector2(420, 676), Vector2(980, 676)], [Vector2(980, 986), Vector2(420, 986)], [Vector2(600, 60), Vector2(1330, 60)], [Vector2(1700, 34), Vector2(2230, 34)], [Vector2(2450, 880), Vector2(2940, 880)], [Vector2(1820, 2092), Vector2(2350, 2092)],
 		[Vector2(1240, 980), Vector2(1960, 980)], [Vector2(84, 200), Vector2(84, 1100)]]
+
+
+## A roof one can drive under.
+func _roofed() -> Rect2:
+	return Rect2(404, 1744, 372, 170)
+
+
+func _fountain() -> Vector2:
+	return Vector2(1590, 1250)
+
+
+## Some of the people go to and fro between the mall and their cars, a few with a trolley before them or bags in hand.
+func _people_walk() -> void:
+	var paths := _walks()
 	for k in 64:
 		var path: Array = paths[k % paths.size()]
 		var off := Vector2(luck.randf_range(-13, 13), luck.randf_range(-13, 13))
@@ -132,7 +146,7 @@ func _fill_traffic() -> void:
 	for b: Dictionary in bays:
 		b["who"] = -1
 	var kinds := ["hatch", "sedan", "taxi", "suv", "auto", "van", "minivan", "estate", "pickup", "classic", "hatch", "auto"]
-	var many := mini(MANY, bays.size() - 3)
+	var many := clampi(bays.size() - 3, 0, MANY)
 	for k in many + city.loops.size():
 		var kind: String = kinds[luck.randi() % kinds.size()]
 		var tint: Color = Cars.PAINTS[luck.randi() % Cars.PAINTS.size()]
@@ -163,9 +177,9 @@ func _fill_traffic() -> void:
 		traffic.append(t)
 		if not ring.is_empty():  # (a bus in its station, a fork-lift in the yard: round and round)
 			t["phase"] = "loop"
-			t["path"] = City._smooth(ring[2], true, 12.0)
+			t["path"] = _round(City._smooth(ring[2], true, 12.0))
 			t["cruise"] = ring[3]
-			t["gone"] = float((t["path"] as PackedVector2Array).size()) * 12.0 * (k % 2) * 0.5
+			t["gone"] = float((t["path"] as PackedVector2Array).size()) * 12.0 * (float(ring[4]) if ring.size() > 4 else (k % 2) * 0.5)
 			_go_on(t, 0.0, 1)
 			continue
 		_to_bay(t)
@@ -200,14 +214,17 @@ func _to_bay(t: Dictionary) -> void:
 		bays[t["bay"]]["who"] = -1
 	bays[best]["who"] = int(t["n"])
 	t["bay"] = best
+	t["phase"] = "park"
 	_rest_in(t)
 
 
 func _rest_in(t: Dictionary) -> void:
 	var b: Dictionary = city.open_bays[t["bay"]]
+	if t["phase"] != "in":  # (put there; one that has driven in stands as it stopped, and _settle does the rest)
+		t["at"] = b["at"]
+		t["ang"] = b["ang"]
+		t.erase("front")
 	t["phase"] = "park"
-	t["at"] = b["at"]
-	t["ang"] = b["ang"]
 	t["v"] = 0.0
 	t["wait"] = luck.randf_range(3.0, 16.0)
 	t["stop"].visible = false
@@ -248,6 +265,8 @@ func _set_out(t: Dictionary, already := false) -> void:
 	t["bay"] = to
 	t["dir"] = dir
 	t["gone"] = 0.0
+	t.erase("front")
+	t["acc"] = 0.0
 	if already:
 		t["phase"] = "road"
 		t["k"] = float(b["k"])
@@ -257,6 +276,7 @@ func _set_out(t: Dictionary, already := false) -> void:
 	var l := _lane(k, dir)
 	var nose := Vector2.from_angle(b["ang"])
 	t["path"] = _bend(b["at"], -nose, l[0], -(l[1] as Vector2), 72.0)  # (backwards)
+	t["long"] = _long(t["path"])
 	t["k"] = k
 	t["phase"] = "out"
 
@@ -271,12 +291,13 @@ func _drive_traffic(delta: float) -> void:
 		var want := 0.0
 		match t["phase"]:
 			"park":
+				_settle(t, delta)
 				t["wait"] = float(t["wait"]) - delta
 				if float(t["wait"]) <= 0.0 and out < AT_ONCE and state == "play" and (t["at"] as Vector2).distance_to(pos) > FAIR and _clear_at(t, t["at"], 330.0):
 					_set_out(t)
 					out += 1
 			"out":
-				want = 52.0
+				want = minf(52.0, 9.0 + (float(t["long"]) - float(t["gone"])) * 1.7)  # (and slower as it gets there)
 			"road":
 				want = t["cruise"]
 				var turn := absf(city._turn(posmod(int(t["k"]) + 6 * int(t["dir"]), n)))
@@ -288,13 +309,21 @@ func _drive_traffic(delta: float) -> void:
 						want = 0.0
 						t["stuck"] = float(t["stuck"]) + delta * 3.0
 			"in":
-				want = 50.0
+				want = minf(50.0, 7.0 + (float(t["long"]) - float(t["gone"])) * 1.5)
 			"loop":
 				want = t["cruise"]
+				var ring: PackedVector2Array = t["path"]
+				var here := int(float(t["gone"]) / 12.0) + int(float(Cars.LONG[t["kind"]]) / 24.0)
+				var m := ring.size() - 1
+				var bend := absf((ring[(here + 1) % m] - ring[here % m]).angle_to(ring[(here + 5) % m] - ring[(here + 4) % m]))
+				want *= lerpf(1.0, 0.6, smoothstep(0.15, 1.0, bend))
 		if t["phase"] != "park":
 			t["look"] = int(t.get("look", int(t["n"]))) + 1
 			if int(t["look"]) % 5 == 0:
-				t["held"] = _held(t)
+				var now := _held(t)
+				if now:
+					t["free"] = clock + 0.45  # (it waits a moment before it goes on, rather than starting and stopping)
+				t["held"] = now or clock < float(t.get("free", 0.0))
 			var held: bool = t.get("held", false)
 			if held:
 				want = 0.0
@@ -302,7 +331,13 @@ func _drive_traffic(delta: float) -> void:
 			t["stop"].visible = held or float(t["v"]) > want + 12.0
 			if clock - float(t["hit"]) < 1.3:
 				want = 0.0
-			t["v"] = move_toward(float(t["v"]), want, (330.0 if want < float(t["v"]) else 90.0) * delta)
+			# the foot comes down on the brake, and off it, over a moment: nothing jerks
+			var push := clampf((want - float(t["v"])) * 3.4, -300.0, 85.0)
+			t["acc"] = move_toward(float(t.get("acc", 0.0)), push, (1500.0 if push < float(t.get("acc", 0.0)) else 420.0) * delta)
+			t["v"] = maxf(0.0, float(t["v"]) + float(t["acc"]) * delta)
+			if want == 0.0 and float(t["v"]) < 2.5:
+				t["v"] = 0.0
+				t["acc"] = 0.0
 			_go_on(t, float(t["v"]) * delta, n)
 		# knocked out of its way: it slides, turns, and finds back
 		if t["off"] != Vector2.ZERO or t["spin"] != 0.0:
@@ -322,45 +357,112 @@ func _drive_traffic(delta: float) -> void:
 		node.visible = node.position.distance_to(cam.position) < 1250.0
 
 
-func _go_on(t: Dictionary, by: float, n: int) -> void:
-	if t["phase"] == "road":
-		t["k"] = float(t["k"]) + by / 14.0 * int(t["dir"])
-		var l := _lane(t["k"], t["dir"])
-		t["at"] = l[0]
-		t["ang"] = (l[1] as Vector2).angle()
-		var b: Dictionary = city.open_bays[t["bay"]]
-		var left := wrapf((float(b["k"]) - float(t["k"])) * int(t["dir"]), -n * 0.5, n * 0.5)
-		if left < 10.0 and left > 4.0:
-			t["path"] = _bend(t["at"], l[1], b["at"], Vector2.from_angle(b["ang"]), 72.0)
-			t["gone"] = 0.0
-			t["phase"] = "in"
-		return
-	if t["phase"] == "loop":
-		var ring: PackedVector2Array = t["path"]
-		t["gone"] = fposmod(float(t["gone"]) + by, (ring.size() - 1) * 12.0)
-		var f := float(t["gone"]) / 12.0
-		var k := int(f)
-		t["at"] = ring[k].lerp(ring[(k + 1) % ring.size()], f - k)
-		var long_ := int(float(Cars.LONG[t["kind"]]) / 14.0) + 1  # (a long one turns by both its ends)
-		t["ang"] = (ring[(k + long_) % (ring.size() - 1)] - ring[posmod(k - long_, ring.size() - 1)]).angle()
-		return
+## A ring with its corners rounded off, as wide as a wheel can be turned.
+static func _round(ring: PackedVector2Array) -> PackedVector2Array:
+	var m := ring.size() - 1  # (its last point is its first)
+	for turn in 5:
+		var was := ring.duplicate()
+		for k in m:
+			ring[k] = (was[posmod(k - 2, m)] + was[posmod(k - 1, m)] * 2.0 + was[k] * 3.0 + was[(k + 1) % m] * 2.0 + was[(k + 2) % m]) / 9.0
+		ring[m] = ring[0]
+	return ring
+
+
+static func _long(path: PackedVector2Array) -> float:
+	var sum := 0.0
+	for i in path.size() - 1:
+		sum += path[i].distance_to(path[i + 1])
+	return sum
+
+
+## The point `on` further along its path than the car's middle.
+func _ahead(t: Dictionary, on: float) -> Vector2:
+	match t["phase"]:
+		"road":
+			return _lane(float(t["k"]) + on / 14.0 * int(t["dir"]), t["dir"])[0]
+		"loop":
+			var ring: PackedVector2Array = t["path"]
+			var f := fposmod(float(t["gone"]) + on, (ring.size() - 1) * 12.0) / 12.0
+			var k := mini(int(f), ring.size() - 2)
+			return ring[k].lerp(ring[k + 1], f - k)
 	var path: PackedVector2Array = t["path"]
-	var gone_: float = float(t["gone"]) + by
-	t["gone"] = gone_
-	var i := 0
-	while i < path.size() - 1 and gone_ > path[i].distance_to(path[i + 1]):
-		gone_ -= path[i].distance_to(path[i + 1])
-		i += 1
-	if i >= path.size() - 1:
-		if t["phase"] == "out":
-			t["phase"] = "road"
-			t["v"] = 0.0
+	var left: float = float(t["gone"]) + on
+	for i in path.size() - 1:
+		var long := path[i].distance_to(path[i + 1])
+		if left <= long:
+			return path[i].lerp(path[i + 1], left / long)
+		left -= long
+	return path[path.size() - 1] + (path[path.size() - 1] - path[path.size() - 2]).normalized() * left  # (straight on past its end)
+
+
+## The car goes as its wheels do: the axle in front (the one at the back, backwards) keeps to the path, and the other is drawn
+## along behind it. So it turns as a car turns, and never by jumps.
+func _wheel_round(t: Dictionary, by: float) -> void:
+	var base := float(Cars.LONG[t["kind"]]) * 1.24  # (between its axles)
+	var backwards: bool = t["phase"] == "out"
+	var lead := "back" if backwards else "front"
+	var trail := "front" if backwards else "back"
+	var to := _ahead(t, base * 0.5)
+	if not t.has("front"):  # (it is put on its path)
+		if t["phase"] in ["out", "in"]:
+			var u := Vector2.from_angle(t["ang"]) * base * 0.5
+			t["front"] = (t["at"] as Vector2) + u
+			t["back"] = (t["at"] as Vector2) - u
 		else:
-			_rest_in(t)
+			t[lead] = to
+			t[trail] = _ahead(t, -base * 0.5)
+		t["off_path"] = Vector2.ZERO
+		t["was_on"] = t["phase"]
+		if t["phase"] in ["out", "in"]:
+			t["off_path"] = (t[lead] as Vector2) - to
+	if t["was_on"] != t["phase"]:  # from one path to the next: what is between them is made up on the way
+		t["was_on"] = t["phase"]
+		t["off_path"] = (t[lead] as Vector2) + ((t[lead] as Vector2) - (t[trail] as Vector2)).normalized() * by - to
+	t["off_path"] = (t["off_path"] as Vector2) * exp(-absf(by) / 26.0)
+	t[lead] = to + (t["off_path"] as Vector2)
+	t[trail] = (t[lead] as Vector2) + ((t[trail] as Vector2) - (t[lead] as Vector2)).normalized() * base
+	t["at"] = ((t["front"] as Vector2) + (t["back"] as Vector2)) * 0.5
+	t["ang"] = ((t["front"] as Vector2) - (t["back"] as Vector2)).angle()
+
+
+## In its bay: the last finger's breadth.
+func _settle(t: Dictionary, delta: float) -> void:
+	if not t.has("front"):
 		return
-	t["at"] = path[i].lerp(path[i + 1], gone_ / path[i].distance_to(path[i + 1]))
-	var u := (path[mini(i + 2, path.size() - 1)] - path[maxi(0, i - 1)]).normalized() * (-1.0 if t["phase"] == "out" else 1.0)
-	t["ang"] = lerp_angle(float(t["ang"]), u.angle(), 1.0 - exp(-by * 0.34))  # (by how far it goes: the same at any frame rate)
+	var b: Dictionary = city.open_bays[t["bay"]]
+	var k := 1.0 - exp(-delta * 2.6)
+	t["at"] = (t["at"] as Vector2).lerp(b["at"], k)
+	t["ang"] = lerp_angle(t["ang"], b["ang"], k)
+	if (t["at"] as Vector2).distance_to(b["at"]) < 0.2 and absf(angle_difference(t["ang"], b["ang"])) < 0.004:
+		t.erase("front")
+
+
+func _go_on(t: Dictionary, by: float, n: int) -> void:
+	match t["phase"]:
+		"road":
+			t["k"] = float(t["k"]) + by / 14.0 * int(t["dir"])
+			var b: Dictionary = city.open_bays[t["bay"]]
+			var left := wrapf((float(b["k"]) - float(t["k"])) * int(t["dir"]), -n * 0.5, n * 0.5)
+			if left < 10.0 and left > 4.0:
+				var l := _lane(t["k"], t["dir"])
+				t["path"] = _bend(l[0], l[1], b["at"], Vector2.from_angle(b["ang"]), 72.0)
+				t["long"] = _long(t["path"])
+				t["gone"] = 0.0
+				t["phase"] = "in"
+		"loop":
+			t["gone"] = fposmod(float(t["gone"]) + by, ((t["path"] as PackedVector2Array).size() - 1) * 12.0)
+		_:
+			t["gone"] = float(t["gone"]) + by
+			if float(t["gone"]) >= float(t["long"]):
+				t["gone"] = t["long"]
+				_wheel_round(t, by)
+				if t["phase"] == "out":
+					t["phase"] = "road"
+					t["v"] = 0.0
+				else:
+					_rest_in(t)
+				return
+	_wheel_round(t, by)
 
 
 ## Whether something is in front of it: you (it hoots), another of them, someone walking.
@@ -399,7 +501,7 @@ func _held(t: Dictionary) -> bool:
 
 ## (the fuel station's roof stands on four legs: one drives under it)
 func _hides(p: Vector2) -> bool:
-	return Rect2(404, 1744, 372, 170).has_point(p + Ink.away * -42.0) or super._hides(p)
+	return _roofed().has_point(p + Ink.away * -42.0) or super._hides(p)
 
 
 ## Who has the right of way: one that is halfway out of its bay, then one turning in, then the road.
@@ -487,7 +589,7 @@ func _draw_air(n: Node2D) -> void:
 	var up := Vector2.UP.rotated(cam_rot)
 	var side := Vector2.RIGHT.rotated(cam_rot)
 	var near := cam.position
-	var c := Vector2(1590, 1250)
+	var c := _fountain()
 	if c.distance_to(near) < 900.0:
 		var drops := PackedVector2Array()
 		for k in 14:
@@ -536,7 +638,7 @@ func _draw_moving(n: Node2D, up: Vector2, side: Vector2, near: Vector2) -> void:
 	var water := PackedVector2Array()
 	for e: Array in city.moving:
 		var at: Vector2 = e[1]
-		if at.distance_squared_to(near) > 810000.0:
+		if at.distance_squared_to(near) > 810000.0 or not on_page(at):
 			continue
 		var seed_ := at.x * 0.37 + at.y * 0.71
 		var p := at + up * float(e[2]) * RISE

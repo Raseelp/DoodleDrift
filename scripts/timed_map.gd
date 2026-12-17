@@ -172,7 +172,7 @@ func _move(delta: float) -> void:
 	else:
 		speed += (cruise - speed) * (1.0 - exp(-delta * 0.7))
 	var was := pos
-	pos += Vector2.from_angle(vdir) * speed * delta
+	_roll(delta)
 	if lap_on:
 		run_t += delta
 	_gates(was, delta)

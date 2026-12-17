@@ -44,9 +44,9 @@ func start_run(home := false) -> void:
 	_swap(s)
 
 
-## A map driven against the clock: the city or the parking lot. Its retries start themselves; home comes back to the pit.
+## A map driven against the clock: the city, the parking lot or the airport. Its retries start themselves; home comes back to the pit.
 func start_map(event: String) -> void:
-	var s: Node = load("res://scripts/mall_map.gd" if event == "mall" else "res://scripts/city_map.gd").new()
+	var s: Node = load("res://scripts/%s.gd" % {"mall": "mall_map", "airport": "air_map"}.get(event, "city_map")).new()
 	s.event = event
 	s.home_requested.connect(show_home)
 	_swap(s)

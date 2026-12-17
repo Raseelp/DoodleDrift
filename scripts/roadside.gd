@@ -95,7 +95,7 @@ func _warm() -> void:
 ## building, never moved).
 func add(foot: PackedVector2Array, h: float, end_len: float, jb: Array = [], tw := {}, v0 := 0, v1 := 0, sd := 0, more := {}) -> void:
 	var kind := String(jb[0]).trim_prefix("~") if not jb.is_empty() else "wall"
-	var it := {"foot": foot, "h": h, "end_len": end_len, "jb": jb, "tw": tw, "v0": v0, "v1": v1, "seed": sd, "solid": true, "rail": false, "seen": 0}
+	var it := {"foot": foot, "h": h, "end_len": end_len, "jb": jb, "tw": tw, "v0": v0, "v1": v1, "seed": sd, "solid": true, "rail": more.get("rail", false), "seen": 0}
 	it.merge(more)
 	if kind == "prop":
 		var size: float = jb[2]
@@ -191,6 +191,31 @@ func _car_at() -> void:
 	car = PackedVector2Array([g.pos + f + s, g.pos + f - s, g.pos - f - s, g.pos - f + s])
 
 
+## The way out of it that a driver would expect: off the long side of a barrier (they stand end to end, and their ends are not to
+## catch the car), and off a post to the side it was passed on.
+func _fair(way: Vector2, it: Dictionary) -> Vector2:
+	var foot: PackedVector2Array = it["foot"]
+	if foot.size() != 4:
+		return way
+	var a := foot[1] - foot[0]
+	var b := foot[3] - foot[0]
+	var mid := (foot[0] + foot[2]) * 0.5
+	var long := maxf(a.length(), b.length())
+	var thin := minf(a.length(), b.length())
+	if long > 24.0 and thin < 14.0:
+		var n := (b if a.length() > b.length() else a).normalized()
+		if (g.pos - mid).dot(n) < 0.0:
+			n = -n
+		var low := INF
+		for q in car:
+			low = minf(low, (q - mid).dot(n))
+		return n * maxf(0.5, thin * 0.5 - low)
+	if long < 22.0:
+		var side := Vector2.from_angle(g.heading).orthogonal()
+		return (way.normalized() + side * clampf((g.pos - mid).dot(side) / 11.0, -1.0, 1.0) * 0.8).normalized() * way.length()
+	return way
+
+
 ## After each move of the car. Nothing while it's up on a bridge, or in the air over it.
 func meet() -> void:
 	if not g.on_upper.is_empty():
@@ -209,9 +234,10 @@ func meet() -> void:
 		if g.airborne and g.car_z - g.depth.height_at(g.pos) > float(it["h"]):
 			continue
 		if it["solid"]:
-			g._against(way, it["rail"])
+			var from: Vector2 = g.pos
+			g._against(_fair(way, it), it["rail"])
 			_car_at()
-			box.position += way
+			box.position += g.pos - from
 		else:
 			_send(it)
 	for b: Dictionary in bodies:  # what it has already knocked over, and catches up with

@@ -9,7 +9,7 @@ extends Node2D
 
 signal home_requested
 signal again_requested
-signal map_requested(event: String)  # a map against the clock: "city" or "mall" (main.gd)
+signal map_requested(event: String)  # a map against the clock: "city", "mall" or "airport" (main.gd)
 
 const DrawNode = preload("res://scripts/draw_node.gd")
 const Radio = preload("res://scripts/radio.gd")
@@ -1604,6 +1604,13 @@ func _view_rect() -> Rect2:
 	return Rect2(cam.get_screen_center_position() - size * 0.5, size)
 
 
+## Is the place p on the page, or near enough to it that something standing there could show? (However the page is turned.)
+func on_page(p: Vector2) -> bool:
+	var half := view / cam.zoom * 0.5
+	var d := (p - cam.get_screen_center_position()).rotated(-cam_rot)
+	return absf(d.x) < half.x + 170.0 and d.y > -half.y - 260.0 and d.y < half.y + 170.0
+
+
 ## The nearest road point to the car, searched near where it was; what's far behind is dropped.
 func _track() -> void:
 	var best := progress_i
@@ -1903,7 +1910,7 @@ func _move(delta: float) -> void:
 			speed += (cruise - speed) * (1.0 - exp(-delta * TOP_EASE))
 	else:
 		speed += (cruise - speed) * (1.0 - exp(-delta * 0.7))
-	pos += Vector2.from_angle(vdir) * speed * delta
+	_roll(delta)
 	roadside.meet()
 	_air(delta)
 	_seam_bump()
@@ -1920,33 +1927,105 @@ func _move(delta: float) -> void:
 var wall_hit := -9.0  # when it last struck something solid
 
 
-## Against something solid: moved out of it (`way`), its travel turned along it, the rest of its speed lost. The more
+var wall_n := Vector2.ZERO  # the way out of it
+var wall_m := Vector2.ZERO  # and out of the one it struck just before
+var wall_w := 0.0  # how fast it is being turned (rad/s)
+var pressed := 0.0  # px it was moved out of things in this frame
+var wall_aim := Vector2.ZERO  # where the car is turned to, until it runs free of it
+var wall_t := 0.0  # s left of that turn
+var wall_v := INF  # the speed it has left, reached within a moment
+var shove := Vector2.ZERO  # what throws it back, dying away
+
+
+## Against something solid. Nothing jumps: the car is pressed out of it (`way`) and thrown back a little, it keeps the speed it
+## had along it, and over the next moments (_roll) its travel and its nose turn together until it runs along it and away. The more
 ## straight into it, the more is lost. `rail`: a crash barrier, which gives: it only scrapes.
 func _against(way: Vector2, rail: bool) -> void:
 	var nrm := way.normalized()
-	pos += way
+	var out := clampf(maxf(2.5, way.length() * 0.45), 0.0, minf(way.length(), maxf(0.0, 6.5 - pressed)))
+	pressed += out
+	pos += nrm * out
 	var d := Vector2.from_angle(vdir)
 	var into := -d.dot(nrm)
-	if into <= 0.0:
+	if into <= 0.02:
 		return  # (already coming away from it)
-	var along := d + nrm * into
-	if along.length() < 0.15:  # straight in: off to the side being held
-		along = nrm.orthogonal() * (-1.0 if held_side > 0 else 1.0) * 0.15
-	var back := 0.06 if rail else 0.12 + 0.2 * into
-	vdir = (along.normalized() + nrm * back).angle()
-	slide["b"] = clampf(wrapf(heading - vdir, -PI, PI), -1.2, 1.2)
-	heading = vdir + slide["b"]
-	if not rail or into > 0.4:
-		slip_v *= 0.3
-	speed *= (1.0 - 0.3 * into) if rail else lerpf(1.0, 0.3, into)
-	if clock - wall_hit > 0.25:
+	var since := clock - wall_hit
+	var fresh := since > 0.2 or nrm.dot(wall_n) < 0.5
+	wall_hit = clock
+	if fresh and since > 0.2:
+		wall_m = Vector2.ZERO
+	elif nrm.dot(wall_n) < 0.5:
+		wall_m = wall_n
+	if not fresh:  # (still leaning on it)
+		wall_n = nrm
+		wall_t = maxf(wall_t, 0.25)
+		return
+	var along := nrm.orthogonal()
+	var lean := d.dot(along)
+	if absf(lean) < 0.25:  # nearly straight in: to the side being held, or where its nose points, or the way the road goes
+		var nose := Vector2.from_angle(heading).dot(along)
+		if held_side != 0:
+			lean = -d.orthogonal().dot(along) * held_side
+		elif absf(nose) > 0.12:
+			lean = nose
+		else:
+			lean = _way_on().dot(along)
+	wall_aim = (along * (1.0 if lean >= 0.0 else -1.0) + nrm * (0.05 if rail else 0.08 + 0.14 * into)).normalized()
+	if since < 0.35 and nrm.dot(wall_n) < 0.5 and (nrm + wall_n).length() > 0.3:  # in a corner between two things: out of both
+		wall_aim = (nrm + wall_n).normalized()
+	wall_n = nrm
+	wall_t = 0.7
+	var kept := sqrt(maxf(0.0, 1.0 - into * into))
+	wall_v = minf(wall_v, maxf(speed * (kept - (0.08 if rail else 0.25) * into), minf(speed, 70.0)))
+	shove = (shove + nrm * speed * into * (0.14 if rail else 0.26)).limit_length(80.0)
+	# struck ahead of its middle the nose is pushed off, struck behind it the tail
+	var deep := Vector2.ZERO
+	for q: Vector2 in roadside.car:
+		if deep == Vector2.ZERO or q.dot(nrm) < (pos + deep).dot(nrm):
+			deep = q - pos
+	slip_v = slip_v * 0.5 + clampf(deep.cross(nrm) * speed * into * 0.0003, -1.3, 1.3)
+	if since > 0.25:
 		_play("crash" if into > 0.5 and not rail else "bump", lerpf(-16.0, -5.0, into), 1.25 if rail else 1.0)
 		Game.vibrate(int(lerpf(8.0, 45.0, into)))
 		jolt_t = clock
-		jolt_k = lerpf(0.1, 0.8, into)
+		jolt_k = lerpf(0.06, 0.5, into)
 		if into > 0.5 and state == "play":
 			_bank_chain()
-	wall_hit = clock
+
+
+## The way the road goes here.
+func _way_on() -> Vector2:
+	return Vector2.from_angle(_dir_at(progress_i))
+
+
+## The car moves on. Just after a crash it doesn't drive into what it struck, but slides along it while it turns away.
+func _roll(delta: float) -> void:
+	pressed = 0.0
+	if wall_v < INF:
+		speed += (wall_v - speed) * (1.0 - exp(-delta * 18.0)) if speed > wall_v else 0.0
+		if speed <= wall_v + 4.0 or wall_t <= 0.0:
+			wall_v = INF
+	var go := Vector2.from_angle(vdir) * speed
+	if wall_t > 0.0:
+		wall_t -= delta
+		var left := wrapf(wall_aim.angle() - vdir, -PI, PI)
+		if go.dot(wall_n) >= speed * 0.04 or absf(left) < 0.03:
+			wall_t = 0.0  # (clear of it)
+			wall_w = 0.0
+		else:
+			wall_w = move_toward(wall_w, clampf(left * 9.0, -4.8, 4.8), 45.0 * delta)
+			vdir += wall_w * delta
+			heading += wall_w * delta
+			go = Vector2.from_angle(vdir) * speed
+			go -= wall_n * minf(0.0, go.dot(wall_n))
+			if wall_m != Vector2.ZERO:
+				go -= wall_m * minf(0.0, go.dot(wall_m))
+	if shove != Vector2.ZERO:
+		go += shove
+		shove *= exp(-delta * 7.0)
+		if shove.length_squared() < 4.0:
+			shove = Vector2.ZERO
+	pos += go * delta
 
 
 ## The car's height: on the ground it follows the ground; over a sharp crest at speed the ground falls away

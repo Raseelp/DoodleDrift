@@ -447,6 +447,7 @@ func _in_pencil(jobs: Array, step: Callable) -> void:
 ## falls behind.
 var vp_pool: Array = []
 const VP_START := 16
+const KEPT := 14  # so many keep their size in the pool, to be used again as they are (1 MB each at most)
 
 
 func _make_vp() -> SubViewport:
@@ -458,9 +459,12 @@ func _make_vp() -> SubViewport:
 	return vp
 
 
-func _take_vp() -> SubViewport:
+func _take_vp(size := Vector2i.ZERO) -> SubViewport:
 	if vp_pool.is_empty():
 		return _make_vp()
+	for k in vp_pool.size():  # (one that is that big already: giving a canvas a new size takes 2 to 4 ms)
+		if (vp_pool[k] as SubViewport).size == size:
+			return vp_pool.pop_at(k)
 	return vp_pool.pop_back()
 
 
@@ -476,7 +480,8 @@ func _give_vp(vp: SubViewport) -> void:
 	for ch in vp.get_children():
 		ch.queue_free()  # the old piece's drawing
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	vp.size = Vector2i(4, 4)  # its picture's memory back while it waits (it is resized when reused anyway)
+	if vp_pool.filter(func(o: SubViewport) -> bool: return o.size.x > 4).size() >= KEPT:
+		vp.size = Vector2i(4, 4)  # its picture's memory back while it waits
 	vp_pool.append(vp)
 
 
@@ -585,10 +590,11 @@ func _paint_next() -> void:
 			return
 
 
-## Every 10th frame: pictures far from the car are taken down, their canvases back to the pool, and wait again.
+## Every other quiet frame: a picture far from the car is taken down, its canvas back to the pool, and waits again. (One at a time:
+## all that were far at once took 12 ms, a hitch one could feel.)
 func _drop_far(car: Vector2) -> void:
 	_drop_n += 1
-	if _drop_n % 10 != 0:
+	if _drop_n % 2 != 0:
 		return
 	var k := 0
 	while k < _alive.size():
@@ -604,18 +610,20 @@ func _drop_far(car: Vector2) -> void:
 			_give_vp(a[5])
 			_waiting.append([a[0], a[1], a[2], a[3]])
 			_alive.remove_at(k)
-			continue
+			return
 		k += 1
 
 
 ## Renders the waiting picture nearest the car, if it is near enough: one a frame (each is a GPU pass of its
 ## own, costly on a phone, and a new canvas ~5 ms), a few when one is close; all at once at a run's start.
 func _bake_due() -> void:
+	var painted: int = dbg["paints"]
 	_paint_next()
 	if g.road.is_empty():
 		return
 	var car: Vector2 = g.pos if g.roams else g.road[clampi(g.progress_i, 0, g.road.size() - 1)]
-	_drop_far(car)  # (even with nothing waiting: far pictures still give their memory back)
+	if int(dbg["paints"]) == painted or g.clock < 0.1:  # (not in a frame that paints already)
+		_drop_far(car)  # (even with nothing waiting: far pictures still give their memory back)
 	if _waiting.is_empty():
 		return
 	var at_start: bool = g.clock < 0.1 or not spread
@@ -651,7 +659,7 @@ func _bake_tile(holder: Node2D, vps: Array, tr: Rect2, sub: Array) -> void:
 	if _premult == null:
 		_premult = CanvasItemMaterial.new()
 		_premult.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA  # the picture holds colour already mixed with its alpha
-	var vp := _take_vp()
+	var vp := _take_vp(Vector2i(tr.size))
 	vp.size = Vector2i(int(tr.size.x), int(tr.size.y))
 	vp.canvas_transform = Transform2D(0.0, Vector2.ONE, 0.0, -tr.position)  # (after add_child: set before, it breaks)
 	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ONCE  # cleared for the first batch; later ones add on top

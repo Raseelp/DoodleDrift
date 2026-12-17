@@ -140,23 +140,33 @@ static func ring(c: Node2D, at: Vector2, rad: float, w: float, col: Color) -> vo
 const SHIRTS := [Color(0.9, 0.4, 0.34), Color(0.4, 0.62, 0.86), Color(0.95, 0.76, 0.3), Color(0.5, 0.74, 0.5), Color(0.74, 0.56, 0.82), Color(0.95, 0.95, 0.92)]
 
 
+static var _dab := PackedVector2Array()
+static var _dab_cols: Array = []
+
+
 ## Doodled people, each [where, its width (-1..1), its lines (pairs of points), which shirt]: a dab of colour for each shirt, then
 ## every line, two drawings however many there are. `turn`: how far the place is turned, so that they stand upright.
 static func people(c: CanvasItem, list: Array, turn := 0.0) -> void:
 	var v := PackedVector2Array()
 	var col := PackedColorArray()
 	var all := PackedVector2Array()
-	for i in list.size():
-		var at: Vector2 = list[i][0]
-		var fx: float = list[i][1]
-		var dab: Color = SHIRTS[int(list[i][3] if (list[i] as Array).size() > 3 else i * 7 + i / 5) % SHIRTS.size()]
-		var mid := at + Vector2(0.0, -10.0).rotated(turn)
+	if _dab.is_empty():  # (one dab of colour, and its colours for each shirt: moved whole, not point by point)
 		for k in range(1, 6):
 			for q: int in [0, k, k + 1]:
-				v.append(mid + (Vector2.from_angle(q * TAU / 7.0) * Vector2(3.4, 4.6)).rotated(turn))
-				col.append(dab)
-		for q: Vector2 in list[i][2]:
-			all.append(at + Vector2(q.x * fx, q.y).rotated(turn))
+				_dab.append(Vector2.from_angle(q * TAU / 7.0) * Vector2(3.4, 4.6) + Vector2(0.0, -10.0))
+		for s: Color in SHIRTS:
+			var same := PackedColorArray()
+			same.resize(_dab.size())
+			same.fill(s)
+			_dab_cols.append(same)
+	var right := Vector2.RIGHT.rotated(turn)
+	var down := Vector2.DOWN.rotated(turn)
+	for i in list.size():
+		var at: Vector2 = list[i][0]
+		var dab: int = int(list[i][3] if (list[i] as Array).size() > 3 else i * 7 + i / 5) % SHIRTS.size()
+		v.append_array(Transform2D(right, down, at) * _dab)
+		col.append_array(_dab_cols[dab])
+		all.append_array(Transform2D(right * float(list[i][1]), down, at) * PackedVector2Array(list[i][2]))
 	if v.size() > 2:
 		RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), PackedInt32Array(range(v.size())), v, col)
 	if all.size() > 1:

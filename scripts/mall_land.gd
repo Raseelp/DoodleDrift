@@ -123,10 +123,8 @@ func _walls() -> void:
 
 
 ## The tarmac, in squares that are drawn when near.
-func _tarmac(part_: int) -> void:
+func _tarmac(part_: int, lots := _ground_lots(), tint := Color(0.87, 0.88, 0.91)) -> void:
 	var tex: Texture2D = load("res://art/ink/tarmac.png")
-	var tint := Color(0.87, 0.88, 0.91)
-	var lots := _ground_lots()
 	var box := _bounds(lots[0])
 	for q: PackedVector2Array in lots:
 		box = box.merge(_bounds(q))

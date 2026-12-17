@@ -23,12 +23,15 @@ const MAPS := [
 		"story": ["I coloured the houses first, and then the road.", "After that I ran out of paint."], "kit": preload("res://art/menu/kit_city.png")},
 	{"id": "mall", "name": "The parking lot", "short": "parking lot", "sub": "mall day, one lap", "pic": preload("res://art/menu/mall.png"), "modes": ["mall"],
 		"story": ["I got a new box of paints for my birthday.", "I used all of it here."], "kit": preload("res://art/menu/kit_mall.png")},
+	{"id": "airport", "name": "The airport", "short": "airport", "sub": "flight day, one lap", "pic": preload("res://art/menu/airport.png"), "modes": ["airport"],
+		"story": ["I drew this while I waited for my plane.", "I had a blue pen, a red one and a yellow marker."], "kit": preload("res://art/menu/kit_airport.png")},
 	{"id": "open_road", "name": "The open road", "short": "open road", "sub": "the endless run", "pic": preload("res://art/menu/open_road.png"), "modes": ["endless"],
 		"story": ["This road never ends, and I tried to draw all of it.", "There was no time left to colour it."], "kit": preload("res://art/menu/kit_open_road.png")},
 ]
 const MODES := {
 	"city": {"name": "City lap", "lines": ["Once round the whole city,", "against the clock and your ghost."]},
 	"mall": {"name": "Time attack", "lines": ["Once round the whole parking lot,", "with other cars driving about."]},
+	"airport": {"name": "Airport lap", "lines": ["Once round the whole airport,", "while the planes come in to land."]},
 	"endless": {"name": "Endless run", "lines": ["Drift as far as you can.", "The road never ends."]},
 }
 
@@ -491,8 +494,8 @@ func _back_rect(part: String) -> Rect2:
 func _best_of(id: String) -> String:
 	var cfg: ConfigFile = sp._cfg()
 	match id:
-		"city", "mall":
-			var kept := "map_mall2" if id == "mall" else "map_city_lap2"
+		"city", "mall", "airport":
+			var kept: String = {"city": "map_city_lap2", "mall": "map_mall2", "airport": "map_airport4"}[id]
 			var won := int(cfg.get_value(kept, "medal_run", 0))
 			var best := float(cfg.get_value(kept, "run_%s" % String(cfg.get_value("dev", "car", "datsun")), 0.0))
 			var said := PackedStringArray()
@@ -619,6 +622,20 @@ func _draw_ring_mode(n: Node2D) -> void:
 
 func _icon(n: Node2D, id: String, c: Vector2) -> void:
 	match id:
+		"airport":  # a plane coming in over its runway
+			var strip := PackedVector2Array([c + Vector2(-54, 46), c + Vector2(-28, 22), c + Vector2(28, 22), c + Vector2(54, 46)])
+			Brush.wash(n, strip, Color(0.42, 0.55, 0.9, 0.55))
+			Brush.line(n, PackedVector2Array(Array(strip) + [strip[0], strip[1]]), 4.0, sp.PENCIL)
+			Brush.strokes(n, PackedVector2Array([c + Vector2(0, 26), c + Vector2(0, 31), c + Vector2(0, 37), c + Vector2(0, 43)]), 4.0, sp.PENCIL)
+			var hull := PackedVector2Array()
+			for q: Vector2 in [Vector2(0, -60), Vector2(7, -48), Vector2(8, -32), Vector2(50, -8), Vector2(50, 0), Vector2(8, -12), Vector2(5, 4), Vector2(20, 13), Vector2(20, 18), Vector2(0, 13)]:
+				hull.append(c + q)
+			for k in range(8, 0, -1):
+				hull.append(Vector2(2.0 * c.x - hull[k].x, hull[k].y))
+			Brush.wash(n, hull, Color(1.0, 0.83, 0.2, 0.55))
+			hull.append_array([hull[0], hull[1]])
+			Brush.line(n, hull, 4.0, sp.PENCIL)
+			Brush.strokes(n, PackedVector2Array([c + Vector2(0, 2), c + Vector2(0, 14)]), 5.0, RED)
 		"mall":  # a stopwatch
 			var rim := Brush.circle(c + Vector2(0, 6), 42.0, 40)
 			Brush.wash(n, rim, Color(0.95, 0.78, 0.36, 0.5))
