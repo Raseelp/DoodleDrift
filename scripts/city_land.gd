@@ -64,6 +64,7 @@ const PLACES := [["dock", 450, 1050], ["dock", 1900, 900], ["dock", 700, 1000], 
 	["stadium", 5450, 3570], ["station", 5400, 4600], ["flats", 2150, 2850], ["flats", 1400, 3250], ["flats", 800, 3500], ["flats", 1900, 3900], ["flats", 3600, 3950], ["park", 3150, 4400], ["park", 3590, 4600], ["park", 1680, 4300], ["flats", 4350, 4400], ["homes", 950, 4200], ["homes", 1000, 4850],
 	["homes", 100, 4300], ["homes", 150, 4850], ["homes", 1900, 4950], ["homes", 2650, 4800], ["flats", 2680, 3950], ["flats", 2150, 4000], ["flats", 3500, 4900], ["flats", 2780, 2250], ["flats", 3500, 3150]]
 
+var stadium_at := Vector2.INF  # the middle of the stadium, once there is one
 var g: Node  # city_map.gd
 var st: Node  # street.gd
 var rng := RandomNumberGenerator.new()
@@ -693,6 +694,10 @@ func _lot(jobs: Array, p: PackedVector2Array) -> void:
 
 
 func _stadium(jobs: Array, p: PackedVector2Array) -> void:
+	var mid := Vector2.ZERO
+	for q in p:
+		mid += q / p.size()
+	stadium_at = mid  # (for the crowd's sound: city_map.gd)
 	var arena := Arena.new(self)
 	arena.ground(jobs, p)
 	for step: Callable in arena.steps():

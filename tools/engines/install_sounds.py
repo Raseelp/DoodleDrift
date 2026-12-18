@@ -3,7 +3,7 @@ idle.wav, on_<rpm>.wav (full throttle) and off_<rpm>.wav (throttle shut), and la
 whine over its loops (a hybrid: the motor's whine rising with speed, a faint inverter tone above it, the petrol
 engine a little quieter). Usage:
 
-    python tools/engines/install_sounds.py <path to doodle_render>
+    python tools/engines/install_sounds.py <path to doodle_render> [cars]
 """
 import glob
 import json
@@ -35,7 +35,7 @@ def hybrid(x, sr, rpm):
 
 def main(render):
     os.makedirs(GAME, exist_ok=True)
-    for car in ['evo', 's14', 'r34', 'polestar', 'mustang', 'shelby', 'datsun']:
+    for car in sys.argv[2:] or ['evo', 's14', 'r34', 'polestar', 'mustang', 'shelby', 'datsun', 'pickup', 'buggy']:
         src = glob.glob(os.path.join(render, car, '*', 'manifest.json'))[0]
         m = json.load(open(src))
         base = os.path.dirname(src)

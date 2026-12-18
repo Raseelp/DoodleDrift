@@ -37,9 +37,27 @@ var land: Winter
 var slide_mix: Array = [1.0, 0.0, 1.0, 1.0, 1.0]  # the grip now, eased from one ground to the next
 var hd_dry := {}
 var on := 0  # the ground the car is on: GRIP's, or -1 beside the road
+var was_on := 0
+var moo_t := -9.0  # when a cow last lowed at the passing car
+var splash_t := -9.0
+var train_snd: AudioStreamPlayer2D  # the train going over the viaduct, heard from where it is
+var train_n := -1
+var horn_n := -1
 var off := 0.0  # px from the middle of the road
 var under: Node2D  # live things the car passes in front of,
 var above: Node2D  # and those that are in front of it or over it
+var fore: Node2D  # (the loose things in front of it: never seen through, however near the car)
+var wholes := {}  # a group (the giant snowman, a barrow) -> its picture while it stands whole
+var seen_now: Array = []  # (_in_view)
+var seen_frame := -1
+var cells := {}  # the loose things by where they stand: Vector2i (a square of CELL px) -> [them]
+var astray: Array = []  # and those that have been knocked (they are looked for wherever they are)
+var far_most := 760.0
+var blob: Texture2D  # a soft round shadow
+const CELL := 512.0
+const NEAR_CAR := 340.0  # px: standing things this near the car are drawn each frame (over it or under it); the rest are drawn once
+var cells_drawn := false
+var cell_nodes := {}  # Vector2i -> the node that draws that square's standing things (redrawn only when one of them is knocked)
 var loose: Array = []  # {name, home, p, z, v, vz, ang, spin, state (0 stands, 1 flies, 2 lies, 3 gone)}
 var folk: Array = []  # {home, p, pose, coat, odd, fear}
 var cows: Array = []  # {p, to, coat, way, odd, rest}
@@ -63,7 +81,11 @@ func _gold() -> float:
 
 
 func _hint() -> String:
-	return "Follow the red arrow round the village."
+	return "Follow the road round the village."
+
+
+func _amb_name() -> String:
+	return "winter"
 
 
 func _ready() -> void:
@@ -80,14 +102,19 @@ func _ready() -> void:
 	under.draw_fn = _draw_under
 	above = DrawNode.new()
 	above.draw_fn = _draw_above
-	for n: Node2D in [under, above]:
+	fore = DrawNode.new()
+	fore.draw_fn = _draw_fore
+	for n: Node2D in [under, above, fore]:
 		n.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 		world.add_child(n)
 	under.material = flat_mat
 	above.material = stand_mat
+	fore.material = flat_mat  # (no hole round the car: small things are lower than it, and would flicker as it passes)
 	world.move_child(under, marks_layer.get_index())
 	world.move_child(above, land.stands.get_index() + 1)
+	world.move_child(fore, above.get_index() + 1)
 	_fill()
+	_fill_cells()  # (and the squares that draw what stands, once)
 
 
 func _fill() -> void:
@@ -95,6 +122,20 @@ func _fill() -> void:
 	for e: Array in h["loose"]:
 		var p := land.at(e[1], e[2])
 		loose.append({"name": e[0], "home": p, "p": p, "z": 0.0, "v": Vector2.ZERO, "vz": 0.0, "ang": 0.0, "spin": 0.0, "state": 0})
+	# what else can be knocked about (docs/style/concepts/source/lap_loose.py): the rocks, clods, posts and people at work by
+	# the road, the barrows by the giant snowman, and the snowman itself. [name, x, y, ground z, bottom z, r, made of, group, whole]
+	for e: Array in h.get("knock", []):
+		var p := land.at(e[1], e[2], e[3])
+		var z0 := (float(e[4]) - float(e[3])) * land.px
+		var sp: Array = h["sprites"][e[0]]
+		var o := {"name": e[0], "home": p, "p": p, "z": z0, "z0": z0, "v": Vector2.ZERO, "vz": 0.0, "ang": 0.0, "spin": 0.0,
+			"r": float(e[5]) * land.px, "mat": e[6], "group": e[7], "rest": 4 if e[7] != "" and int(e[8]) == 0 else 0,
+			"far": 760.0 + Vector2(sp[3], sp[4]).length() * land.px / float(h["texel"]) * 0.5}
+		o["state"] = o["rest"]
+		if int(e[8]) == 1:
+			o["whole"] = true
+			wholes[e[7]] = o
+		loose.append(o)
 	for e: Array in h["people"]:
 		var p := land.at(e[0], e[1], e[4])
 		folk.append({"home": p, "p": p, "pose": int(e[2]), "coat": int(e[3]), "odd": luck.randf() * TAU, "fear": 0.0})
@@ -119,11 +160,18 @@ func _reset() -> void:
 	prev_y = pos.y
 	heading = city._dir(n - 17).angle()
 	vdir = heading
+	for o in astray:
+		o.erase("astray")
+		o["sy"] = (o["home"] as Vector2).rotated(-YAW).y  # (back where it stood: drawn in its place again)
+	astray.clear()
+	for k in cell_nodes:
+		(cell_nodes[k] as Node2D).queue_redraw()
 	for o in loose:
+		o.erase("tip")
 		o["p"] = o["home"]
-		o["z"] = 0.0
+		o["z"] = o.get("z0", 0.0)
 		o["ang"] = 0.0
-		o["state"] = 0
+		o["state"] = o.get("rest", 0)
 	bits.clear()
 	slide_mix = [1.0, 0.0, 1.0, 1.0, 1.0]
 
@@ -194,33 +242,179 @@ func _hits(_was: Vector2) -> void:
 		if way == Vector2.ZERO:
 			way = (city.way[city.near_way(pos)] - pos).normalized()
 		_against(way * -deep, false)
-	for o in loose:
-		if int(o["state"]) in [0, 2] and (o["p"] as Vector2).distance_squared_to(pos) < 2500.0:
-			var q := ((o["p"] as Vector2) - pos).rotated(-heading)
-			if absf(q.x) < hd["CAR_LEN"] * 0.5 + 7.0 and absf(q.y) < hd["CAR_R"] + 7.0:
-				_knock(o)
+	for o: Dictionary in astray:  # (knocked ones, wherever they went)
+		_touch(o)
+	var c0 := Vector2i(((pos - Vector2.ONE * 260.0) / CELL).floor())
+	var c1 := Vector2i(((pos + Vector2.ONE * 260.0) / CELL).floor())
+	for i in range(c0.x, c1.x + 1):
+		for j in range(c0.y, c1.y + 1):
+			var k := Vector2i(i, j)
+			if not cells.has(k):
+				continue
+			var list: Array = cells[k]
+			var homes: PackedVector2Array = cell_homes[k]
+			for e in homes.size():  # (where each stands, from a plain list first: only those near the car are looked at closely)
+				if homes[e].distance_squared_to(pos) < NEAR_HIT * NEAR_HIT and not list[e].has("astray"):
+					_touch(list[e])
 
 
-func _knock(o: Dictionary) -> void:
-	var go := Vector2.from_angle(vdir) * speed
-	if speed < 40.0:
+## Whether the car touches this loose thing, and if so knocks it (or breaks what it is part of). How far off it is is looked
+## at first: hundreds are looked over each frame, and that is the cheap question.
+func _touch(o: Dictionary) -> void:
+	var far := 60.0 + float(o.get("r", 7.0))
+	if (o["p"] as Vector2).distance_squared_to(pos) > far * far:
 		return
-	if o["name"] in SNOW:
+	var st := int(o["state"])
+	if st == 3 or st == 1 or o.has("whole"):
+		return
+	var r := _hit_r(o)
+	if (o["p"] as Vector2).distance_squared_to(pos) > (60.0 + r) * (60.0 + r):
+		return
+	if st == 4 and (int(wholes[o["group"]]["state"]) != 0 or float(o["z0"]) > 40.0):
+		return  # (a piece of something still whole is hit where it stands low enough for the car to reach)
+	var q := ((o["p"] as Vector2) - pos).rotated(-heading)
+	if absf(q.x) < hd["CAR_LEN"] * 0.5 + r and absf(q.y) < hd["CAR_R"] + r:
+		if st == 4:
+			_break(o)
+		else:
+			_knock(o)
+
+
+var cell_homes := {}  # Vector2i: where each of the square's things stands, in the square's order
+var NEAR_HIT := 60.0  # how near to the car something standing must be to be looked at closely: 60 and the biggest one's size
+
+
+func _fill_cells() -> void:
+	if not cells.is_empty():
+		return
+	for o in loose:
+		far_most = maxf(far_most, float(o.get("far", 760.0)))
+		o["sy"] = (o["home"] as Vector2).rotated(-YAW).y
+		var k := Vector2i(((o["home"] as Vector2) / CELL).floor())
+		o["cell"] = k
+		if not cells.has(k):
+			cells[k] = []
+		cells[k].append(o)
+	var keys := cells.keys()
+	keys.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return (Vector2(a) * CELL).rotated(-YAW).y < (Vector2(b) * CELL).rotated(-YAW).y)
+	for k: Vector2i in keys:
+		(cells[k] as Array).sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["sy"]) < float(b["sy"]))
+		var homes := PackedVector2Array()
+		for o: Dictionary in cells[k]:
+			homes.append(o["home"])
+			NEAR_HIT = maxf(NEAR_HIT, 60.0 + float(o.get("r", 7.0)))
+		cell_homes[k] = homes
+		var nd := DrawNode.new()
+		nd.draw_fn = _draw_cell.bind(k)
+		nd.material = flat_mat
+		nd.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		world.add_child(nd)
+		world.move_child(nd, under.get_index())
+		cell_nodes[k] = nd
+
+
+## A square's standing things, drawn once (and again when one of them is knocked or put back).
+func _draw_cell(n: Node2D, k: Vector2i) -> void:
+	if not cells_drawn:
+		return  # (its pictures are not read yet: drawn once they are)
+	var list: Array = []
+	for o: Dictionary in cells[k]:
+		if int(o["state"]) == 0 and not o.has("astray") and not o.has("whole"):
+			list.append(o)
+	_draw_many(n, list)
+	n.draw_set_transform(Vector2.ZERO)
+
+
+func _dirty(o: Dictionary) -> void:
+	if o.has("cell") and cell_nodes.has(o["cell"]):
+		(cell_nodes[o["cell"]] as Node2D).queue_redraw()
+
+
+## How near the car must come to hit it: round things by their size, a stick or a plank (a long piece) less than half its length.
+func _hit_r(o: Dictionary) -> float:
+	if not o.has("r"):
+		return 7.0
+	var r: float = o["r"]
+	return r * 0.85 if o["mat"] == "snow" or r < 20.0 else r * 0.35
+
+
+## Something whole is hit (the giant snowman, a barrow with its load and the one pushing it): it comes apart. What was hit goes
+## as the car sends it; whatever stood on it or leant on it falls, out from the middle and a little the way the car went, each
+## in its own way.
+func _break(hit: Dictionary) -> void:
+	var grp: String = hit["group"]
+	var whole: Dictionary = wholes[grp]
+	whole["state"] = 3
+	var mid: Vector2 = whole["p"]
+	var go := Vector2.from_angle(vdir)
+	for o in loose:
+		if o.get("group", "") != grp or o.has("whole"):
+			continue
+		_dirty(o)
+		o["state"] = 0
+		if o == hit:
+			continue
+		if o["mat"] == "snow" and float(o["r"]) < 20.0:  # (a barrow's load bursts)
+			_knock(o, true)
+			continue
+		var big := clampf(float(o["r"]) / 40.0, 1.0, 4.0)
+		var out := ((o["p"] as Vector2) - mid).normalized()
+		if out == Vector2.ZERO:
+			out = Vector2.from_angle(luck.randf() * TAU)
+		o["state"] = 1
+		_astray(o)
+		o["z"] = maxf(1.0, float(o["z"]))
+		o["v"] = (out * luck.randf_range(30.0, 110.0) + go * speed * luck.randf_range(0.1, 0.35)) / sqrt(big)
+		o["vz"] = luck.randf_range(10.0, 70.0) / big
+		o["spin"] = luck.randf_range(0.6, 2.6) * (1.0 if luck.randf() < 0.5 else -1.0) / big
+		var sp: Array = land.head["sprites"][o["name"]]
+		if o["mat"] != "snow" and float(sp[4]) > float(sp[3]) * 1.2:
+			o["tip"] = 0.0  # (something tall, a plank, the ladder, the man: it tips over as it falls, _process)
+		if o["mat"] == "person":
+			say("oof", o["p"], 0.0, true)
+	_knock(hit)
+
+
+## What the loose things in the village sound like when knocked (drift.gd HIT).
+const KNOCK := {"pot": "plastic", "crate": "crate", "barrel": "wood", "hay": "hay", "can": "metal", "snowman": "snow", "heap": "snow", "stake": "wood", "case": "case", "skis": "wood"}
+
+
+## Something knocked for the first time: from now on it is moved and drawn every frame, no longer in its square.
+func _astray(o: Dictionary) -> void:
+	if not o.has("astray"):
+		o["astray"] = true
+		astray.append(o)
+		_dirty(o)
+
+
+func _knock(o: Dictionary, burst := false) -> void:
+	var go := Vector2.from_angle(vdir) * speed
+	if speed < 40.0 and not burst:
+		return
+	_dirty(o)
+	var heavy := clampf(float(o.get("r", 10.0)) / 40.0, 1.0, 4.0)  # (the giant snowman's bottom hardly moves)
+	if o["name"] in SNOW or burst or o.get("mat", "") == "snow" and float(o["r"]) < 20.0:  # (clods and loads of snow burst)
 		o["state"] = 3
 		for k in 26:
 			_bit(o["p"], luck.randf_range(4.0, 34.0), go * luck.randf_range(0.2, 0.95) + Vector2.from_angle(luck.randf() * TAU) * luck.randf_range(10.0, 110.0), luck.randf_range(40.0, 190.0), luck.randf_range(2.5, 7.5), Color(1, 1, 1, 0.95), luck.randf_range(0.5, 1.1))
 	else:
 		o["state"] = 1
+		_astray(o)
 		o["z"] = maxf(1.0, o["z"])
 		var off := ((o["p"] as Vector2) - pos).normalized()
-		o["v"] = go * luck.randf_range(0.75, 1.0) + off * speed * 0.3
-		o["vz"] = luck.randf_range(90.0, 170.0) * clampf(speed / 300.0, 0.4, 1.2)
-		o["spin"] = luck.randf_range(4.0, 11.0) * (1.0 if luck.randf() < 0.5 else -1.0)
-	speed *= 0.975
+		o["v"] = (go * luck.randf_range(0.75, 1.0) + off * speed * 0.3) / heavy
+		o["vz"] = luck.randf_range(90.0, 170.0) * clampf(speed / 300.0, 0.4, 1.2) / (heavy * heavy)
+		o["spin"] = luck.randf_range(4.0, 11.0) * (1.0 if luck.randf() < 0.5 else -1.0) / (heavy * heavy)
+	speed *= 0.975 if heavy < 1.5 else 0.8
+	if heavy >= 1.5:
+		jolt_t = clock
+		jolt_k = 0.5
 	if clock - float(o.get("said", -9.0)) > 0.3:
 		o["said"] = clock
-		_play("bump", -11.0, 1.25)
-		Game.vibrate(10)
+		hit_sound(o.get("mat", KNOCK.get(o["name"], "wood")), o["p"], clampf(speed / 500.0 * heavy, 0.2, 1.0))
+		if o.get("mat", "") == "person":
+			say("oof", o["p"], 0.0, true)
+		Game.vibrate(10 if heavy < 1.5 else 40)
 
 
 # ---------------------------------------------------------------- the lap: as city_map.gd has it, with a line that lies any way
@@ -277,16 +471,28 @@ func _process(delta: float) -> void:
 	super._process(delta)
 	if land.grid.is_empty() or not land.todo.is_empty():
 		return
+	if not cells_drawn:
+		cells_drawn = true
+		for k in cell_nodes:
+			(cell_nodes[k] as Node2D).queue_redraw()
 	if state != "ready" or ready_t > 0.0:
-		land.show_at(pos + lead)
+		land.show_at(cam.get_screen_center_position())
 	stand_mat.set_shader_parameter("open", open)
 	stand_mat.set_shader_parameter("car_at", pos)
-	for o in loose:
+	for o: Dictionary in astray:  # (only what has been knocked moves: not the thousands standing)
 		if int(o["state"]) == 1:
 			_fly(o, delta)
+		if o.has("tip") and float(o["tip"]) < 1.0 and int(o["state"]) != 4:
+			o["tip"] = minf(1.0, float(o["tip"]) + delta * 1.4 * (1.0 + float(o["tip"]) * 2.0))  # (slow at first, then quicker)
 	_scare(delta)
 	_graze(delta)
 	_spray(delta)
+	_train_sound()
+	if on != was_on:  # into a puddle or slush: a splash
+		if on in [1, 3] and state == "play" and speed > 110.0 and clock - splash_t > 0.6:
+			splash_t = clock
+			_play("splash", lerpf(-12.0, -4.0, clampf(speed / 450.0, 0.0, 1.0)), 1.0)
+		was_on = on
 	for k in range(bits.size() - 1, -1, -1):
 		var b: Array = bits[k]
 		b[6] += delta
@@ -299,6 +505,7 @@ func _process(delta: float) -> void:
 		b[3] -= FALL * delta
 	under.queue_redraw()
 	above.queue_redraw()
+	fore.queue_redraw()
 
 
 func _bit(p: Vector2, z: float, v: Vector2, vz: float, size: float, col: Color, life: float) -> void:
@@ -319,6 +526,11 @@ func _fly(o: Dictionary, delta: float) -> void:
 	o["ang"] = float(o["ang"]) + float(o["spin"]) * delta
 	if float(o["z"]) <= 0.0:
 		o["z"] = 0.0
+		if float(o["vz"]) < -120.0 and o.get("mat", "") == "snow":  # (a big ball of snow lands: snow flies)
+			for k in int(clampf(float(o["r"]) / 8.0, 4.0, 22.0)):
+				_bit(p + Vector2.from_angle(luck.randf() * TAU) * float(o["r"]) * luck.randf_range(0.3, 0.9), luck.randf_range(2.0, 10.0), Vector2.from_angle(luck.randf() * TAU) * luck.randf_range(30.0, 140.0), luck.randf_range(60.0, 180.0), luck.randf_range(3.0, 8.0), Color(1, 1, 1, 0.95), luck.randf_range(0.5, 1.0))
+			if _seen(p):
+				hit_sound("snow", p, clampf(-float(o["vz"]) / 500.0, 0.3, 1.0))
 		if float(o["vz"]) < -70.0:
 			o["vz"] = -float(o["vz"]) * 0.38
 			o["spin"] = float(o["spin"]) * 0.6
@@ -344,6 +556,9 @@ func _scare(delta: float) -> void:
 		var d := off.length()
 		if d < 46.0 and d > 0.1:
 			p += off / d * (46.0 - d) * minf(1.0, delta * 14.0)
+			if float(f["fear"]) < 0.5 and speed > 150.0 and clock - float(f.get("said", -99.0)) > 10.0:
+				f["said"] = clock  # (once: pushed along beside the car they called out again and again)
+				say("whoa", p)  # (jumping out of the way)
 			f["fear"] = 1.0
 		else:
 			f["fear"] = move_toward(float(f["fear"]), 0.0, delta * 0.7)
@@ -356,10 +571,19 @@ func _scare(delta: float) -> void:
 func _graze(delta: float) -> void:
 	for c in cows:
 		var p: Vector2 = c["p"]
+		# one of them lows as the car goes by (one at a time, each not again for a while)
+		if state == "play" and clock - moo_t > 2.5 and clock - float(c.get("mooed", -99.0)) > 12.0:
+			var at := land.at(p.x, p.y)
+			if at.distance_to(pos) < 520.0 and luck.randf() < delta * 2.0:
+				moo_t = clock
+				c["mooed"] = clock
+				_play_at("moo", at, 2.0, luck.randf_range(0.92, 1.05), false)
 		if float(c["rest"]) > 0.0:
 			c["rest"] = float(c["rest"]) - delta
 			c["go"] = 0.0
 			if float(c["rest"]) <= 0.0:
+				if luck.randf() < 0.3:
+					_play_at("moo", land.at(p.x, p.y), -1.0, luck.randf_range(0.92, 1.05), false)
 				for tries in 8:
 					var to := FIELD + Vector2(luck.randf_range(-15.0, 15.0), luck.randf_range(-11.0, 9.0))
 					if land.room(land.at(to.x, to.y)) > 34.0 and land.room(land.at((p.x + to.x) * 0.5, (p.y + to.y) * 0.5)) > 30.0 and to.distance_to(p) > 4.0:
@@ -398,24 +622,45 @@ func _spray(delta: float) -> void:
 # ---------------------------------------------------------------- drawing it
 
 ## One of the sheets' pictures, its foot at p of the page, `up` page px higher.
-func _pic(n: Node2D, name_: String, p: Vector2, up := 0.0, ang := 0.0, tint := Color.WHITE, size := 1.0) -> void:
+func _pic(n: Node2D, name_: String, p: Vector2, up := 0.0, ang := 0.0, tint := Color.WHITE, size := 1.0, mid := -1.0, flat := 0.0) -> void:
 	var e: Array = land.head["sprites"][name_]
 	var s := land.px / float(land.head["texel"]) * size
-	n.draw_set_transform(p + Vector2(0.0, -up).rotated(YAW), YAW + ang, Vector2(s, s))
+	n.draw_set_transform(p + Vector2(0.0, -up).rotated(YAW), YAW + ang, Vector2(s, s * (1.0 - 0.62 * flat)))  # (flat: lying down, seen from above)
 	var foot := Vector2(e[5], e[6])
 	var wide := Vector2(e[3], e[4])
-	if ang != 0.0:  # (it turns about its middle)
+	if mid >= 0.0:
+		foot = foot.lerp(wide * 0.5, mid)
+	elif ang != 0.0:  # (it turns about its middle)
 		foot = wide * 0.5
 	n.draw_texture_rect_region(land.sheet[e[0]], Rect2(-foot, wide), Rect2(e[1], e[2], e[3], e[4]), tint)
 
 
+var disc: ImageTexture = null
+
+
+## A round dot (one small picture: drawing a circle as a many-sided shape costs the phone far more).
+func _dot(n: Node2D, c: Vector2, r: float, col: Color) -> void:
+	if disc == null:
+		var im := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+		for y in 64:
+			for x in 64:
+				im.set_pixel(x, y, Color(1, 1, 1, clampf(32.0 - Vector2(x + 0.5, y + 0.5).distance_to(Vector2(32, 32)), 0.0, 1.0)))
+		disc = ImageTexture.create_from_image(im)
+	n.draw_texture_rect(disc, Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), false, col)
+
+
 func _shade(n: Node2D, p: Vector2, r: float, a := 0.2) -> void:
 	n.draw_set_transform(p + Vector2(r * 0.35, -r * 0.2).rotated(YAW), YAW, Vector2(1.0, 0.6))
-	n.draw_circle(Vector2.ZERO, r, Color(0.3, 0.33, 0.55, a))
+	_dot(n, Vector2.ZERO, r, Color(0.3, 0.33, 0.55, a))
 
 
+## Whether something at p (its foot), so big (far: 760 for something of a car's size, more for bigger), can show on the screen
+## however far the camera is drawn back: so nothing comes or goes where it is seen.
 func _seen(p: Vector2, far := 760.0) -> bool:
-	return p.distance_squared_to(cam.position) < far * far
+	var half := view / cam.zoom * 0.5
+	var d := (p - cam.get_screen_center_position()).rotated(-cam_rot)
+	var pad := far - 600.0
+	return absf(d.x) < half.x + pad and d.y > -half.y - pad and d.y < half.y + pad + 180.0  # (+: what stands below the foot of the screen reaches up into it)
 
 
 ## Whether p is further up the screen than the car.
@@ -445,18 +690,72 @@ func _draw_under(n: Node2D) -> void:
 					_pic(n, "log%d" % int(e[1]), p, 0.0, 0.0, Color(1, 1, 1, e[3]))
 				break
 			left -= d
-	for o in loose:
-		if int(o["state"]) in [0, 2] and _seen(o["p"]) and not (int(o["state"]) == 0 and not _behind(o["p"])):
-			_draw_loose(n, o)
+	_draw_many(n, _in_view(func(o: Dictionary) -> bool: return int(o["state"]) == 2 or o.has("whole") and int(o["state"]) == 0 and _behind(o["p"])))  # (standing things: drawn in their squares)
 	for c in cows:
 		_draw_cow(n, c)
 	_draw_folk(n, true)
 	n.draw_set_transform(Vector2.ZERO)
 
 
-func _draw_loose(n: Node2D, o: Dictionary) -> void:
-	_shade(n, o["p"], 11.0, 0.2 - 0.12 * clampf(float(o["z"]) / 60.0, 0.0, 1.0))
-	_pic(n, o["name"], o["p"], float(o["z"]) * 0.75, o["ang"])
+## The loose things to draw that are in sight, the furthest up the screen first (so that a piece of the snowman lying in front
+## of another is drawn over it). There are thousands: only those in the squares round the screen are looked at.
+func _in_view(want: Callable) -> Array:
+	var frame := Engine.get_process_frames()
+	if frame != seen_frame:  # (once a frame, for both layers)
+		seen_frame = frame
+		seen_now.clear()
+		_fill_cells()
+		var c0 := Vector2i(((pos - Vector2.ONE * NEAR_CAR) / CELL).floor())
+		var c1 := Vector2i(((pos + Vector2.ONE * NEAR_CAR) / CELL).floor())
+		for i in range(c0.x, c1.x + 1):
+			for j in range(c0.y, c1.y + 1):
+				for o: Dictionary in cells.get(Vector2i(i, j), []):
+					if not o.has("astray") and not o.has("whole") and (o["p"] as Vector2).distance_squared_to(pos) < NEAR_CAR * NEAR_CAR:
+						seen_now.append(o)
+		for w: Dictionary in wholes.values():
+			if _seen(w["p"], w.get("far", 760.0)):
+				seen_now.append(w)
+		var at_ := cam.get_screen_center_position()
+		var half := view / cam.zoom * 0.5 + Vector2.ONE * (CELL * 0.71 + 160.0)  # (a square's half diagonal, and what stands in it reaching up)
+		for k: Vector2i in cell_nodes:  # (the squares off the screen are not drawn at all)
+			var d := (Vector2(k) * CELL + Vector2.ONE * CELL * 0.5 - at_).rotated(-cam_rot)
+			(cell_nodes[k] as Node2D).visible = absf(d.x) < half.x and absf(d.y) < half.y
+		for o: Dictionary in astray:
+			if _seen(o["p"], o.get("far", 760.0)):
+				o["sy"] = (o["p"] as Vector2).rotated(-YAW).y
+				seen_now.append(o)
+		seen_now.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["sy"]) < float(b["sy"]))
+	return seen_now.filter(want)
+
+
+## Loose things: all their shadows first (one picture, drawn together), then the things.
+func _draw_many(n: Node2D, list: Array, standing_shade := true) -> void:
+	if blob == null:
+		var gr := Gradient.new()
+		gr.set_color(0, Color(0.3, 0.33, 0.55, 1.0))
+		gr.set_color(1, Color(0.3, 0.33, 0.55, 0.0))
+		gr.add_point(0.7, Color(0.3, 0.33, 0.55, 0.85))
+		var t := GradientTexture2D.new()
+		t.gradient = gr
+		t.fill = GradientTexture2D.FILL_RADIAL
+		t.fill_from = Vector2(0.5, 0.5)
+		t.fill_to = Vector2(1.0, 0.5)
+		t.width = 64
+		t.height = 64
+		blob = t
+	n.draw_set_transform(Vector2.ZERO, YAW, Vector2(1.0, 0.6))
+	for o: Dictionary in list:
+		if o.has("whole") or not standing_shade and int(o["state"]) == 0:
+			continue
+		var r := clampf(float(o["r"]) * 0.8, 6.0, 150.0) if o.has("z0") else 11.0
+		var a := 0.2 - 0.12 * clampf(float(o["z"]) / 60.0, 0.0, 1.0)
+		var at_ := ((o["p"] as Vector2) + Vector2(r * 0.35, -r * 0.2).rotated(YAW)).rotated(-YAW) / Vector2(1.0, 0.6)
+		n.draw_texture_rect(blob, Rect2(at_ - Vector2(r, r) * 1.15, Vector2(r, r) * 2.3), false, Color(1, 1, 1, a * 1.15))
+	for o: Dictionary in list:
+		if not o.has("z0"):
+			_pic(n, o["name"], o["p"], float(o["z"]) * 0.75, o["ang"])
+		else:
+			_pic(n, o["name"], o["p"], float(o["z"]) * 0.75, o["ang"], Color.WHITE, 1.0, clampf(absf(float(o["ang"])) / 1.2, 0.0, 1.0), float(o.get("tip", 0.0)))
 
 
 func _draw_cow(n: Node2D, c: Dictionary) -> void:
@@ -470,10 +769,23 @@ func _draw_cow(n: Node2D, c: Dictionary) -> void:
 	_pic(n, "cow%d%d" % [int(c["coat"]), k], p, hop)
 
 
+var folk_seen: Array = []
+var folk_frame := -1
+
+
 func _draw_folk(n: Node2D, back: bool) -> void:
-	for f in folk:
+	var fr := Engine.get_process_frames()
+	if fr != folk_frame:  # (who is on the screen: looked for once a frame, for both layers)
+		folk_frame = fr
+		folk_seen.clear()
+		for f in folk:
+			if _seen(f["p"]):
+				if not f.has("nm"):
+					f["nm"] = ["man0%d" % int(f["coat"]), "man1%d" % int(f["coat"]), "man2%d" % int(f["coat"])]
+				folk_seen.append(f)
+	for f: Dictionary in folk_seen:
 		var p: Vector2 = f["p"]
-		if not _seen(p) or _behind(p) != back:
+		if _behind(p) != back:
 			continue
 		var near := p.distance_to(pos) < 210.0 or float(f["fear"]) > 0.0
 		var pose := 2 if near else int(f["pose"])
@@ -483,15 +795,20 @@ func _draw_folk(n: Node2D, back: bool) -> void:
 		elif pose == 1:
 			hop = maxf(0.0, sin(clock * 4.0 + float(f["odd"]))) * 2.5
 		_shade(n, p, 6.5)
-		_pic(n, "man%d%d" % [pose, int(f["coat"])], p, hop)
+		_pic(n, f["nm"][pose], p, hop)
+
+
+func _draw_fore(n: Node2D) -> void:
+	if land.sheet.is_empty():
+		return
+	_draw_many(n, _in_view(func(o: Dictionary) -> bool: return not o.has("whole") and (int(o["state"]) == 1 or int(o["state"]) == 0 and not _behind(o["p"]))), false)  # (standing ones near the car and in front of it: over it, their shadows already drawn)
+	n.draw_set_transform(Vector2.ZERO)
 
 
 func _draw_above(n: Node2D) -> void:
 	if land.sheet.is_empty():
 		return
-	for o in loose:
-		if _seen(o["p"]) and (int(o["state"]) == 1 or int(o["state"]) == 0 and not _behind(o["p"])):
-			_draw_loose(n, o)
+	_draw_many(n, _in_view(func(o: Dictionary) -> bool: return o.has("whole") and int(o["state"]) == 0 and not _behind(o["p"])))  # (the giant snowman: seen through)
 	_draw_folk(n, false)
 	_draw_skiers(n)
 	var wheel := land.at(210.8, 115.4, -1.0)
@@ -501,13 +818,13 @@ func _draw_above(n: Node2D) -> void:
 			var f := fposmod(clock * 1.6 + k * 0.137, 1.0)
 			var q := land.at(210.8 + sin(k * 2.4) * 3.0, 114.2, 0.4 + 3.2 * f * (1.0 - f) * (1.0 + 0.5 * sin(k * 5.1)))
 			n.draw_set_transform(q, YAW)
-			n.draw_circle(Vector2.ZERO, 3.4 - f * 1.6, Color(0.97, 0.99, 1.0, 0.85 * (1.0 - f * 0.6)))
+			_dot(n, Vector2.ZERO, 3.4 - f * 1.6, Color(0.97, 0.99, 1.0, 0.85 * (1.0 - f * 0.6)))
 	for b in bits:
 		n.draw_set_transform((b[0] as Vector2) + Vector2(0.0, -float(b[1]) * 0.75).rotated(YAW), YAW)
 		var col: Color = b[5]
 		col.a *= 1.0 - smoothstep(0.6, 1.0, float(b[6]) / float(b[7]))
-		n.draw_circle(Vector2.ZERO, float(b[4]) + 0.9, Color(0.42, 0.47, 0.66, col.a * 0.5))
-		n.draw_circle(Vector2.ZERO, b[4], col)
+		_dot(n, Vector2.ZERO, float(b[4]) + 0.9, Color(0.42, 0.47, 0.66, col.a * 0.5))
+		_dot(n, Vector2.ZERO, b[4], col)
 	_draw_cable(n)
 	_draw_train(n)
 	for k in puffs.size():  # smoke from the chimneys
@@ -517,8 +834,8 @@ func _draw_above(n: Node2D) -> void:
 			var f := fposmod(clock * 0.2 + j * 0.25 + k * 0.37, 1.0)
 			n.draw_set_transform(puffs[k] + Vector2(f * f * 26.0 + sin(f * 6.0 + k) * 3.0, -f * 52.0).rotated(YAW), YAW)
 			var a := smoothstep(0.0, 0.15, f) * (1.0 - smoothstep(0.45, 1.0, f))
-			n.draw_circle(Vector2.ZERO, 5.5 + f * 12.0, Color(0.5, 0.53, 0.64, 0.2 * a))
-			n.draw_circle(Vector2(-1.0, -1.5), 4.0 + f * 10.5, Color(1, 1, 1, 0.62 * a))
+			_dot(n, Vector2.ZERO, 5.5 + f * 12.0, Color(0.5, 0.53, 0.64, 0.2 * a))
+			_dot(n, Vector2(-1.0, -1.5), 4.0 + f * 10.5, Color(1, 1, 1, 0.62 * a))
 	n.draw_set_transform(Vector2.ZERO)
 
 
@@ -542,7 +859,7 @@ func _draw_skiers(n: Node2D) -> void:
 			if x < 204.5:  # (over the water, in a plume of it)
 				for k in 10:
 					n.draw_set_transform(land.at(x + 1.2 + k * 0.5, lane + sin(k * 3.0 + clock * 20.0) * 0.6, 0.3 + absf(sin(k * 1.7 + clock * 9.0)) * 1.3), YAW)
-					n.draw_circle(Vector2.ZERO, 5.0 - k * 0.35, Color(0.96, 0.99, 1.0, 0.85))
+					_dot(n, Vector2.ZERO, 5.0 - k * 0.35, Color(0.96, 0.99, 1.0, 0.85))
 			continue
 		var gone := t - (-1.5 + sqrt(2.25 + 8.8 * (240.0 - reach))) / 4.4
 		if gone > 1.5:
@@ -552,7 +869,7 @@ func _draw_skiers(n: Node2D) -> void:
 			var r := gone * (1.2 + 1.4 * fposmod(k * 0.618, 1.0))
 			var up := maxf(0.0, (3.2 + 2.6 * fposmod(k * 0.38, 1.0)) * gone - 4.6 * gone * gone)
 			n.draw_set_transform(land.at(reach + cos(a) * r, lane + sin(a) * r * 0.7, up), YAW)
-			n.draw_circle(Vector2.ZERO, 5.5 * (1.0 - gone * 0.55), Color(0.95, 0.99, 1.0, 1.0 - gone / 1.5))
+			_dot(n, Vector2.ZERO, 5.5 * (1.0 - gone * 0.55), Color(0.95, 0.99, 1.0, 1.0 - gone / 1.5))
 		n.draw_set_transform(land.at(reach, lane), YAW, Vector2(1.0, 0.7))
 		n.draw_arc(Vector2.ZERO, 10.0 + gone * 34.0, 0.0, TAU, 28, Color(1, 1, 1, 0.8 * (1.0 - gone / 1.5)), 2.5)
 
@@ -574,6 +891,45 @@ func _draw_cable(n: Node2D) -> void:
 		var p := land.at(q.x + way * 2.0, q.y + way * 1.2, q.z - 4.1)
 		if _seen(p, 900.0):
 			_pic(n, "cabin%d" % (k % 4), p)
+
+
+## Snow and slush under the car (and the snow beside the road), as a sound.
+func _surface() -> String:
+	if state != "play" or speed < 60.0 or airborne:
+		return ""
+	var k := on if on >= 0 else (2 if land.lies(pos) == 1 else -1)
+	return "snow" if k in [2, 3] else ""
+
+
+## The train's sound follows its middle carriage over the viaduct; it sounds its horn once on the way.
+func _train_sound() -> void:
+	if land.head.is_empty() or not land.head.has("via"):
+		return
+	var v: Array = land.head["via"]
+	var long: float = v[2]
+	var way := 1.0 if int(clock / TRAIN_EVERY) % 2 == 0 else -1.0
+	var s := clampf(fposmod(clock, TRAIN_EVERY) * TRAIN_FAST - 20.0 - 2.5 * 11.35, 0.0, long)
+	if way < 0.0:
+		s = long - s
+	if train_snd == null:
+		train_snd = AudioStreamPlayer2D.new()
+		train_snd.stream = snd["train"][0]
+		train_snd.max_distance = 2400.0
+		train_snd.attenuation = 1.2
+		train_snd.panning_strength = 0.6
+		world.add_child(train_snd)
+	train_snd.position = land.at(float(v[0][0]) + float(v[1][0]) * s, float(v[0][1]) + float(v[1][1]) * s, float(v[4]))
+	var n_ := int(clock / TRAIN_EVERY)
+	if n_ != train_n:
+		train_n = n_
+		if Game.sound_on and state != "home":
+			train_snd.volume_db = -4.0
+			train_snd.play()
+	if not Game.sound_on:
+		train_snd.stop()
+	if horn_n != n_ and fposmod(clock, TRAIN_EVERY) * TRAIN_FAST > long * 0.25 and train_snd.playing:
+		horn_n = n_
+		_play_at("train_horn", train_snd.position, -2.0, 1.0, false)
 
 
 func _draw_train(n: Node2D) -> void:

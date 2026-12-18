@@ -37,6 +37,9 @@ var best_t := 0.0  # 0: none yet
 var last_best := 0.0  # the best before this lap
 var lap_done := -9.0  # when the last lap ended (its time shows for a while)
 var car_id := ""
+var fanfare := ""  # "medal" or "best", played a moment after the finish (_process)
+var fanfare_t := 0.0
+var fanfare_gold := false
 var res := {}  # the last event's result, shown for a while: {t, last, medal, from}
 var rec := PackedVector3Array()  # this run so far, every REC s: (x, y, heading)
 var ghost := PackedVector3Array()  # the best run like it, driven beside you
@@ -138,10 +141,16 @@ func _draw_load(n: Node2D) -> void:
 func _go() -> void:
 	first = false
 	state = "play"
+	_play("start", -6.0, 1.0, false)
 	pause_btn.visible = true
 
 
 func _process(delta: float) -> void:
+	if fanfare != "" and clock >= fanfare_t:
+		_play(fanfare, -4.0, 1.0, false)
+		if fanfare == "medal":
+			_play("cheer_big" if fanfare_gold else "cheer_small", -8.0, 1.0)
+		fanfare = ""
 	match state:
 		"ready":
 			if _laying():  # (still drawing it, under the cover)
@@ -218,6 +227,9 @@ func _finish(kind: String) -> void:
 	var tg := _targets(kind)
 	var medal := 3 if final_t <= tg[0] else (2 if final_t <= tg[1] else (1 if final_t <= tg[2] else 0))
 	var had := int(cfg.get_value("map_" + save_as, "medal_" + kind, 0))
+	fanfare = "medal" if medal > had else ("best" if last_best > 0.0 and final_t < last_best else "")
+	fanfare_t = clock + 0.75  # (after the bell and the stamp)
+	fanfare_gold = medal == 3
 	if medal > had:
 		cfg.set_value("map_" + save_as, "medal_" + kind, medal)
 		var pay := 0
@@ -228,6 +240,7 @@ func _finish(kind: String) -> void:
 	var next := "" if medal == 3 else "%.2f s from %s" % [final_t - float(tg[2 - medal]), MEDAL_NAMES[medal + 1]]
 	res = {"t": final_t, "last": last_best, "medal": medal, "from": next}
 	lap_done = clock
+	_play("finish", -4.0, 1.0, false)
 	_play("stamp", -2.0, 0.9)
 	Game.vibrate(25)
 

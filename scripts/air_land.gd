@@ -20,6 +20,7 @@ const EAST := 4480.0
 const RW := 210.0  # and half its width
 const CHALK := Color(0.985, 0.985, 0.99)
 const FIRE := Vector2(3730, 250)
+const PADS := [Vector2(-150, 2556), Vector2(5790, 560)]  # the two helicopters that stand turning their rotors (the rescue one, the old one)
 ## Where the closed runway is dug up: the middle, half as wide, half as high.
 const DUG := [[Vector2(6, 92), 106.0, 46.0], [Vector2(620, 250), 92.0, 200.0], [Vector2(3226, 92), 118.0, 54.0], [Vector2(3734, 250), 142.0, 132.0]]
 const MARKER := Color(1.0, 0.82, 0.12)
@@ -99,7 +100,7 @@ func _hard() -> void:
 		var run := PackedVector2Array()
 		for q in range(k, mini(k + 41, n + 1)):
 			run.append(_at(q))
-		lots.append(_largest(Geometry2D.offset_polyline(run, ROAD + 15.0, Geometry2D.JOIN_ROUND, Geometry2D.END_BUTT)))
+		lots.append(_largest(Geometry2D.offset_polyline(run, ROAD + 15.0, Geometry2D.JOIN_ROUND, Geometry2D.END_ROUND)))  # (round ends: on a bend two square ends left a thin wedge of paper between them)
 		k += 40
 	var aprons := [_box(640, 850, 4400, 2040), _box(-1000, 860, 640, 1420), _box(700, 2384, 3960, 2790), _box(740, 2700, 900, 2960), _box(2400, 2700, 2640, 2960), _box(1060, 2700, 1140, 2900), _box(1860, 2700, 1940, 2900), _box(3380, -60, 4080, 80), _box(300, -60, 1080, 80), _box(-900, -520, 4300, -390), _box(4180, -640, 4300, -500), _box(-900, -640, -780, -500)]
 	for t in 4:
@@ -447,10 +448,10 @@ func _helipad(jobs: Array, pad: Vector2, r: float, turn := 0.0) -> void:
 ## museum's side.
 func _helicopters() -> void:
 	var jobs: Array = []
-	var a := Vector2(-150, 2556)
+	var a: Vector2 = PADS[0]
 	_helipad(jobs, a, 124.0)
 	jobs.append(["fill", Ink._ob(a + Ink.SUN * 18.0, Vector2.from_angle(0.6), 88.0, 15.0), Color(BLUE_PEN, 0.22)])
-	var b := Vector2(5790, 560)
+	var b: Vector2 = PADS[1]
 	_helipad(jobs, b, 150.0, 0.3)
 	jobs.append(["fill", Ink._ob(b + Ink.SUN * 18.0, Vector2.from_angle(2.0), 100.0, 22.0), Color(BLUE_PEN, 0.22)])
 	for p: Vector2 in [a + Vector2(-128, 60), a + Vector2(-146, 44), b + Vector2(150, 70), b + Vector2(168, 84), b + Vector2(120, 110)]:

@@ -64,7 +64,8 @@ def sheets():
 def webp(a,q,**k): b=io.BytesIO(); Image.fromarray(a).save(b,'WEBP',quality=q,method=6,**k); return b.getvalue()
 def solid():
     """a grid of quarter metres: how far it is to the nearest solid thing (0.1 m steps, 128 is its edge), what hides the car, the kind of ground"""
-    z=np.load(D+'/geo.npz'); T,hm,hr,p,wd=z['T'],z['hm'],float(z['hr']),z['p'],z['wd']; J=json.load(open(D+'/lap.json')); X0,X1,Y0,Y1,R=J['box']; q=4; w,h=int((X1-X0)*q),int((Y1-Y0)*q); gk=cv2.resize(np.load(D+'/gk.npy'),(w,h),interpolation=cv2.INTER_NEAREST)
+    z=np.load(D+'/geo2.npz' if os.path.exists(D+'/geo2.npz') else D+'/geo.npz'); T,hm,hr,p,wd=z['T'],z['hm'],float(z['hr']),z['p'],z['wd']; T=T[~z['nosolid']] if 'nosolid' in z.files else T  # (lap_loose.py: without what can be knocked about, and flowers)
+    J=json.load(open(D+'/lap.json')); X0,X1,Y0,Y1,R=J['box']; q=4; w,h=int((X1-X0)*q),int((Y1-Y0)*q); gk=cv2.resize(np.load(D+'/gk.npy'),(w,h),interpolation=cv2.INTER_NEAREST)
     c=T.mean(1); gz=hm[np.clip(((c[:,1]-Y0)*hr).astype(int),0,hm.shape[0]-1),np.clip(((c[:,0]-X0)*hr).astype(int),0,hm.shape[1]-1)]; lo,hi=T[...,2].min(1)-gz,T[...,2].max(1)-gz; m=np.zeros((h,w),np.uint8); up=(hi>.5)&(lo<.9); thin=hi-lo
     for t in T[up&((hi<1.6)|(thin>.3))]:
         e=t.copy();
@@ -97,7 +98,8 @@ def pack(out):
     def put(b): parts.append((len(blob),len(b))); blob.extend(b); return len(parts)-1
     tl=[]; n=PIECE
     for f in sorted(glob.glob(D+'/t/*.npz')):
-        i,j=map(int,os.path.basename(f)[:-4].split('_')); z=np.load(f); a,u,m=z['a'],z['u'].copy(),flat(z['m']); gone_=cv2.dilate(((z['m']>0)&(m==0)).astype(np.uint8),np.ones((5,5),np.uint8))>0; gone_&=m==0; u[gone_]=a[gone_]; c=cv2.resize(m[1:-1,1:-1],(int(C_*4)+1,)*2,interpolation=cv2.INTER_AREA)[::-1]
+        i,j=map(int,os.path.basename(f)[:-4].split('_')); z=np.load(D+'/t2/'+os.path.basename(f) if os.path.exists(D+'/t2/'+os.path.basename(f)) else f);  # (t2: painted again without what can be knocked about, lap_loose.py)
+        a,u,m=z['a'],z['u'].copy(),flat(z['m']); gone_=cv2.dilate(((z['m']>0)&(m==0)).astype(np.uint8),np.ones((5,5),np.uint8))>0; gone_&=m==0; u[gone_]=a[gone_]; c=cv2.resize(m[1:-1,1:-1],(int(C_*4)+1,)*2,interpolation=cv2.INTER_AREA)[::-1]
         ix,iy=int(round((i*C_-X0)*4)),int(round((j*C_-Y0)*4)); y0,x0=max(0,iy),max(0,ix); q=c[y0-iy:,x0-ix:][:h-y0,:w-x0]; cover[y0:y0+q.shape[0],x0:x0+q.shape[1]]=q
         for r_ in range(2):
             for k in range(2):
@@ -107,6 +109,10 @@ def pack(out):
                 if mm.max()>20: v=a[s_].copy(); fill=v[mm>20].mean(0); v[far==0]=fill.astype(np.uint8); e[3]=put(webp(np.dstack([v,mm]),74,alpha_quality=85,exact=True))
                 tl.append(e)
     z=np.load(D+'/sheets.npz'); sp=json.load(open(D+'/sprites.json')); sh={k:put(webp(z[k],92,alpha_quality=95,exact=True)) for k in 'ab'}
+    knock=[]
+    if os.path.exists(D+'/loose.json'):  # (lap_loose.py: the pieces' own pictures, and where they are)
+        z=np.load(D+'/loose_sheets.npz'); sh.update({k:put(webp(z[k],92,alpha_quality=95,exact=True)) for k in z.files}); sp.update(json.load(open(D+'/loose_sprites.json')))
+        knock=[[e[0],round(e[1],2),round(e[2],2),round(e[3],2),round(e[4],2),round(e[5],2),e[6],e[7],e[8]] for e in json.load(open(D+'/loose.json')) if e[0] in sp]
     at=lambda x,y:cover[min(h-1,max(0,int((y-Y0)*4))),min(w-1,max(0,int((x-X0)*4)))]
     ppl=[q for q in J['people'] if at(q[0],q[1])<90 and np.min(np.hypot(*(p-np.array(q[:2])).T)-wd/2)>1.]; print('people',len(J['people']),'->',len(ppl)); png=lambda a:put(cv2.imencode('.png',a)[1].tobytes()); grid=png(np.dstack([kind*40,cover,d])) # (b,g,r: the game reads r how far, g hidden, b kind)
     step=14/PX; s=np.r_[0,np.cumsum(np.hypot(*np.diff(p,axis=0).T))]; nw=int(round(s[-1]/step)); q=np.arange(nw)*s[-1]/nw; way=np.c_[np.interp(q,s,p[:,0]),np.interp(q,s,p[:,1])]; kn=np.array([['dry','wet','snow','slush','ice'].index(k) for k in J['kind']]); wk=kn[np.minimum(len(p)-1,np.searchsorted(s,q))]; wide=np.interp(q,s,wd)
@@ -121,6 +127,7 @@ def pack(out):
             if d[int((y-Y0)*4),int((x-X0)*4)]>128+11 and at(x,y)<40 and np.min(np.hypot(*(way-[x,y]).T))>wide[i]/2+1.4: loose.append([t,float(x),float(y)])
         k+=int(g.integers(9,19))
     r2=lambda v:round(float(v),2); head=dict(px=PX,texel=S2/2,k=K,box=[X0,Y0,X1,Y1],grid=grid,tiles=[[round(float(a),5),round(float(b),5),c,e] for a,b,c,e in tl],piece=PIECE,parts=parts,sheets=sh,sprites=sp,way=[[r2(a),r2(b)] for a,b in way],kind=[int(v) for v in wk],wide=[r2(v) for v in wide],people=[[r2(x),r2(y),['stand','wave','cheer'].index(do),c,r2(zz)] for x,y,do,c,zz in ppl],cows=[[r2(x),r2(y),r2(a)] for x,y,a in J['cows']],puffs=[[r2(v) for v in q[:3]] for k_,q in enumerate(J['smoke']) if q[2]>5 and (k_==0 or math.dist(q[:2],J['smoke'][k_-1][:2])>2.5)],cable=J['cable'],via=J['via'],river=[[r2(a),r2(b)] for a,b in rv],run=[[r2(v) for v in q] for q in run],loose=[[a,r2(b),r2(c)] for a,b,c in loose])
+    head['knock']=knock
     hb=json.dumps(head,separators=(',',':')).encode(); os.makedirs(out,exist_ok=True); open(out+'/lap.bin','wb').write(struct.pack('<I',len(hb))+hb+bytes(blob)); print('tiles',len(tl),'over',sum(e[3]>=0 for e in tl),'loose',len(loose),'MB',round((len(hb)+len(blob))/1e6,1),'head kB',len(hb)//1000,'way',nw)
     o=cv2.resize(np.dstack([kind*60,cover//2,d])[::-1],None,fx=.5,fy=.5,interpolation=cv2.INTER_AREA); cv2.imwrite(SP+'/solid.png',o)
 if __name__=='__main__': sheets() if sys.argv[1]=='sheets' else pack(sys.argv[2])

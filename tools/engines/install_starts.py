@@ -5,7 +5,7 @@ to catch, as a real one often does):
     engine-sim-export --script assets/engines/doodle/<car>.mr --out ../doodle_start/<car> --clips startup
         --formats wav --wav-bits 16 --listener behind --normalize file --starter-rpm 250 [--crank-throttle 0.15]
 
-then: python tools/engines/install_starts.py <path to doodle_start>
+then: python tools/engines/install_starts.py <path to doodle_start> [cars]
 
 The sim cranks for 2 to 3.5 s before it catches: only the last of it is kept (CRANK_S before the catch, the
 moment the revs pass 450 rpm), and a little after, so the game's own engine can take over with a blip of revs.
@@ -25,7 +25,7 @@ AFTER_S = 0.7   # kept after it catches, fading out under the game's engine
 
 
 def main(src):
-    for car in ['evo', 's14', 'r34', 'polestar', 'mustang', 'shelby', 'datsun']:
+    for car in sys.argv[2:] or ['evo', 's14', 'r34', 'polestar', 'mustang', 'shelby', 'datsun', 'pickup', 'buggy']:
         found = glob.glob(os.path.join(src, car, '*', 'telemetry', 'startup.csv'))
         if not found:
             found = glob.glob(os.path.join(src, car + '_*', '*', 'telemetry', 'startup.csv'))

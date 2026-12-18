@@ -141,9 +141,24 @@ const SOUNDS := {
 	"coin": ["res://sounds/coin_1.ogg", "res://sounds/coin_2.ogg"],
 	"bump": ["res://sounds/bump.ogg"],
 	"crash": ["res://sounds/crash.ogg"],
-	"stamp": ["res://sounds/stamp.wav"],  # made for the game (sounds/CREDITS.txt)
-	"combo": ["res://sounds/combo_up.wav"],
-	"clip": ["res://sounds/clip.wav"],
+	"stamp": ["res://sounds/ui/stamp_1.ogg", "res://sounds/ui/stamp_2.ogg", "res://sounds/ui/stamp_3.ogg"],
+	"combo": ["res://sounds/ui/combo.ogg"],
+	"clip": ["res://sounds/ui/clip.ogg"],
+	"circle": ["res://sounds/ui/circle.ogg"],
+	"sign": ["res://sounds/ui/sign.ogg"],
+	"penalty": ["res://sounds/ui/penalty.ogg"],
+	"start": ["res://sounds/ui/start.ogg"],
+	"finish": ["res://sounds/ui/finish.ogg"],
+	"best": ["res://sounds/ui/best.ogg"],
+	"medal": ["res://sounds/ui/medal.ogg"],
+	"cheer_small": ["res://sounds/crowd/cheer_small.ogg"],
+	"cheer_big": ["res://sounds/crowd/cheer_big.ogg"],
+	"plane_land": ["res://sounds/amb/plane_land.ogg"],
+	"plane_slow": ["res://sounds/amb/plane_slow.ogg"],
+	"runway": ["res://sounds/amb/runway.ogg"],
+	"siren": ["res://sounds/amb/siren.ogg"],
+	"train": ["res://sounds/amb/train.ogg"],
+	"train_horn": ["res://sounds/amb/train_horn.ogg"],
 	# the garage: real recordings (BigSoundBank, CC0; cut for the game by tools/real_sounds.py)
 	"studio_in": ["res://sounds/studio_in.ogg"],
 	"studio_out": ["res://sounds/studio_out.ogg"],
@@ -152,6 +167,35 @@ const SOUNDS := {
 	"cash": ["res://sounds/cash.ogg"],
 	"cheer": ["res://sounds/cheer.ogg"],
 	"shutter": ["res://sounds/shutter.ogg"],
+}
+## Real recordings in numbered sets, sounds/<path>_1.ogg, _2... (tools/pack_sounds.py, sounds/CREDITS.txt): [path, how many].
+const SETS := {
+	"tree": ["hit/tree", 5], "twig": ["hit/twig", 3], "leaves": ["hit/leaves", 4], "wood": ["hit/wood", 9], "wood_big": ["hit/wood_big", 1],
+	"soft": ["hit/soft", 6], "wall": ["hit/wall", 6], "metal": ["hit/metal", 5], "plate": ["hit/plate", 5], "pole": ["hit/pole", 5],
+	"rattle": ["hit/rattle", 5], "plastic": ["hit/plastic", 6], "snow": ["hit/snow", 5], "scrape": ["hit/scrape", 1],
+	"land": ["car/land", 2], "splash": ["car/splash", 2], "horn": ["car/horn", 4],
+	"whoa": ["voice/whoa", 12], "oof": ["voice/oof", 6], "wow": ["voice/wow", 3], "ooh_crowd": ["crowd/ooh", 7],
+	"moo": ["amb/moo", 3], "roar": ["crowd/roar", 5], "announce": ["crowd/announce", 11],
+}
+## What each kind of thing sounds like when the car hits it: [set, dB, pitch], played together.
+const HIT := {
+	"tree": [["tree", 0.0, 1.0], ["leaves", -3.0, 1.0], ["twig", -7.0, 1.0]],
+	"bush": [["leaves", 0.0, 1.0], ["twig", -9.0, 1.2]],
+	"wood": [["wood", 0.0, 1.0]],
+	"crate": [["wood_big", 0.0, 1.0], ["wood", -5.0, 1.1]],
+	"wall": [["wall", 0.0, 1.0]],
+	"stone": [["wall", 0.0, 0.85]],
+	"car": [["metal", 0.0, 1.0], ["plate", -2.0, 1.0]],
+	"pole": [["pole", 0.0, 1.0]],
+	"metal": [["metal", 0.0, 1.15], ["pole", -6.0, 0.9]],
+	"fence": [["rattle", 0.0, 1.0]],
+	"rail": [["rattle", -1.0, 0.9], ["scrape", -4.0, 1.0]],
+	"plastic": [["plastic", 0.0, 1.0]],
+	"snow": [["snow", 0.0, 1.0]],
+	"hay": [["snow", -1.0, 0.75], ["leaves", -5.0, 0.8]],
+	"tyre": [["soft", 0.0, 0.8]],
+	"person": [["soft", 0.0, 1.1]],
+	"case": [["soft", 0.0, 0.95], ["plastic", -6.0, 0.8]],
 }
 ## Background music (music/CREDITS.txt). The dev setting picks one, shuffles them, or turns it off.
 const TRACKS := {
@@ -182,8 +226,8 @@ const ENGINES := {
 	"mustang": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500]},  # a big cross-plane V8
 	"shelby": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500]},  # the same V8, supercharged
 	"datsun": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500]},  # a straight six
-	"pickup": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500], "as": "mustang"},  # (borrows the Hagane's V8)
-	"buggy": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000], "as": "r34"},  # (borrows the Tsuki's six, the highest revving)
+	"pickup": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 6500]},  # a big-block truck V8 (Chevrolet 454)
+	"buggy": {"rpm": [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000]},  # a high-revving VTEC four (Honda B18C)
 	"generic": {"layers": [["res://sounds/engine_generic/loop_5.ogg", 3000.0]]},
 }
 ## The road's ink, per drawing style: texture, colour, width, chance a stroke is gone over again, chance of
@@ -416,6 +460,22 @@ const CHIRP_LEN := 0.22
 const USE_CHIRP := false  # the start chirp sounded like a screech: off
 const USE_SCRUB := false  # the extra light-slide layer: off, back to the one original squeal
 var shots: Array[AudioStreamPlayer] = []  # a few players for one-off sounds
+var near_shots: Array[AudioStreamPlayer2D] = []  # and for those that happen somewhere: heard from where they are
+var near_i := 0
+var ears: AudioListener2D  # where the positioned sounds are heard from: the car, turned as the screen is
+var last_take := {}  # set -> the take played last (never the same twice in a row)
+var voice_t := -9.0  # when someone last called out (one at a time)
+var voice_p: AudioStreamPlayer2D  # and the player saying it
+var said_kind := {}  # call -> when it was last heard
+const SAME_CALL := 5.0
+var ooh_t := -9.0
+var amb: AudioStreamPlayer  # the place's own background (a loop)
+var amb_name := ""
+var amb_vol := 0.0
+var loops: Array = []  # sounds that go on at a place (a helicopter's rotors, a fire, a car's engine): {p, db, want, vol}, see loop_at
+var surf: AudioStreamPlayer  # the tyres on a loose surface off the road (gravel, snow): a loop
+var surf_name := ""
+var surf_vol := 0.0
 var shot_i := 0
 var snd := {}
 var rip_t := -9.0
@@ -1696,6 +1756,7 @@ func _process(delta: float) -> void:
 			pos += Vector2.from_angle(vdir) * speed * delta
 			roadside.meet()
 	_effects(delta)
+	_amb_step(delta)
 	bank_t += delta
 	if bank_t > 1.0:
 		bank_t = 0.0
@@ -1940,7 +2001,7 @@ var shove := Vector2.ZERO  # what throws it back, dying away
 ## Against something solid. Nothing jumps: the car is pressed out of it (`way`) and thrown back a little, it keeps the speed it
 ## had along it, and over the next moments (_roll) its travel and its nose turn together until it runs along it and away. The more
 ## straight into it, the more is lost. `rail`: a crash barrier, which gives: it only scrapes.
-func _against(way: Vector2, rail: bool) -> void:
+func _against(way: Vector2, rail: bool, mat := "") -> void:
 	var nrm := way.normalized()
 	var out := clampf(maxf(2.5, way.length() * 0.45), 0.0, minf(way.length(), maxf(0.0, 6.5 - pressed)))
 	pressed += out
@@ -1985,7 +2046,10 @@ func _against(way: Vector2, rail: bool) -> void:
 			deep = q - pos
 	slip_v = slip_v * 0.5 + clampf(deep.cross(nrm) * speed * into * 0.0003, -1.3, 1.3)
 	if since > 0.25:
-		_play("crash" if into > 0.5 and not rail else "bump", lerpf(-16.0, -5.0, into), 1.25 if rail else 1.0)
+		var at := pos - nrm * 16.0
+		hit_sound(mat if mat != "" else ("rail" if rail else "wall"), at, into)
+		if into > 0.6 and not rail:
+			crowd_ooh(at)
 		Game.vibrate(int(lerpf(8.0, 45.0, into)))
 		jolt_t = clock
 		jolt_k = lerpf(0.06, 0.5, into)
@@ -2042,7 +2106,7 @@ func _air(delta: float) -> void:
 			car_z = gh
 			jolt_t = clock
 			jolt_k = clampf(-car_vz / 160.0, 0.25, 0.8)
-			_play("bump", -10.0, 0.8)
+			_play("land", lerpf(-12.0, -4.0, jolt_k), 1.0)
 			Game.vibrate(20)
 		return
 	var vz := (gh - car_z) / delta
@@ -2072,7 +2136,7 @@ func _seam_bump() -> void:
 			jolt_k = 0.5
 			speed *= 0.97
 			slip_v += rng.randf_range(-1.0, 1.0) * jolt_k * 1.5  # (a kick to the body's swing)
-			_play("bump", -9.0, 0.75)
+			_play("land", -10.0, 1.1)
 			Game.vibrate(15)
 	prev_y = pos.y
 
@@ -2253,8 +2317,35 @@ func _still(parts: Array, pts: PackedVector2Array) -> void:
 # ---------------------------------------------------------------- sound
 
 func _sound_setup() -> void:
+	# (sounds cut from Mixkit recordings are not in the repo, sounds/.gitignore: a copy without them plays the rest)
 	for k in SOUNDS:
-		snd[k] = (SOUNDS[k] as Array).map(func(p): return load(p))
+		var takes: Array = (SOUNDS[k] as Array).filter(func(p): return ResourceLoader.exists(p)).map(func(p): return load(p))
+		if not takes.is_empty():
+			snd[k] = takes
+	for k in SETS:
+		var takes: Array = []
+		for i in int(SETS[k][1]):
+			var path := "res://sounds/%s_%d.ogg" % [SETS[k][0], i + 1]
+			if ResourceLoader.exists(path):
+				takes.append(load(path))
+		if not takes.is_empty():
+			snd[k] = takes
+	ears = AudioListener2D.new()
+	world.add_child(ears)
+	ears.make_current()
+	for i in 12:
+		var q := AudioStreamPlayer2D.new()
+		q.max_distance = 1600.0
+		q.attenuation = 1.4
+		q.panning_strength = 0.55  # (near the car: never all from one side)
+		world.add_child(q)
+		near_shots.append(q)
+	amb = AudioStreamPlayer.new()
+	amb.volume_db = -80.0
+	add_child(amb)
+	surf = AudioStreamPlayer.new()
+	surf.volume_db = -80.0
+	add_child(surf)
 	squeal = AudioStreamPlayer.new()
 	var loop: AudioStreamOggVorbis = (load("res://sounds/squeal_loop.ogg") as AudioStreamOggVorbis).duplicate()
 	loop.loop = true
@@ -2269,7 +2360,7 @@ func _sound_setup() -> void:
 	chirp.stream = loop
 	chirp.volume_db = -80.0
 	add_child(chirp)
-	for i in 5:
+	for i in 7:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		shots.append(p)
@@ -2350,15 +2441,166 @@ func _radio() -> void:
 
 
 func _play(kind: String, db: float, pitch := 1.0, vary := true) -> void:
-	if not Game.sound_on:
+	if not Game.sound_on or not snd.has(kind):
 		return
-	var p := shots[shot_i]
-	shot_i = (shot_i + 1) % shots.size()
-	var takes: Array = snd[kind]
-	p.stream = takes[rng.randi() % takes.size()]
+	var p: AudioStreamPlayer = _free(shots, shot_i)
+	shot_i = (shots.find(p) + 1) % shots.size()
+	p.stream = _take(kind)
 	p.volume_db = db
 	p.pitch_scale = pitch * (rng.randf_range(0.94, 1.06) if vary else 1.0)  # never quite the same twice
 	p.play()
+
+
+## The next player in a pool that is not still playing something (a long one isn't cut off); the next in turn if all are.
+func _free(pool: Array, from: int) -> Node:
+	for k in pool.size():
+		var p = pool[(from + k) % pool.size()]
+		if not p.playing:
+			return p
+	return pool[from]
+
+
+## One of a set's takes, never the one played last.
+func _take(kind: String) -> AudioStream:
+	var takes: Array = snd[kind]
+	var k := rng.randi() % takes.size()
+	if takes.size() > 1 and k == int(last_take.get(kind, -1)):
+		k = (k + 1 + rng.randi() % (takes.size() - 1)) % takes.size()
+	last_take[kind] = k
+	return takes[k]
+
+
+## A sound that happens at a place on the page: quieter further off, a little to that side.
+func _play_at(kind: String, at: Vector2, db: float, pitch := 1.0, vary := true) -> AudioStreamPlayer2D:
+	if not Game.sound_on or not snd.has(kind) or near_shots.is_empty():
+		return null
+	var p: AudioStreamPlayer2D = _free(near_shots, near_i)
+	near_i = (near_shots.find(p) + 1) % near_shots.size()
+	p.stream = _take(kind)
+	p.position = at
+	p.volume_db = db
+	p.pitch_scale = pitch * (rng.randf_range(0.94, 1.06) if vary else 1.0)
+	p.play()
+	return p
+
+
+## The car hitting something: what it is made of (HIT), how hard (0..1).
+func hit_sound(mat: String, at: Vector2, heavy: float) -> void:
+	for l: Array in HIT.get(mat, HIT["wall"]):
+		_play_at(l[0], at, lerpf(-15.0, -3.0, heavy) + float(l[1]), float(l[2]) * lerpf(1.12, 0.88, heavy))
+
+
+## Someone calling out (whoa, oof, wow): one voice at a time, and a pause between them. A hit (cut_in) is never
+## held back: it cuts off whatever was being said (a "yeah!" for the drift that ended in them).
+## The same call is not heard again within SAME_CALL s (driving along a row of people, one after another called out).
+func say(kind: String, at: Vector2, gap := 1.6, cut_in := false) -> void:
+	if not cut_in and (clock - voice_t < gap or clock - float(said_kind.get(kind, -99.0)) < SAME_CALL):
+		return
+	if cut_in and voice_p != null and voice_p.playing:
+		voice_p.stop()
+	voice_t = clock
+	said_kind[kind] = clock
+	voice_p = _play_at(kind, at, -5.0, rng.randf_range(0.96, 1.08), false)
+
+
+## The crowd's "ooh!" when the car crashes near people watching.
+func crowd_ooh(at: Vector2) -> void:
+	if clock - ooh_t < 4.0 or crowd == null or not crowd.watching(at, 600.0):
+		return
+	ooh_t = clock
+	_play_at("ooh_crowd", at, -6.0, 1.0)
+
+
+## The place's background sound (sounds/amb/<name>.ogg, a loop); "" for none. Faded in and out by _amb_step.
+func ambience(name_: String) -> void:
+	if name_ == amb_name:
+		return
+	amb_name = name_
+	if name_ == "" or not ResourceLoader.exists("res://sounds/amb/%s.ogg" % name_):
+		amb.stop()
+		return
+	var st: AudioStreamOggVorbis = (load("res://sounds/amb/%s.ogg" % name_) as AudioStreamOggVorbis).duplicate()
+	st.loop = true
+	amb.stream = st
+	amb_vol = 0.0
+	amb.volume_db = -80.0
+	amb.play(rng.randf() * st.get_length())
+
+
+## Which background this place has (each map says its own); the open road's goes by district.
+func _ambience_here() -> String:
+	if street == null or state == "home" or road.is_empty():
+		return ""
+	var d := street.district_at(lens[progress_i])
+	return "docks" if d == "docks" else "city" if d == "downtown" else "country"
+
+
+func _amb_step(delta: float) -> void:
+	if amb == null:
+		return
+	ears.position = pos
+	_loops_step(delta)
+	ears.rotation = cam_rot  # (left and right as on screen: the view turns by cam_rot, as the people's bounce does, spectators.gd)
+	var want_name := _ambience_here()
+	if want_name != amb_name:
+		amb_vol = move_toward(amb_vol, 0.0, delta * 0.8)  # the old one fades out before the new one comes in
+		if amb_vol == 0.0:
+			ambience(want_name)
+	else:
+		amb_vol = move_toward(amb_vol, 1.0 if amb_name != "" and Game.sound_on else 0.0, delta * 0.5)
+	amb.volume_db = linear_to_db(maxf(amb_vol, 0.0001)) - 4.0
+	amb.stream_paused = amb_vol <= 0.0
+	# the tyres off the road
+	var sname := _surface() if Game.sound_on else ""
+	if sname != "" and sname != surf_name:
+		var st: AudioStreamOggVorbis = (load("res://sounds/car/%s.ogg" % sname) as AudioStreamOggVorbis).duplicate()
+		st.loop = true
+		surf.stream = st
+		surf.play(rng.randf() * st.get_length())
+		surf_name = sname
+	surf_vol = move_toward(surf_vol, 1.0 if sname != "" else 0.0, delta * 5.0)
+	surf.volume_db = linear_to_db(maxf(surf_vol * clampf(speed / 300.0, 0.3, 1.0), 0.0001)) - 3.0
+	surf.pitch_scale = lerpf(0.85, 1.15, clampf(speed / 500.0, 0.0, 1.0))
+	surf.stream_paused = surf_vol <= 0.0
+
+
+## A sound that goes on at a place (sounds/<path>, a loop), heard from there: quieter with distance, to the side it is on.
+## Its "want" (0 to 1) says how loud it should be; it never jumps there, and out of hearing it pauses. {} if the file isn't here.
+func loop_at(path: String, at: Vector2, far: float, db: float, want := 1.0) -> Dictionary:
+	if not ResourceLoader.exists(path):
+		return {}
+	var st: AudioStream = load(path)
+	if st is AudioStreamOggVorbis:
+		st = st.duplicate()
+		(st as AudioStreamOggVorbis).loop = true
+	var q := AudioStreamPlayer2D.new()
+	q.stream = st
+	q.position = at
+	q.max_distance = far
+	q.attenuation = 1.3
+	q.panning_strength = 0.8
+	q.volume_db = -80.0
+	world.add_child(q)
+	q.play(rng.randf() * st.get_length())
+	q.stream_paused = true
+	var l := {"p": q, "db": db, "want": want, "vol": 0.0}
+	loops.append(l)
+	return l
+
+
+func _loops_step(delta: float) -> void:
+	var on := Game.sound_on and state != "home"
+	for l: Dictionary in loops:
+		var q: AudioStreamPlayer2D = l["p"]
+		l["vol"] = move_toward(float(l["vol"]), float(l["want"]) if on else 0.0, delta * 1.5)
+		q.volume_db = linear_to_db(maxf(float(l["vol"]), 0.0001)) + float(l["db"])
+		# (past its edge it is silent anyway, Godot's own fade: there it stops decoding, and starts again unheard)
+		q.stream_paused = float(l["vol"]) <= 0.0 or q.position.distance_to(pos) > q.max_distance * 1.05
+
+
+## The loose ground under the car, for its sound ("" for none): off the open road it is gravel and grass.
+func _surface() -> String:
+	return "gravel" if state == "play" and not on_road and not airborne and speed > 60.0 else ""
 
 
 ## Tyres: silent while gripping, rising in and out with the slide (and softer as the car slows). Higher
@@ -2604,6 +2846,7 @@ func _crash(why: String) -> void:
 	crash_t = clock
 	spin = 9.0 * (1.0 if rng.randf() < 0.5 else -1.0)
 	_play("crash", 0.0)
+	crowd_ooh(pos)
 	Game.vibrate(70)
 	prev_best = int(_load().get_value("best", "score", 0))
 	scrib.save_seen()

@@ -116,6 +116,8 @@ func add(foot: PackedVector2Array, h: float, end_len: float, jb: Array = [], tw 
 		it["solid"] = more["solid"] if more.has("solid") else it["rail"] or long * wide * h >= HEAVY
 	if kind == "stand" and h < 5.0:
 		return
+	if not it.has("mat"):
+		it["mat"] = _mat(it, kind)
 	var box := Rect2((it["foot"] as PackedVector2Array)[0], Vector2.ZERO)
 	for q: Vector2 in it["foot"]:
 		box = box.expand(q)
@@ -128,6 +130,46 @@ func add(foot: PackedVector2Array, h: float, end_len: float, jb: Array = [], tw 
 			if not squares.has(k):
 				squares[k] = []
 			(squares[k] as Array).append(it)
+
+
+## What a thing is made of, for the sound of hitting it (drift.gd HIT), when whoever added it didn't say ("mat" in more).
+## Props are known by their picture; things drawn with the pen by their size.
+static func _mat(it: Dictionary, kind: String) -> String:
+	var jb: Array = it["jb"]
+	if kind == "prop":
+		if it.get("tree", false):
+			return "tree"
+		var cell: int = jb[4]
+		if cell in [Ink.BUSH, Ink.BUSH2, Ink.SHRUB, Ink.TUFT]:
+			return "bush"
+		if cell in [Ink.ROCK, Ink.ROCK2, Ink.ROCK3, Ink.ROCK4, Ink.ROCK5]:
+			return "stone"
+		if cell == Ink.TYRES:
+			return "tyre"
+		if cell == Ink.BALE:
+			return "hay"
+		if cell in [Ink.SKIP, Ink.OILDRUM]:
+			return "metal"
+		return "crate"  # pallets, crates, cable reels
+	if it.get("rail", false):
+		return "rail"
+	if kind != "stand":
+		return "wall"
+	var foot: PackedVector2Array = it["foot"]
+	var long := maxf(foot[0].distance_to(foot[1]), foot[0].distance_to(foot[3]))
+	var wide := minf(foot[0].distance_to(foot[1]), foot[0].distance_to(foot[3]))
+	var h: float = it["h"]
+	if wide < 5.0:
+		return "fence" if h < 45.0 else "pole"  # fences, railings; a thin tall sign
+	if long < 12.0 and h > 30.0:
+		return "pole"  # lamps, signs, posts
+	if long > 50.0 and long < 100.0 and wide > 20.0 and wide < 42.0 and h < 32.0:
+		return "car"
+	if h > 60.0 or long * wide > 4000.0:
+		return "wall"
+	if long < 24.0 and h < 22.0:
+		return "plastic"  # cones, bins, boxes, barriers
+	return "wood" if not it["solid"] else "wall"
 
 
 func prune(behind: float) -> void:
@@ -235,7 +277,7 @@ func meet() -> void:
 			continue
 		if it["solid"]:
 			var from: Vector2 = g.pos
-			g._against(_fair(way, it), it["rail"])
+			g._against(_fair(way, it), it["rail"], it.get("mat", ""))
 			_car_at()
 			box.position += g.pos - from
 		else:
@@ -388,7 +430,7 @@ func _launch(it: Dictionary) -> Dictionary:
 	g.slip_v += randf_range(-1.0, 1.0) * heavy * 0.9
 	g.jolt_t = g.clock
 	g.jolt_k = 0.15 + 0.3 * heavy
-	_say(heavy)
+	_say(heavy, it.get("mat", "wood"), Vector2(com.x, com.y))
 	for k in 3 + int(heavy * 4.0):  # bits of it
 		g.flakes.append({"p": mid, "v": Vector2.from_angle(g.vdir + randf_range(-1.1, 1.1)) * g.speed * randf_range(0.2, 0.9), "t": g.clock, "a": randf() * TAU, "s": randf_range(2.0, 4.0)})
 	return b
@@ -481,11 +523,11 @@ func _place(b: Dictionary) -> void:
 	m.set_shader_parameter("at3", b["p"])
 
 
-func _say(heavy: float) -> void:
+func _say(heavy: float, mat: String, at: Vector2) -> void:
 	if g.clock - said < 0.09:
 		return
 	said = g.clock
-	g._play("bump", lerpf(-13.0, -5.0, heavy), lerpf(1.5, 0.75, heavy))
+	g.hit_sound(mat, at, heavy)
 	Game.vibrate(int(lerpf(10.0, 28.0, heavy)))
 
 
@@ -677,7 +719,8 @@ func person(p: Dictionary) -> bool:
 		low_dolls.queue_redraw()
 	dolls.append({"now": now, "was": was, "size": size, "asleep": false, "still": 0.0, "t": 0.0, "end_len": float(p["len"]), "shirt": int(float(p["rate"]) * 100.0)})
 	g.speed *= 0.97
-	_say(0.3)
+	_say(0.3, "person", at)
+	g.say("oof", at, 0.0, true)
 	if g.roams:
 		hurt.append(p)
 	return true

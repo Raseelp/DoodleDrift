@@ -41,8 +41,11 @@ func _ready() -> void:
 	for p in [_hull, _reeds]:
 		p.volume_db = -60.0
 		add_child(p)
-	_thread = Thread.new()
-	_thread.start(_generate)
+	# The button tap and the "can't" knock are real recordings now (sounds/ui, sounds/CREDITS.txt): nothing is made at start-up.
+	S = {"tap": load("res://sounds/ui/tap.ogg")}
+	if ResourceLoader.exists("res://sounds/ui/reject.ogg"):  # (not in the repo: sounds/.gitignore)
+		S["reject"] = load("res://sounds/ui/reject.ogg")
+	_ready_flag = true
 
 
 func _exit_tree() -> void:
@@ -99,8 +102,7 @@ func loop_closed(strength: float) -> void:
 
 
 func reject() -> void:
-	_play("chime", 0.5, -16.0)
-	_play("chime", 0.53, -16.0)
+	_play("reject", 1.0, -12.0)
 
 
 func bump() -> void:
@@ -108,7 +110,7 @@ func bump() -> void:
 
 
 func tap() -> void:
-	_play("tap", 1.0, -10.0)
+	_play("tap", randf_range(0.94, 1.06), -12.0)
 
 
 func crash() -> void:

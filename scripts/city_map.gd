@@ -54,7 +54,7 @@ func _pale() -> float:
 
 
 func _hint() -> String:
-	return "Follow the red arrow round the city."
+	return "Follow the road round the city."
 
 
 func _ready() -> void:
@@ -116,6 +116,50 @@ func _ready() -> void:
 	mark_group = 6
 	lap_long = 6000.0
 	_reset()
+
+
+## The city's own background; and the crowd in the stadium, heard from the stadium (a roar now and then on match day).
+func _ambience_here() -> String:
+	return "" if state == "home" or city == null else _amb_name()
+
+
+func _amb_name() -> String:
+	return "city"
+
+
+var stadium: AudioStreamPlayer2D
+var stadium_vol := 0.0
+var roar_t := 8.0  # (the first one a little after the start)
+
+
+func _amb_step(delta: float) -> void:
+	super._amb_step(delta)
+	if city == null or city.stadium_at == Vector2.INF or not ResourceLoader.exists("res://sounds/crowd/stadium.ogg"):
+		return
+	if stadium == null:
+		var st: AudioStreamOggVorbis = (load("res://sounds/crowd/stadium.ogg") as AudioStreamOggVorbis).duplicate()
+		st.loop = true
+		stadium = AudioStreamPlayer2D.new()
+		stadium.stream = st
+		stadium.position = city.stadium_at
+		stadium.max_distance = 2600.0
+		stadium.attenuation = 1.2
+		stadium.panning_strength = 0.6
+		world.add_child(stadium)
+		stadium.play(rng.randf() * st.get_length())
+	stadium_vol = move_toward(stadium_vol, 1.0 if Game.sound_on and state != "home" else 0.0, delta * 0.6)  # (never cut off: faded)
+	stadium.volume_db = linear_to_db(maxf(stadium_vol, 0.0001)) - 2.0
+	stadium.stream_paused = stadium_vol <= 0.0 or pos.distance_to(city.stadium_at) > stadium.max_distance * 1.05  # (unheard: not decoded)
+	# now and then near it: the announcer over the loudspeakers, or a roar (never both at once)
+	roar_t -= delta
+	if roar_t <= 0.0:
+		roar_t = rng.randf_range(12.0, 24.0)
+		if pos.distance_to(city.stadium_at) < 1800.0 and state != "home":
+			var near := city.stadium_at + Vector2.from_angle(rng.randf() * TAU) * 120.0  # (a loudspeaker somewhere on the stand)
+			if rng.randf() < 0.65:
+				_play_at("announce", near, -3.0, 1.0, false)
+			else:
+				_play_at("roar", city.stadium_at, 0.0, 1.0)
 
 
 func _laying() -> bool:
@@ -226,7 +270,7 @@ func _cut(k: int) -> void:
 		cut_n = maxi(1, ceili(saved))
 		cut_at = clock
 		cones_hit += cut_n  # (seconds on the clock)
-		_play("bump", -8.0, 0.8)
+		_play("penalty", -6.0, 1.0)
 	at_i = k
 	_found()
 
@@ -366,7 +410,7 @@ func _own_hud(n: Node2D) -> void:
 		_mid(n, clock_text(run_t) + ("  +%d" % cones_hit if cones_hit > 0 else ""), y - 24, 44, RED_INK if cones_hit > 0 else PEN)
 		_mid(n, ("%d%% of the lap" if _laps() == 1 else "lap " + str(lap_no) + " of " + str(_laps()) + ", %d%%") % int(100.0 * shown / city.way.size()), y + 6, 24, Color(PEN, 0.7))
 		if lost > 0.5 and state == "play":
-			_mid(n, "Go back to the arrow", view.y * 0.38, 40, Color(PEN, smoothstep(0.5, 0.7, lost)))
+			_mid(n, "Go back to the road", view.y * 0.38, 40, Color(PEN, smoothstep(0.5, 0.7, lost)))
 	if clock - cut_at < 2.6:
 		var a := smoothstep(0.0, 0.15, clock - cut_at) * (1.0 - smoothstep(2.1, 2.6, clock - cut_at))
 		_mid(n, "Corner cut, +%d s" % cut_n, view.y * 0.38, 40, Color(RED_INK, a))
@@ -375,13 +419,7 @@ func _own_hud(n: Node2D) -> void:
 		_mid(n, _hint(), view.y * 0.3 + 52, 28, Color(PEN, 0.8))
 
 
-## The arrow by the car: always there, pointing along the lap. (On a layer of its
-## own over the buildings, so that none hides it.)
-func _draw_arrow(n: Node2D) -> void:
-	if state != "play" and state != "ready" or point == Vector2.ZERO:
-		return
-	var d := point
-	var p := pos + d * 105.0
-	var s := d.orthogonal()
-	n.draw_polyline(PackedVector2Array([p - d * 14 + s * 13, p + d * 7, p - d * 14 - s * 13]), Color(RED_INK, 0.8), 5.0, true)
-	n.draw_line(p - d * 24, p + d * 3, Color(RED_INK, 0.8), 4.0, true)
+## A layer of its own over the buildings (the maps draw what flies on it). The red arrow that pointed along the lap was
+## here; the road shows the way now.
+func _draw_arrow(_n: Node2D) -> void:
+	pass

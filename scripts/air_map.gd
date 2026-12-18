@@ -65,7 +65,7 @@ func _pale() -> float:
 
 
 func _hint() -> String:
-	return "Follow the red arrow round the airport."
+	return "Follow the road round the airport."
 
 
 func _inked(code: String) -> String:
@@ -77,6 +77,10 @@ func _inked(code: String) -> String:
 var roller: Node2D  # one on its way to the runway
 var roller_shade: Polygon2D
 var roll_x := 900.0
+
+
+func _amb_name() -> String:
+	return "airport"
 
 
 func _ready() -> void:
@@ -139,6 +143,38 @@ func _ready() -> void:
 
 ## One after another they come in from far outside: down the glide path, along the runway slower and slower, off it at its end and
 ## round onto the taxiway, where each waits. It is taken away once you can't see it, and only then can it land again.
+## A plane coming in is heard from where it is: its engines as it comes down, the tyres touching, then it slowing on the runway.
+func _plane_sound(f: Dictionary, t: float, delta: float) -> void:
+	if not f.has("snd"):  # (two players: coming down, and on the runway, so the one fades out as the other comes in)
+		var two: Array = []
+		for k in 2:
+			var q := AudioStreamPlayer2D.new()
+			q.max_distance = 3200.0
+			q.attenuation = 1.1
+			q.panning_strength = 0.6
+			world.add_child(q)
+			two.append(q)
+		f["snd"] = two
+	var air: AudioStreamPlayer2D = f["snd"][0]
+	var ground: AudioStreamPlayer2D = f["snd"][1]
+	air.position = f["at"]
+	ground.position = f["at"]
+	if not Game.sound_on or not snd.has("plane_land") or not snd.has("plane_slow"):
+		air.stop()
+		ground.stop()
+		return
+	var was := t - delta
+	if was < -6.5 and t >= -6.5:
+		air.stream = snd["plane_land"][0]
+		air.volume_db = -2.0
+		air.play()
+	elif was < 0.0 and t >= 0.0:
+		_play_at("runway", f["at"], -2.0, 1.0)
+		ground.stream = snd["plane_slow"][0]
+		ground.volume_db = -5.0
+		ground.play()
+
+
 func _fly_in(delta: float) -> void:
 	fly_t += delta
 	if fly_t >= EVERY and float(flyers[fly_n]["t"]) < 0.0 and _clear_to_land():
@@ -173,6 +209,7 @@ func _fly_in(delta: float) -> void:
 			p = Vector2(OFF - sin(a) * BEND + maxf(0.0, gone - PI * BEND), Air.NORTH + BEND - cos(a) * BEND)
 			ang = PI - a
 		f["at"] = p
+		_plane_sound(f, t, delta)
 		if t > long and gone_by(p) and float(f["gone"]) > 60.0:
 			f["t"] = -1.0
 		if f["low"] != (t > 0.0):  # (in the air it is over everything, on the ground it stands among the rest)
@@ -380,3 +417,41 @@ func _process(delta: float) -> void:
 	_fly_in(delta)
 	_roll_on(delta)
 	_hop_over(delta)
+	_air_sounds(delta)
+
+
+var hop_snd := {}
+var roll_snd := {}
+
+
+## The airport's own sounds, each heard from where it is: the two helicopters on their pads, the one flying over (a little
+## higher as it comes, lower as it goes), the plane rolling along the taxiway, and the fire practice with its siren.
+func _air_sounds(delta: float) -> void:
+	if hop_snd.is_empty():
+		# (louder and heard from further than at first: on the phone they were hardly there)
+		for l: Dictionary in [loop_at("res://sounds/amb/heli_idle.ogg", Air.PADS[0], 1700.0, 2.0), loop_at("res://sounds/amb/heli_old.ogg", Air.PADS[1], 1700.0, 2.0),
+				loop_at("res://sounds/amb/fire.ogg", Air.FIRE, 1900.0, 3.0), loop_at("res://sounds/amb/hose.ogg", Air.FIRE + Vector2(40, 60), 1200.0, 0.0),
+				# the two fire engines at the practice, their pumps running (an engine's idle, low)
+				loop_at("res://sounds/engines/pickup/idle.wav", Air.FIRE + Vector2(-100, 156), 1100.0, -3.0), loop_at("res://sounds/engines/pickup/idle.wav", Air.FIRE + Vector2(112, -144), 1100.0, -3.0)]:
+			if not l.is_empty():
+				(l["p"] as AudioStreamPlayer2D).attenuation = 1.0
+				if l["p"].stream is AudioStreamWAV:
+					l["p"].pitch_scale = 0.72
+		# the fire engine's siren, going all the time at the wreck: loud there, fading as you go, gone a good way off
+		var siren := loop_at("res://sounds/amb/siren.ogg", Air.FIRE + Vector2(-100, 156), 1500.0, 4.0)
+		if not siren.is_empty():
+			(siren["p"] as AudioStreamPlayer2D).attenuation = 1.7
+		roll_snd = loop_at("res://sounds/amb/taxi.ogg", roller.position, 1300.0, -8.0)
+		hop_snd = loop_at("res://sounds/amb/heli_fly.ogg", hop.position, 2100.0, 0.0, 0.0)
+		if hop_snd.is_empty():
+			hop_snd = {"none": true}
+	if hop_snd.has("p"):
+		var q: AudioStreamPlayer2D = hop_snd["p"]
+		var was := q.position
+		q.position = hop.position
+		hop_snd["want"] = 1.0 if hop.visible else 0.0
+		if delta > 0.0 and hop.visible:  # (Doppler: what comes nearer sounds higher)
+			var closing := (pos.distance_to(was) - pos.distance_to(q.position)) / delta
+			q.pitch_scale = lerpf(q.pitch_scale, clampf(1.0 + closing / 2400.0, 0.9, 1.1), minf(1.0, delta * 4.0))
+	if roll_snd.has("p"):
+		(roll_snd["p"] as AudioStreamPlayer2D).position = roller.position

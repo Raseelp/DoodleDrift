@@ -32,7 +32,7 @@ func _gold() -> float:
 
 
 func _hint() -> String:
-	return "Follow the red arrow. Look out for other cars."
+	return "Follow the road. Look out for other cars."
 
 
 func _pale() -> float:
@@ -46,36 +46,18 @@ func _inked(code: String) -> String:
 	return code.replace(was, "clamp(0.37 + t.g * 0.52 + shade * 0.28, 0.0, 1.0)").replace("(1.0 - t.g) * 0.1)", "0.1 + (1.0 - t.g) * 0.14)")
 
 
+func _amb_name() -> String:
+	return "mall"
+
+
 func _ready() -> void:
 	luck.randomize()
 	super._ready()
 	save_as = "mall2"  # (a new route: times and ghosts of its own)
-	snd["honk"] = [_horn(392.0, 494.0), _horn(330.0, 415.0), _horn(440.0, 554.0)]
 	life = DrawNode.new()
 	life.draw_fn = _draw_life
 	world.add_child(life)
 	world.move_child(life, street.layer.get_index() + 1)
-
-
-## Two notes of a car's horn.
-static func _horn(a: float, b: float) -> AudioStreamWAV:
-	var rate := 22050
-	var n := int(rate * 0.34)
-	var bytes := PackedByteArray()
-	bytes.resize(n * 2)
-	for k in n:
-		var t := float(k) / rate
-		var s := 0.0
-		for f: float in [a, b]:
-			for h in 4:
-				s += sin(TAU * f * (h + 1) * t) / (h + 1.0)
-		s *= 0.16 * minf(1.0, t * 60.0) * minf(1.0, (0.34 - t) * 18.0)
-		bytes.encode_s16(k * 2, int(clampf(s, -1.0, 1.0) * 32000.0))
-	var w := AudioStreamWAV.new()
-	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = rate
-	w.data = bytes
-	return w
 
 
 func _laying() -> bool:
@@ -476,7 +458,7 @@ func _held(t: Dictionary) -> bool:
 	if ahead > 0.0 and ahead < long + 60.0 + float(t["v"]) * 1.1 and aside < 52.0:
 		if clock - honk_t > 1.6 and ahead < 260.0 and state == "play":
 			honk_t = clock
-			_play("honk", -13.0 - ahead * 0.03, 1.0)
+			_play_at("horn", p, -8.0 - ahead * 0.02, 1.0)
 		return true
 	for w: Dictionary in (walkers if float(t["stuck"]) < 12.0 else []):  # (who is knocked over is no longer in the way)
 		var d: Vector2 = (w["p"] as Vector2) - p
@@ -529,7 +511,7 @@ func _hits(was: Vector2) -> void:
 			continue
 		var nrm := out.normalized()
 		var hard := maxf(0.0, -Vector2.from_angle(vdir).dot(nrm)) * speed
-		_against(out, false)
+		_against(out, false, "car")
 		roadside._car_at()
 		if hard > 25.0:
 			t["hit"] = clock
@@ -539,7 +521,7 @@ func _hits(was: Vector2) -> void:
 			t["spinv"] = clampf((pos - node.position).cross(nrm) * hard * -0.0006, -2.6, 2.6)
 			if clock - honk_t > 0.9:
 				honk_t = clock
-				_play("honk", -9.0, 0.96)
+				_play_at("horn", node.position, -5.0, 0.96)
 
 
 # ---------------------------------------------------------------- water and pigeons
@@ -723,12 +705,36 @@ func _process(delta: float) -> void:
 	if state == "play" or state == "ready":
 		_drive_traffic(delta)
 		_fly_birds(delta)
+	_traffic_sounds()
 	for m: ShaderMaterial in city.wheels:  # (by the game's own clock: it stands still in a pause)
 		m.set_shader_parameter("go", clock * 0.22)
 	for s: Array in city.spins:
 		if is_instance_valid(s[0]):
 			s[0].rotation = wrapf(s[0].rotation + float(s[1]) * delta, -PI, PI)
 	life.queue_redraw()
+
+
+## Which engine each kind of car has (our own Engine Simulator recordings, sounds/engines), and how high it is played.
+const HUM := {"hatch": ["evo", 1.05], "auto": ["evo", 1.5], "sedan": ["s14", 0.95], "taxi": ["s14", 0.95], "estate": ["s14", 0.9],
+	"minivan": ["s14", 0.9], "suv": ["pickup", 1.0], "van": ["pickup", 1.0], "pickup": ["pickup", 0.95], "tug": ["pickup", 1.15],
+	"classic": ["datsun", 0.95], "bus": ["pickup", 0.8], "forklift": ["evo", 1.3], "tanker": ["pickup", 0.85], "stairs": ["pickup", 1.1]}
+
+
+## A quiet engine on each car while it drives about, heard only close by, a little higher as it goes faster; off when parked.
+func _traffic_sounds() -> void:
+	for t: Dictionary in traffic:
+		if not HUM.has(t["kind"]):
+			continue  # (luggage carts have no engine)
+		if not t.has("hum"):
+			t["hum"] = loop_at("res://sounds/engines/%s/idle.wav" % HUM[t["kind"]][0], (t["node"] as Node2D).position, 420.0, -14.0, 0.0)
+		var l: Dictionary = t["hum"]
+		if l.is_empty():
+			continue
+		var q: AudioStreamPlayer2D = l["p"]
+		q.position = (t["node"] as Node2D).position
+		var v := absf(float(t["v"]))
+		l["want"] = 0.0 if t["phase"] == "park" or (t["phase"] == "loop" and v < 1.0) else 0.7 + clampf(v / 60.0, 0.0, 0.3)
+		q.pitch_scale = float(HUM[t["kind"]][1]) * (0.9 + clampf(v / 60.0, 0.0, 1.0) * 0.35)
 
 
 ## (the arrow's layer, over the buildings, holds what is in the air too)

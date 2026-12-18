@@ -5,8 +5,9 @@ extends "res://scripts/city_land.gd"
 ## unpacked on other threads, and at most one is handed to the screen in a frame.
 
 const FILE := "res://art/winter/lap.bin"
-const SEES := Vector2(50.0, 84.0)  # m from the car, across and up the screen: a picture whose middle is this near is fetched,
-const FAR := 1.2  # and one so many times as far away is let go
+const READY := 14.0  # m: a picture is fetched when it comes this near the edge of the screen (however far the camera is drawn back),
+const FAR := 2.0  # and let go when it is so many times as far off
+const STANDS_UP := 14.0  # m: what stands at the foot of the screen reaches up into it
 const FETCH := 4  # at once
 const CUTS := 4  # each picture is a net of this many squares a side (the slant bends it)
 const LAP_OVER := 0.5  # of a picture's pixels
@@ -73,7 +74,10 @@ func start() -> void:
 	g.world.move_child(ground, g.paper.get_index() + 1)
 	g.world.add_child(stands)
 	g.world.move_child(stands, g.towers.layer.get_index())
-	todo = [_read_grid, _read_sheet.bind("a"), _read_sheet.bind("b"), _read_tiles]
+	todo = [_read_grid]
+	for k: String in head["sheets"]:  # (a and b; and the pieces that can be knocked about, l0, l1...: lap_loose.py)
+		todo.append(_read_sheet.bind(k))
+	todo.append(_read_tiles)
 	all = 40
 
 
@@ -101,10 +105,15 @@ func _read_tiles() -> void:
 			tiles.append({"x": float(e[0]), "y": float(e[1]), "size": size, "mid": Vector2(float(e[0]) + size * 0.5, float(e[1]) - size * 0.5), "part": part, "k": int(e[2 + part]), "state": 0})
 
 
-## How far off a picture is, 1 where it comes to be needed.
+## How far off a picture is, 1 where it comes to be needed: how far it is outside the screen (seen from m, in metres across and up
+## it), in READYs.
 func _off(t: Dictionary, m: Vector2) -> float:
-	var d: Vector2 = ((t["mid"] as Vector2) - m).abs() / SEES
-	return maxf(d.x, d.y)
+	var half: Vector2 = g.view / g.cam.zoom * 0.5 / px + Vector2.ONE * (float(t["size"]) * 0.5 + 3.0)  # (3: the camera's sway)
+	var d: Vector2 = (t["mid"] as Vector2) - m
+	if int(t["part"]) == 1 and d.y < 0.0:
+		d.y = minf(0.0, d.y + STANDS_UP)
+	var out := (d.abs() - half).max(Vector2.ZERO)
+	return maxf(out.x, out.y) / READY
 
 
 func got() -> float:
@@ -136,33 +145,48 @@ func show_round(_seen: Rect2) -> void:
 
 
 ## Fetches what comes near, lets go of what is left behind, and puts up one that is ready.
+var scan_ := 0
+
+
+var ups: Array = []  # [tile, quarter, its picture]: put up one a frame
+
+
 func show_at(p: Vector2) -> void:
+	var t0 := Time.get_ticks_usec()
+	while not ups.is_empty():  # (a whole picture sent to the graphics chip at once cost the phone 7 ms: a quarter is 2)
+		var u: Array = ups.pop_front()
+		_show(u[0], u[1], u[2])
+		if Time.get_ticks_usec() - t0 > (2500 if g.state == "play" else 8000):
+			break  # (always one; more while there is time to spare this frame)
 	for k: int in busy.keys():
 		if WorkerThreadPool.is_task_completed(busy[k]):
 			WorkerThreadPool.wait_for_task_completion(busy[k])
 			busy.erase(k)
 			lock.lock()
-			var img: Image = got_[k]
+			var imgs: Array = got_[k]
 			got_.erase(k)
 			lock.unlock()
-			_show(tiles[k], img)
+			for q in 4:
+				ups.append([tiles[k], q, imgs[q]])
 			break
+	scan_ = (scan_ + 1) % 3  # (looking over every tile each frame cost the phone too much: a third of them each frame, so every frame costs the same)
 	var best := -1
 	var best_d := INF
 	var m := metres(p)
-	for k in tiles.size():
+	for k in range(scan_, tiles.size(), 3):
 		var t: Dictionary = tiles[k]
 		var d := _off(t, m)
-		if int(t["state"]) == 2 and d > FAR:
+		if int(t["state"]) == 2 and d > FAR:  # (and the screen moves on)
 			(t["node"] as Node).queue_free()
 			t.erase("node")
+			t.erase("ups")
 			t["state"] = 0
 		elif int(t["state"]) == 0 and d < 1.0:
 			d += 0.04 * int(t["part"])  # (the ground first)
 			if d < best_d:
 				best_d = d
 				best = k
-	if best >= 0 and busy.size() < FETCH:
+	if best >= 0 and busy.size() < FETCH and ups.size() < 8:
 		tiles[best]["state"] = 1
 		busy[best] = WorkerThreadPool.add_task(_unpack.bind(best, int(tiles[best]["k"])))
 
@@ -170,27 +194,40 @@ func show_at(p: Vector2) -> void:
 func _unpack(k: int, part: int) -> void:
 	var img := Image.new()
 	img.load_webp_from_buffer(_part(head, from, part))
+	var h := int(head["piece"]) / 2
+	var quarters: Array = []
+	for q in 4:  # (each with a pixel of its neighbour all round it, as the whole has)
+		quarters.append(img.get_region(Rect2i((q % 2) * h, (q / 2) * h, h + 2, h + 2)))
 	lock.lock()
-	got_[k] = img
+	got_[k] = quarters
 	lock.unlock()
 
 
-func _show(t: Dictionary, img: Image) -> void:
+## One quarter of a picture; the picture is up once all four are.
+func _show(t: Dictionary, q: int, img: Image) -> void:
+	if not t.has("node"):
+		var holder := Node2D.new()
+		holder.use_parent_material = true
+		(stands if int(t["part"]) == 1 else ground).add_child(holder)
+		t["node"] = holder
+		t["ups"] = 0
 	var mesh := ArrayMesh.new()
 	var pts := PackedVector2Array()
 	var uvs := PackedVector2Array()
 	var idx := PackedInt32Array()
 	var n := float(head["piece"])
-	for j in CUTS + 1:
-		for i in CUTS + 1:
-			var u := Vector2(i, j) / CUTS
+	const HALF := CUTS / 2
+	var from_ := Vector2((q % 2) * n * 0.5, (q / 2) * n * 0.5)  # (the quarter's corner in the whole picture, pixels)
+	for j in HALF + 1:
+		for i in HALF + 1:
+			var u := Vector2(i + (q % 2) * HALF, j + (q / 2) * HALF) / CUTS
 			var e := (u - Vector2(0.5, 0.5)) * (2.0 * LAP_OVER / n) if int(t["part"]) == 0 else Vector2.ZERO
 			u += e  # (the ground's lie a little over each other, so that no paper shows between them)
 			pts.append(at(float(t["x"]) + u.x * float(t["size"]), float(t["y"]) - u.y * float(t["size"])))
-			uvs.append((u * n + Vector2.ONE) / (n + 2.0))  # (a pixel of its neighbour lies all round it)
-			if i < CUTS and j < CUTS:
-				var a := j * (CUTS + 1) + i
-				idx.append_array([a, a + 1, a + CUTS + 1, a + 1, a + CUTS + 2, a + CUTS + 1])
+			uvs.append((u * n + Vector2.ONE - from_) / (n * 0.5 + 2.0))  # (a pixel of its neighbour lies all round it)
+			if i < HALF and j < HALF:
+				var a := j * (HALF + 1) + i
+				idx.append_array([a, a + 1, a + HALF + 1, a + 1, a + HALF + 2, a + HALF + 1])
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = pts
@@ -202,9 +239,14 @@ func _show(t: Dictionary, img: Image) -> void:
 	node.texture = ImageTexture.create_from_image(img)
 	node.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	node.use_parent_material = true
-	(stands if int(t["part"]) == 1 else ground).add_child(node)
-	t["node"] = node
-	t["state"] = 2
+	(t["node"] as Node).add_child(node)
+	var box_ := Rect2(at(float(t["x"]), float(t["y"])), Vector2.ZERO)  # (the slant moves what is drawn off where its net lies: it is looked
+	for c_ in [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:  # for on the screen as the whole picture, and more, not as its own quarter)
+		box_ = box_.expand(at(float(t["x"]) + c_.x * float(t["size"]), float(t["y"]) - c_.y * float(t["size"])))
+	RenderingServer.canvas_item_set_custom_rect(node.get_canvas_item(), true, box_.grow(400.0))
+	t["ups"] = int(t["ups"]) + 1
+	if int(t["ups"]) == 4:
+		t["state"] = 2
 
 
 ## Every thread is done before the map is gone.

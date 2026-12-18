@@ -142,6 +142,11 @@ static func _tank(pen, at: Vector2, ang: float, tint: Color) -> void:
 	var v := u.orthogonal()
 	var silver := Color(0.84, 0.87, 0.9)
 	var rows := [[19.0, 14.0], [19.0, 30.0], [14.0, 41.0], [6.0, 46.0]]  # its round side, in three
+	# its two round ends (without them it was open at the back): the far one before the sides, the near one after
+	var ends := [[38.0, u], [-66.0, -u]]
+	if u.dot(Ink.away) > 0.0:
+		ends.reverse()
+	_tank_end(pen, at, u, v, rows, ends[0], silver)
 	for e: float in [-1.0, 1.0]:
 		for x: float in [-30.0, -46.0]:
 			_wheel(pen, at + u * x + v * e * 18.5, u, v * e, 7.5)
@@ -153,12 +158,28 @@ static func _tank(pen, at: Vector2, ang: float, tint: Color) -> void:
 			var d := Ink.dark(v * e) * (0.4 - k * 0.12)
 			pen.quad([a, b, b1, a1], [rows[k][1], rows[k][1], rows[k + 1][1], rows[k + 1][1]], _t(a, b, 12.0), Ink.PLAIN, silver if k != 1 else tint, [d, d, d, d])
 			pen.line(a, b, rows[k][1], rows[k][1], 0.9, Ink.INK, 0.0)
+	_tank_end(pen, at, u, v, rows, ends[1], silver)
 	_lid(pen, at, u, 38.0, -66.0, 6.0, 46.0, silver)
 	for x: float in [24.0, -14.0, -50.0]:
 		_crate(pen, at, ang, x, 0.0, 4.0, 4.0, 46.0, 50.0, tint, 0.9)
 		for e: float in [-1.0, 1.0]:
 			for k in 3:
 				pen.line(at + u * (x - 12.0) + v * e * float(rows[k][0]), at + u * (x - 12.0) + v * e * float(rows[k + 1][0]), rows[k][1], rows[k + 1][1], 1.1, Ink.INK, 0.0)
+
+
+## One flat end of the tank, at end[0] along it, facing end[1].
+static func _tank_end(pen, at: Vector2, u: Vector2, v: Vector2, rows: Array, end: Array, silver: Color) -> void:
+	var c: Vector2 = at + u * float(end[0])
+	var d := 0.12 + Ink.dark(end[1]) * 0.4
+	for k in 3:
+		var a := c - v * float(rows[k][0])
+		var b := c + v * float(rows[k][0])
+		var b1 := c + v * float(rows[k + 1][0])
+		var a1 := c - v * float(rows[k + 1][0])
+		pen.quad([a, b, b1, a1], [rows[k][1], rows[k][1], rows[k + 1][1], rows[k + 1][1]], _t(a, b, float(rows[k + 1][1]) - float(rows[k][1])), Ink.PLAIN, silver, [d, d, d, d], (end[1] as Vector2).angle())
+	for k in 3:
+		for e: float in [-1.0, 1.0]:
+			pen.line(c + v * e * float(rows[k][0]), c + v * e * float(rows[k + 1][0]), rows[k][1], rows[k + 1][1], 1.1, Ink.INK, 0.0)
 
 
 ## The lorry's box behind its cab.

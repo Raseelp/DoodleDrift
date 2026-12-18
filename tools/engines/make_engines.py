@@ -108,6 +108,10 @@ TURBOS = {
     'shelby': ('forced-induction/gm_ls_supercharged.mr', 'Ford 5.8 supercharged V8 (Shelby GT500)', None, 6500),
     # Datsun 240K GT: a carburettor-era straight six (the M52's six standing in for the L-series)
     'datsun': ('bmw/M52B28.mr', 'Nissan L-series straight six (240K GT)', None, 6500),
+    # Doro (pickup): a work truck's big-block V8, lazy and low (a long-stroke 7.4 truck engine, not the LS)
+    'pickup': ('chevrolet/chev_truck_454.mr', 'Chevrolet 454 big-block truck V8 (Doro)', None, 6500),
+    # Hayate (buggy): a light racer's high-revving naturally aspirated four (VTEC, 8400 rpm redline)
+    'buggy': ('atg-video-1/05_honda_vtec.mr', 'Honda B18C VTEC four (Hayate)', None, 8000),
 }
 
 

@@ -571,13 +571,13 @@ func _build() -> void:
 	audio_hi.volume_db = -80.0
 	g.add_child(audio_hi)
 	clack = AudioStreamPlayer.new()
-	clack.stream = load("res://sounds/stamp.wav")
-	clack.pitch_scale = 1.7
+	clack.stream = load("res://sounds/ui/stamp_2.ogg")
+	clack.pitch_scale = 1.6
 	clack.volume_db = -6.0
 	g.add_child(clack)
 	riser = AudioStreamPlayer.new()
-	riser.stream = load("res://sounds/riser.wav")
-	riser.volume_db = -9.0
+	riser.stream = load("res://sounds/ui/sign.ogg")  # (a pencil signing, as long as the hold)
+	riser.volume_db = -6.0
 	g.add_child(riser)
 
 

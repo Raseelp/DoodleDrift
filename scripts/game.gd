@@ -19,6 +19,37 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_load()
 	_build_theme()
+	_sixty.call_deferred()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_RESUMED:  # (back from another app: the view's surface is new, and has forgotten)
+		_sixty.call_deferred()
+
+
+## Phones whose screens refresh 90 or 120 times a second: the game draws 60, so ask for the screen at 60 too. Otherwise
+## its frames, timed by the game and not by the screen, are shown some for two of the screen's refreshes and some for three,
+## and everything moving judders (the car seems to stop and catch up).
+func _sixty() -> void:
+	if OS.get_name() != "Android" or not Engine.has_singleton("AndroidRuntime"):
+		return
+	var rt = Engine.get_singleton("AndroidRuntime")
+	var act = rt.getActivity()
+	if act == null:
+		return
+	act.runOnUiThread(rt.createRunnableFromGodotCallable(func() -> void:
+		var todo: Array = [act.getWindow().getDecorView()]
+		while not todo.is_empty():
+			var v = todo.pop_back()
+			var kind: String = v.getClass().getName()  # (the game's own view, inside the window's layouts)
+			if kind.contains("Godot") and kind.contains("View"):
+				var sf = v.getHolder().getSurface()
+				sf.setFrameRate(60.0, 1, 1)  # (a fixed source at 60, and change the screen's rate for it)
+				return
+			if kind.contains("Layout") or kind.contains("DecorView") or kind.contains("ViewGroup"):
+				for k in v.getChildCount():
+					todo.append(v.getChildAt(k))
+		))
 
 
 func set_setting(key: String, value: bool) -> void:

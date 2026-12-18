@@ -9,7 +9,7 @@ const StartPage = preload("res://scripts/start_page.gd")
 const KINDS := ["stick", "blob", "cap", "hoodie", "stick", "hips", "cheer", "drink", "phone", "camera", "blob", "stick", "kid"]
 const Brush = preload("res://scripts/brush.gd")
 const SEE := 650.0  # people this close to the car turn to watch it
-const DRAW := 1100.0  # only people this close are drawn
+const DRAW := 1500.0  # only people this close are drawn (and only those on the page: as far as its corner reaches when the camera is drawn back)
 
 var g: Node  # drift.gd
 var rng := RandomNumberGenerator.new()
@@ -108,6 +108,15 @@ func update(delta: float) -> void:
 		if d2 > DRAW * DRAW:
 			continue
 		close = true
+		# a call as the car comes at them fast ("whoa!"), or slides past close in a drift ("wooow!"): g.say keeps it to one voice at a time
+		if d2 < 130.0 * 130.0 and g.state == "play" and g.clock - float(p.get("said", -9.0)) > 8.0:
+			var toward := (at - car).normalized().dot(Vector2.from_angle(g.vdir))  # (1: the car is heading straight at them)
+			if g.chain_on and float(p.get("hype", 0.0)) > 0.6 and toward < 0.3:
+				p["said"] = g.clock
+				g.say("wow", at, 3.0)
+			elif g.speed > 300.0 and toward > 0.7:
+				p["said"] = g.clock
+				g.say("whoa", at)
 		if p.has("to"):
 			var to: Vector2 = p["to"]
 			p["look_in"] = float(p.get("look_in", rng.randf() * 0.25)) - delta
@@ -135,6 +144,14 @@ func update(delta: float) -> void:
 	if close or drew:
 		queue_redraw()  # (once more after the last one leaves, to clear them)
 	drew = close
+
+
+## Whether anyone is watching within r of at (for the crowd's "ooh!").
+func watching(at: Vector2, r: float) -> bool:
+	for p in people:
+		if (p["p"] as Vector2).distance_squared_to(at) < r * r and not p.get("down", false):
+			return true
+	return false
 
 
 func _draw() -> void:
