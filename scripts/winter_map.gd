@@ -425,6 +425,7 @@ func _gates(was: Vector2, delta: float) -> void:
 	var d := city._dir(0)
 	var ahead := (pos - line).dot(d)
 	if (was - line).dot(d) < 0.0 and ahead >= 0.0 and absf((pos - line).cross(d)) < City.ROAD + 14.0:
+		_pop_line()
 		if lap_on and at_i <= n - 60 and at_i > n / 2:
 			_cut(n - 1)
 		if lap_on and at_i > n - 60:

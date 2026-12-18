@@ -45,6 +45,7 @@ Freesound (freesound.org/s/<id>), CC0:
 - voice/whoa 543778 (bandooga), 644747 (HappyYoLucky303); voice/oof 877615 (DontCallMeTwinky);
   voice/wow 557125 (melisandepope); crowd/ooh 324897 (a deleted user), 264499 (noah0189);
   ui/stamp 470710 (I.fekry), 448474 (eddies2000);
+  ui/popper 26349 (Streety), 458398 (Breviceps); ui/rustle 416453 (KalhanRaina);
   crowd/stadium 39972 (facemusic), 733614 (AxelTheCocker02), 588617 (Urkki69), 353418 (ckater);
   crowd/roar 353418, 189821 (blaukreuz), 39972; crowd/announce 757817 (Rimmer), 189821, 118991 (JoneagleX),
   715224 and 754580 (todorrobot), given a loudspeaker sound by tools/pack_sounds.py

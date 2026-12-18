@@ -150,6 +150,8 @@ func _process(delta: float) -> void:
 		_play(fanfare, -4.0, 1.0, false)
 		if fanfare == "medal":
 			_play("cheer_big" if fanfare_gold else "cheer_small", -8.0, 1.0)
+		elif fanfare == "best":
+			_play("cheer_small", -9.0, 1.0)  # (a short cheer from the crowd as the paper flies)
 		fanfare = ""
 	match state:
 		"ready":
@@ -163,6 +165,7 @@ func _process(delta: float) -> void:
 				_go()
 				hold_lock = true  # (the hold that starts it doesn't steer)
 	super._process(delta)
+	_party_step(delta)
 	var want := 0.0
 	if state == "ready":
 		want = 1.0 - smoothstep(0.0, FADE, ready_t)
@@ -240,6 +243,8 @@ func _finish(kind: String) -> void:
 	var next := "" if medal == 3 else "%.2f s from %s" % [final_t - float(tg[2 - medal]), MEDAL_NAMES[medal + 1]]
 	res = {"t": final_t, "last": last_best, "medal": medal, "from": next}
 	lap_done = clock
+	if last_best > 0.0 and final_t < last_best:
+		_celebrate()
 	_play("finish", -4.0, 1.0, false)
 	_play("stamp", -2.0, 0.9)
 	Game.vibrate(25)
@@ -307,10 +312,16 @@ func _draw_hud(n: Node2D) -> void:
 	_draw_result(n, view.y * 0.24)
 
 
-## The last run's time, its medal, and how it compares.
+## The last run's time, its medal, and how it compares. A new best: circled in red pen, on a patch of paper, and the paper
+## from the poppers over it all (_celebrate).
 func _draw_result(n: Node2D, h: float) -> void:
 	if clock - lap_done < 4.0:
 		var a := 1.0 - smoothstep(3.5, 4.0, clock - lap_done)
+		var lb_: float = res["last"]
+		var best_ := lb_ > 0.0 and float(res["t"]) < lb_
+		if best_:
+			_patch(n, Vector2(view.x * 0.5, h + 40.0), Vector2(250.0, 150.0), a)
+			_ring(n, Vector2(view.x * 0.5, h - 30.0), Vector2(170.0, 62.0), clampf((clock - lap_done) / 0.4, 0.0, 1.0), a)
 		_mid(n, clock_text(res["t"]), h, 84, Color(PEN, a))
 		var yy := h + 50.0
 		if int(res["medal"]) > 0:
@@ -320,5 +331,101 @@ func _draw_result(n: Node2D, h: float) -> void:
 			_mid(n, res["from"], yy, 34, Color(PEN, a))
 			yy += 38.0
 		var lb: float = res["last"]
-		if lb > 0.0:
-			_mid(n, ("new best, %.2f s quicker" if float(res["t"]) < lb else "%.2f s from your best") % absf(float(res["t"]) - lb), yy, 28, Color(PEN, 0.75 * a))
+		if best_:
+			_mid(n, "new best!", yy + 4.0, 44, Color(RED_INK, a))
+			_mid(n, "%.2f s quicker" % (lb - float(res["t"])), yy + 48.0, 32, Color(PEN, a))
+		elif lb > 0.0:
+			_mid(n, "%.2f s from your best" % absf(float(res["t"]) - lb), yy, 28, Color(PEN, 0.75 * a))
+	_draw_paper(n)
+
+
+# ---------------------------------------------------------------- a new best: party poppers
+
+const PARTY := [Color(0.86, 0.24, 0.22), Color(0.96, 0.72, 0.2), Color(0.22, 0.52, 0.86), Color(0.3, 0.64, 0.36), Color(0.6, 0.38, 0.78), Color(0.95, 0.5, 0.66), Color(0.98, 0.98, 0.96)]
+const FALL_UP := 600.0  # px/s/s, the paper's pull down while it flies
+var party_paper: Array = []  # on the screen: [at, way, turn, spin, colour, streamer, size, odd, age]
+var patch_tex: GradientTexture2D = null
+
+
+## Two poppers go off from the foot of the screen: paper and streamers fly up it, then drift down as the run goes on.
+func _celebrate() -> void:
+	party_paper.clear()
+	for side in 2:
+		var from := Vector2(view.x * (0.06 if side == 0 else 0.94), view.y * 0.9)
+		for k in 60:
+			var ang := deg_to_rad(-72.0 if side == 0 else -108.0) + rng.randf_range(-0.38, 0.38)
+			var go := Vector2.from_angle(ang) * rng.randf_range(1100.0, 2100.0)
+			party_paper.append([from + Vector2(rng.randf_range(-12.0, 12.0), rng.randf_range(-12.0, 12.0)), go, rng.randf() * TAU, rng.randf_range(-9.0, 9.0),
+				PARTY[rng.randi() % PARTY.size()], rng.randf() < 0.22, rng.randf_range(0.8, 1.3), rng.randf() * TAU, -0.12 * side])
+	_play("pop", -4.0, 1.0)
+	get_tree().create_timer(0.12).timeout.connect(func() -> void: if is_inside_tree(): _play("pop", -5.0, 0.95))
+	get_tree().create_timer(1.6).timeout.connect(func() -> void: if is_inside_tree(): _play("rustle", -12.0, 1.0, false))
+
+
+func _party_step(delta: float) -> void:
+	if party_paper.is_empty():
+		return
+	for k in range(party_paper.size() - 1, -1, -1):
+		var b: Array = party_paper[k]
+		b[8] += delta
+		if b[8] < 0.0:
+			continue  # (the second popper, a moment after the first)
+		var v: Vector2 = b[1]
+		v *= exp(-delta * 1.8)  # (paper is stopped by the air quickly)
+		v.y += FALL_UP * delta
+		v.y = minf(v.y, 95.0 + 40.0 * sin(float(b[7]) * 3.0))  # (it falls no faster than paper flutters down)
+		b[1] = v
+		b[0] += (v + Vector2(sin(b[8] * 2.6 + float(b[7])) * 46.0, 0.0)) * delta
+		b[2] += float(b[3]) * delta
+		if b[8] > 6.0 or (b[0] as Vector2).y > view.y + 30.0:
+			party_paper.remove_at(k)
+
+
+func _draw_paper(n: Node2D) -> void:
+	for b: Array in party_paper:
+		if b[8] < 0.0:
+			continue
+		var a := 1.0 - smoothstep(4.6, 6.0, float(b[8]))
+		var col: Color = b[4]
+		col.a = a
+		var s: float = b[6]
+		var turn := float(b[2])
+		if b[5]:  # a curly streamer
+			n.draw_set_transform(b[0], turn, Vector2.ONE * s)
+			var pts := PackedVector2Array()
+			for i in 7:
+				pts.append(Vector2(i * 3.6 - 11.0, sin(i * 1.3 + float(b[7])) * 3.2))
+			n.draw_polyline(pts, col, 2.2)
+		else:  # a bit of paper, turning over as it flutters (narrow when edge on)
+			n.draw_set_transform(b[0], turn, Vector2(maxf(0.15, absf(cos(b[8] * 5.0 + float(b[7])))), 1.0) * s)
+			n.draw_rect(Rect2(-5.0, -3.0, 10.0, 6.0), col)
+	n.draw_set_transform(Vector2.ZERO)
+
+
+## A soft patch of paper behind the words, so that they read over the map.
+func _patch(n: Node2D, mid: Vector2, half: Vector2, a: float) -> void:
+	if patch_tex == null:
+		var gr := Gradient.new()
+		gr.set_color(0, Color(0.98, 0.975, 0.96, 0.9))
+		gr.set_color(1, Color(0.98, 0.975, 0.96, 0.0))
+		gr.add_point(0.6, Color(0.98, 0.975, 0.96, 0.78))
+		patch_tex = GradientTexture2D.new()
+		patch_tex.gradient = gr
+		patch_tex.fill = GradientTexture2D.FILL_RADIAL
+		patch_tex.fill_from = Vector2(0.5, 0.5)
+		patch_tex.fill_to = Vector2(1.0, 0.5)
+		patch_tex.width = 128
+		patch_tex.height = 128
+	n.draw_texture_rect(patch_tex, Rect2(mid - half * 1.5, half * 3.0), false, Color(1, 1, 1, a))
+
+
+## The red pen going round the time (`done` how far round it has got), a little over where it started, as a hand draws it.
+func _ring(n: Node2D, mid: Vector2, half: Vector2, done: float, a: float) -> void:
+	var pts := PackedVector2Array()
+	var steps := int(48 * done)
+	for i in steps + 1:
+		var t := -1.9 + (TAU + 0.35) * i / 48.0
+		var wob := 1.0 + 0.035 * sin(t * 3.0 + 0.7) + 0.02 * t
+		pts.append(mid + Vector2(cos(t) * half.x, sin(t) * half.y) * wob)
+	if pts.size() >= 2:
+		n.draw_polyline(pts, Color(RED_INK, 0.85 * a), 4.0, true)

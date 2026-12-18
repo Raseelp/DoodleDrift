@@ -152,6 +152,8 @@ const SOUNDS := {
 	"best": ["res://sounds/ui/best.ogg"],
 	"medal": ["res://sounds/ui/medal.ogg"],
 	"cheer_small": ["res://sounds/crowd/cheer_small.ogg"],
+	"pop": ["res://sounds/ui/popper_1.ogg", "res://sounds/ui/popper_2.ogg"],
+	"rustle": ["res://sounds/ui/rustle.ogg"],
 	"cheer_big": ["res://sounds/crowd/cheer_big.ogg"],
 	"plane_land": ["res://sounds/amb/plane_land.ogg"],
 	"plane_slow": ["res://sounds/amb/plane_slow.ogg"],
