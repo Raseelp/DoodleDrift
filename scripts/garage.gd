@@ -2,9 +2,9 @@ extends RefCounted
 ## The garage, at the night meet on the start page (UI phase 4). The cars you aren't driving are parked in
 ## six of the meet's spots. Tap one and you go in for
 ## a close look at the real car, in 3D (showroom.gd): its details written round it, swipe to walk round
-## it, hold the line to sign for it, or "drive this" for one you own (it becomes the car doing tricks, and
-## the one you had takes its spot).
-## Saved in drift.cfg: [garage] owned, parked; the confetti in [total] coins; the driven car in [dev] car.
+## it, hold the ticket to drive it (it becomes the car doing tricks, and the one you had takes its spot).
+## A car is yours once you have beaten it in its duel (vehicles.gd owns); the others can be looked at, not driven.
+## Saved in drift.cfg: [garage] parked; the driven car in [dev] car.
 
 const Vehicles = preload("res://scripts/vehicles.gd")
 const SPOTS := [1, 2, 5, 8, 0, 3, 4, 10]  # which of the meet's parking spots (start_page.gd _build_meet) hold your garage (the rest are the meet's own cars)
@@ -114,14 +114,7 @@ func current() -> String:
 
 
 func owns(id: String) -> bool:
-	var cfg: ConfigFile = _cfg_now()
-	if id == Vehicles.STARTER or id == current() or bool(cfg.get_value("dev", "own_all", false)):
-		return true
-	return (cfg.get_value("garage", "owned", []) as Array).has(id)
-
-
-func coins() -> int:
-	return int(_cfg_now().get_value("total", "coins", 0))
+	return Vehicles.owns(_cfg_now(), id)
 
 
 func _spot(k: int) -> Dictionary:
@@ -255,25 +248,6 @@ func update(delta: float) -> void:
 	showroom.warm_step()
 	if booting and showroom.warm.is_empty() and showroom.warming == "":
 		booting = false
-
-
-## True if it went through (the close look only stamps it OWNED then).
-func buy(id: String) -> bool:
-	var price := int(Vehicles.PRICES[id])
-	var cfg: ConfigFile = sp._cfg()
-	var have := int(cfg.get_value("total", "coins", 0))
-	if have < price or owns(id):
-		return false
-	cfg.set_value("total", "coins", have - price)
-	var owned: Array = cfg.get_value("garage", "owned", [])
-	owned.append(id)
-	cfg.set_value("garage", "owned", owned)
-	cfg.save(sp._c("SAVE"))
-	_saved()
-	if g.snd.has("stamp"):
-		g._play("stamp", -4.0)
-	Game.vibrate(30)
-	return true
 
 
 ## "drive this" in the close look: it closes, then the cars change places.

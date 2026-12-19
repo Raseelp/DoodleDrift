@@ -75,16 +75,6 @@ def main(src):
     save('swoosh.ogg', level(fade(cut(load(p('1796')), 0.08, 0.75), 0.01, 0.2), 0.85))
     save('studio_in.ogg', level(fade(cut(load(p('1796'), 0.55), 0.1, 1.3), 0.05, 0.45), 0.75))
     save('studio_out.ogg', level(fade(cut(load(p('1796'), 0.7), 0.1, 1.05), 0.03, 0.35), 0.7))
-    # bought: a shower of the game's own coin clinks
-    rng = np.random.default_rng(3)
-    coins = [load(os.path.join(OUT, 'coin_1.ogg')), load(os.path.join(OUT, 'coin_2.ogg'))]
-    out = np.zeros(int(1.2 * SR))
-    for k in range(9):
-        c = coins[k % 2] * rng.uniform(0.45, 1.0) * (1.0 - k / 12.0)
-        at = int((0.0 if k == 0 else rng.uniform(0.04, 0.75)) * SR)
-        m = min(len(c), len(out) - at)
-        out[at:at + m] += c[:m]
-    save('cash.ogg', level(fade(out, 0.0, 0.3), 0.8))
 
 
 if __name__ == '__main__':

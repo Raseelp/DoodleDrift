@@ -2,7 +2,7 @@ extends Node2D
 ## Doodle Drift (prototype). A toy car drifts down an endless hand-drawn road on a sheet of paper, seen from
 ## above. There is no ordinary steering: hold the left or right half of the screen and, after a short hold
 ## (dev setting), the car flicks into a drift that way; let go and the tyres grip and it straightens. Hard
-## drifts scuff and then rip the paper. Stay between the lines for combos and pick up confetti.
+## drifts scuff and then rip the paper. Stay between the lines for combos.
 ##
 ## Drawing is split so little is redrawn each frame: each stretch of road, and each finished skid or tear,
 ## is drawn once into its own node; only the marks still being made, the car and the words redraw.
@@ -57,10 +57,12 @@ const PAPERS := {
 	"kraft": {"name": "Kraft brown", "tex": "res://paper/kraft.jpg"},
 	"recycled": {"name": "Recycled grey", "tex": "res://paper/recycled.jpg"},
 }
-## Dev: how high the camera sits above the car (lower: the hills, bridges and decks feel stronger).
+## Dev: a rival to watch driving the city by itself (city_map.gd _watch).
+const WATCH := {"off": {"name": "Off"}, "pickup": {"name": "Doro"}}
 ## Dev: graphics level. Low halves the tyre smoke, rubber, smudges and crumbs (their per-frame script cost
 ## on weaker phones); everything else looks the same.
 const GRAPHICS := {"high": {"name": "High"}, "low": {"name": "Low (weaker phones)"}}
+## Dev: how high the camera sits above the car (lower: the hills, bridges and decks feel stronger).
 const DEPTHS := {"off": {"name": "Off (flat)", "d": 0.0}, "gentle": {"name": "Gentle", "d": 1600.0}, "normal": {"name": "Normal", "d": 1100.0}, "strong": {"name": "Strong", "d": 750.0}}
 ## Dev: start the run where something new is, so it can be seen at once. The run is held in that district,
 ## and the thing turns up early and often (every time it's due). Applies when the settings close.
@@ -166,7 +168,6 @@ const SOUNDS := {
 	"studio_out": ["res://sounds/studio_out.ogg"],
 	"swoosh": ["res://sounds/swoosh.ogg"],
 	"screech": ["res://sounds/screech.ogg"],
-	"cash": ["res://sounds/cash.ogg"],
 	"cheer": ["res://sounds/cheer.ogg"],
 	"shutter": ["res://sounds/shutter.ogg"],
 }
@@ -374,7 +375,6 @@ var car_off := Vector2.ZERO  # and shown higher by this, when it is off the grou
 var cam_goal_zoom := 1.0
 var cam_goal_pos := Vector2.ZERO
 var car_model := ""
-var coins: Array = []  # {p, got}
 var flakes: Array = []  # torn paper bits flying
 var car_siren := false  # it has a light bar, flashing (siren.gd)
 var car_fx := ""  # the car's own effect, if it has one ("wind": the Kaze, "smoke": the Kumo, "leaves": the Inazuma, "dust": the Tsuki, "forge": the Hagane, "wake": the Nishiki, "tear": the Okami, "mud": the Doro, "slick": the Hayate)
@@ -388,14 +388,7 @@ var mud: MudFx  # the Doro's: thin mud with its tread in it (mud_fx.gd)
 var slick: SlickFx  # the Hayate's: wide marks of rubber, bits of it, sparks (slick_fx.gd)
 var dust: DustFx  # the Tsuki's: moon dust with stars in it (dust_fx.gd)
 var fx: TyreFx  # smoke and rubber while sliding, graphite and eraser crumbs while tearing (tyre_fx.gd)
-var pop_t := -9.0  # when the last piece was collected (the HUD handful pops)
-var chads_up: Array = []  # collected confetti tumbling away: {p, v, a, t, dir}
-var chads_fly: Array = []  # confetti won by a clip, flying from it to the counter (screen): {from, t, v, a, n, side}
-const CHAD_FLY := 0.75  # how long each piece takes to reach the counter
-const CLIP_CONFETTI := [0, 15, 30]  # per grade: CLIP, PERFECT
-const CHAD_SIZE := 28.0  # on the road (world px)
 var words: Array = []
-var things_dirty := true
 
 # The run
 var score := 0.0
@@ -429,10 +422,6 @@ var merged_t := -9.0  # when the last stamp was counted in (the old total is cro
 var merged_from := 0
 const STAMP_HOLD := 0.8  # a stamp sits this long, then slides into the total
 var best_combo := 1
-var coins_got := 0
-var coins_banked := 0  # of coins_got, how many are already in the saved total
-var coins_base := 0  # the saved total when the run started (the counter shows it plus this run's)
-var bank_t := 0.0
 var dist := 0.0
 var on_road := true
 var touches := {}
@@ -442,7 +431,6 @@ var paper_at := Vector2(INF, INF)
 var road_layer: Node2D
 var marks_layer: Node2D
 var live: Node2D  # marks still being drawn
-var things: Node2D  # confetti on the road
 var top: Node2D  # car, flakes, words
 var hud: Node2D
 var ui: CanvasLayer
@@ -563,7 +551,6 @@ func _ready() -> void:
 	cam_goal_pos = pos
 	if not start_home:  # a quick restart: no empty paper below the start line, it begins at the screen's bottom
 		_aim(pos, _drive_zoom(), 1.0)
-		coins_base = int(_load().get_value("total", "coins", 0))  # (the counter: what you have plus this run's)
 	if start_home:
 		state = "home"
 		pause_btn.visible = false
@@ -623,9 +610,6 @@ func _build(paper_tex: Texture2D) -> void:
 	fx = TyreFx.new()
 	world.add_child(fx)
 	fx.density = 0.5 if String(_load().get_value("dev", "graphics", "high")) == "low" else 1.0
-	things = DrawNode.new()
-	things.draw_fn = _draw_things
-	world.add_child(things)
 	top = DrawNode.new()
 	top.draw_fn = _draw_top
 	top.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -932,7 +916,6 @@ func _grow_road(ahead := 2200.0) -> void:
 		crowd.on_block(start)
 		scrib.on_block(start)
 		inks.on_block(start, corners.slice(c0))
-		_place_things(start)
 		dbg["grow"] += 1
 	dbg["grow_us"] += Time.get_ticks_usec() - t0
 
@@ -1634,22 +1617,6 @@ static func hand_font() -> Font:
 	return page_tex["font"]
 
 
-## Confetti along the newest piece.
-func _place_things(from: int) -> void:
-	var depth := lens[lens.size() - 1]
-	if depth < 700.0 or road.size() - from < 4:
-		return
-	things_dirty = true
-	if rng.randf() < 0.55:
-		var i0 := rng.randi_range(from, maxi(from, road.size() - 22))
-		var off := rng.randf_range(-0.3, 0.3)
-		for k in 5:
-			var i := mini(i0 + k * 4, road.size() - 1)
-			# hole-punch confetti, scattered a little: never quite in a neat row
-			var jit := Vector2(rng.randf_range(-7, 7), rng.randf_range(-7, 7))
-			coins.append({"p": road[i] + Vector2.from_angle(_dir_at(i) + PI * 0.5) * off * widths[i] + jit, "got": false, "v": rng.randi() % 6, "a": rng.randf() * TAU, "f": 0})
-
-
 func _dir_at(i: int) -> float:
 	var a := road[maxi(0, i - 1)]
 	var b := road[mini(road.size() - 1, i + 1)]
@@ -1709,8 +1676,6 @@ func _prune_pages(behind: float) -> void:
 
 
 func _prune_marks() -> void:
-	coins = coins.filter(func(c): return not c["got"] and Vector2(c["p"]).distance_to(pos) < 1500.0)
-	things_dirty = true
 	var keep: Array = []
 	var seen := _view_rect().grow(400.0)
 	for m in still_marks:
@@ -1759,10 +1724,6 @@ func _process(delta: float) -> void:
 			roadside.meet()
 	_effects(delta)
 	_amb_step(delta)
-	bank_t += delta
-	if bank_t > 1.0:
-		bank_t = 0.0
-		_bank_coins()
 	crowd.update(delta)
 	if start_page != null and start_page.mode == "gone":
 		start_page.after(delta)  # the drone heads back to the pit
@@ -1790,9 +1751,6 @@ func _process(delta: float) -> void:
 	live.queue_redraw()
 	top.queue_redraw()
 	hud.queue_redraw()
-	if things_dirty:
-		things_dirty = false
-		things.queue_redraw()
 
 
 func _input_side() -> int:
@@ -1850,7 +1808,6 @@ func _notification(what: int) -> void:
 			start_page.release()  # (a hold on the garage's stub ends when the app is left)
 		carry_hold = false  # (a finger held from DRIVE: its lift may never arrive once the app is left)
 		fingers.clear()
-		_bank_coins()
 		if state == "play" and overlay == null:
 			_pause(true)
 		elif state == "play" and overlay is PauseNote and overlay.phase in ["slowing", "resuming"]:
@@ -2769,18 +2726,6 @@ func _score(delta: float) -> void:
 		if chain_grace <= 0.0:
 			_bank_chain()
 	_clips()
-	for c in coins:
-		if not c["got"] and pos.distance_to(c["p"]) < hd["CAR_R"] + 12.0:
-			c["got"] = true
-			things_dirty = true
-			coins_got += 1  # confetti is collected for later (the garage), not score
-			pop_t = clock
-			chads_up.append({"p": c["p"], "v": c["v"], "a": c["a"], "t": clock, "dir": Vector2.from_angle(vdir).rotated(rng.randf_range(-0.6, 0.6))})
-			_play("coin", -6.0)
-		elif not c["got"] and int(c["f"]) == 0 and pos.distance_to(c["p"]) < hd["CAR_R"] + 70.0:
-			c["f"] = 1  # the car's wind nudges it once: it turns a little on the page and settles flat
-			c["a"] = float(c["a"]) + rng.randf_range(-0.5, 0.5)
-			things_dirty = true
 
 
 ## Cones and boxes (inks.gd): the nose near the cone, the tail in the box, while drifting. CLIP 150, PERFECT
@@ -2801,15 +2746,6 @@ func _clips() -> void:
 		var col := Color(0.75, 0.16, 0.15) if perfect else Color(0.15, 0.25, 0.65)
 		_word("PERFECT" if perfect else "CLIP", Vector2(ev["p"]) + Vector2(0, -36), col)
 		_play("clip", -3.0, 1.3 if perfect else 1.0, false)
-		# confetti: counted now, shown as pieces flying up to the counter (each carries part of it)
-		var won: int = CLIP_CONFETTI[int(ev["grade"])]
-		var sp0 := _on_screen(Vector2(ev["p"]))
-		coins_got += won
-		var pieces := 5 if perfect else 3
-		for k in pieces:
-			var share := won / pieces + (1 if k < won % pieces else 0)
-			chads_fly.append({"from": sp0 + Vector2(rng.randf_range(-14, 14), rng.randf_range(-14, 14)), "t": clock + k * 0.07,
-				"v": rng.randi() % 6, "a": rng.randf() * TAU, "n": share, "side": rng.randf_range(-1.0, 1.0)})
 		if chain_on:
 			chain_pts += pts
 			side_pts += pts
@@ -2862,7 +2798,7 @@ func _crash(why: String) -> void:
 		overlay = note
 		ui.add_child(note)
 		note.setup(self, false, "crash", {"why": why, "score": int(score), "best": prev_best, "new_best": int(score) > prev_best,
-			"dist": int(dist), "combo": best_combo, "confetti": coins_got})
+			"dist": int(dist), "combo": best_combo})
 		pause_btn.visible = false
 
 
@@ -2925,7 +2861,6 @@ func _intro(delta: float) -> void:
 		prev_y = pos.y
 		pause_btn.visible = true
 		start_page.leave()
-		coins_base = int(_load().get_value("total", "coins", 0))
 
 
 func _follow(delta: float) -> void:
@@ -3126,15 +3061,25 @@ func _tear_tris(t: Dictionary, parts: Array) -> void:
 	var sh := Vector2(1.5, 2.0)
 	var tp := PackedVector2Array()
 	var tc := PackedColorArray()
+	tp.resize((m - 1) * 18)
+	var at := 0
 	var layers := [[outer_l, outer_r, sh, Color(0, 0, 0, 0.14)], [outer_l, outer_r, Vector2.ZERO, Color(0.995, 0.99, 0.975)], [hole_l, hole_r, Vector2.ZERO, Color(0.45, 0.3, 0.18)]]
 	for ly in layers:
 		var L: PackedVector2Array = ly[0]
 		var R: PackedVector2Array = ly[1]
 		var o: Vector2 = ly[2]
 		for i in m - 1:
-			tp.append_array([L[i] + o, L[i + 1] + o, R[i + 1] + o, L[i] + o, R[i + 1] + o, R[i] + o])
-			for k in 6:
-				tc.append(ly[3])
+			tp[at] = L[i] + o
+			tp[at + 1] = L[i + 1] + o
+			tp[at + 2] = R[i + 1] + o
+			tp[at + 3] = tp[at]
+			tp[at + 4] = tp[at + 2]
+			tp[at + 5] = R[i] + o
+			at += 6
+		var one := PackedColorArray()
+		one.resize((m - 1) * 6)
+		one.fill(ly[3])
+		tc.append_array(one)
 	_line_tris(pts, Color(0.32, 0.2, 0.11, 0.55), maxf(1.0, ww[m / 2] * 0.22), parts[2])  # wood grain
 	_add_tris(parts[1], tp, tc)
 	var fp := PackedVector2Array()
@@ -3187,46 +3132,12 @@ func _quad(n: Node2D, a: Vector2, b: Vector2, c: Vector2, d: Vector2, col: Color
 	n.draw_primitive(PackedVector2Array([a, c, d]), cols, PackedVector2Array())
 
 
-func _draw_things(n: Node2D) -> void:
-	for c in coins:
-		if not c["got"]:
-			_draw_chad(n, c["p"], int(c["v"]), 0, float(c["a"]), 1.0, 1.0, 1.0)
-
-
 ## Off the ground, the car shows that much further up the screen.
 func _lift_car(up: float) -> void:
 	car_off = Vector2(0.0, -up * depth.pitch.x / depth.pitch.y).rotated(cam_rot)
 
 
-## One piece of punched confetti: a soft contact shadow (further away when it's in the air), then the
-## paper at the given tumble frame.
-func _draw_chad(n: Node2D, p: Vector2, v: int, frame: int, ang: float, scale: float, alpha: float, lift: float) -> void:
-	var tex: Texture2D = _tex("chads")
-	var src := Rect2(frame * 48, v * 48, 48, 48)
-	var sz := Vector2.ONE * CHAD_SIZE / 44.0 * 48.0 * scale
-	# Curled up off the page: a tight dark shadow right under it and a wider soft one beside it.
-	var sh := Vector2(-2.5, 3.5) * lift
-	n.draw_set_transform(p + sh * 1.8, ang, Vector2(1.0, 0.85))
-	n.draw_circle(Vector2.ZERO, CHAD_SIZE * 0.56 * scale, Color(0, 0, 0, 0.07 * alpha / lift), true, -1.0, false)  # no antialiasing: it batches
-	n.draw_set_transform(p + sh, ang, Vector2(1.0, 0.85))
-	n.draw_circle(Vector2.ZERO, CHAD_SIZE * 0.46 * scale, Color(0, 0, 0, 0.17 * alpha / lift), true, -1.0, false)
-	n.draw_set_transform(p, ang, Vector2.ONE)
-	n.draw_texture_rect_region(tex, Rect2(-sz * 0.5, sz), src, Color(1, 1, 1, alpha))
-	n.draw_set_transform(Vector2.ZERO)
-
-
 func _draw_top(n: Node2D) -> void:
-	# Collected confetti: kicked up, tumbling through its 3D frames, then gone.
-	var keep: Array = []
-	for ch in chads_up:
-		var t := (clock - float(ch["t"])) / 0.6
-		if t >= 1.0:
-			continue
-		keep.append(ch)
-		var up := sin(t * PI) * 34.0
-		var p: Vector2 = Vector2(ch["p"]) + Vector2(ch["dir"]) * t * 55.0 + Vector2(0, -up)
-		_draw_chad(n, p, int(ch["v"]), int(t * 32.0) % 16, float(ch["a"]) + t * 3.0, 1.0 + 0.35 * sin(t * PI), 1.0 - smoothstep(0.6, 1.0, t), 1.0 + up * 0.08)
-	chads_up = keep
 	if not flakes.is_empty():  # (all in one draw)
 		var fp := PackedVector2Array()
 		var fc := PackedColorArray()
@@ -3308,33 +3219,6 @@ func _draw_hud(n: Node2D) -> void:
 		_text_pulse(n, font, str(total), Vector2(x0 + (ow + 18) * fade, top_y), 37, ink, clock - total_t, 0.0)
 	else:
 		_text_pulse(n, font, str(total), Vector2(x0, top_y), 37, Color(ink, 0.8), clock - total_t, 0.0)
-	# confetti won by clips flying up to the counter: they land one by one, each popping it
-	var ic := Vector2(x0 + 18, top_y + 34)
-	var pending := 0
-	var in_air: Array = []
-	for ch in chads_fly:
-		var u := (clock - float(ch["t"])) / CHAD_FLY
-		if u >= 1.0:
-			pop_t = clock
-			continue
-		in_air.append(ch)
-		pending += int(ch["n"])
-		if u < 0.0:
-			continue
-		var e := u * u * (3.0 - 2.0 * u)
-		var from: Vector2 = ch["from"]
-		var mid := from.lerp(ic, 0.5) + Vector2(90.0 * float(ch["side"]), -70.0)
-		var at := from.lerp(mid, e).lerp(mid.lerp(ic, e), e)
-		_draw_chad(n, at, int(ch["v"]), int(u * 40.0) % 16, float(ch["a"]) + u * 5.0, lerpf(1.1, 0.55, e), 1.0, 1.0 + 3.0 * sin(u * PI))
-	chads_fly = in_air
-	# confetti: hidden until the first piece, then always shown; it pops each time one comes in
-	var pt := clock - pop_t
-	if coins_base + coins_got > 0:
-		var pop := sin(clampf(pt / 0.28, 0.0, 1.0) * PI) if pt < 0.28 else 0.0
-		var a := 1.0
-		var isz := 34.0 * (1.0 + 0.32 * pop)
-		n.draw_texture_rect(_tex("handful"), Rect2(ic - Vector2(isz, isz) * 0.5, Vector2(isz, isz)), false, Color(1, 1, 1, a))
-		_text(n, font, "%d" % (coins_base + coins_got - pending), ic + Vector2(22, 10), int(28 + 6 * pop), Color(ink, 0.7 * a))
 	# the chain being driven, top centre: points, the grace running out, the combo and its meter in red
 	if chain_on and chain_pts >= 1.0:
 		var flying := 0
@@ -3663,6 +3547,15 @@ static func _retired(cfg: ConfigFile) -> void:
 		if kept.size() != arr.size():
 			cfg.set_value("garage", key, kept)
 			changed = true
+	# (2026-12-19) confetti and car prices left the game: what was saved of it goes, with its dev switch
+	for old in [["total", "coins"], ["dev", "own_all"]]:
+		if cfg.has_section_key(old[0], old[1]):
+			cfg.erase_section_key(old[0], old[1])
+			changed = true
+	# (cars are won in duels now: a save driving one that isn't won drives the first car)
+	if not Vehicles.owns(cfg, String(cfg.get_value("dev", "car", Vehicles.STARTER))):
+		cfg.set_value("dev", "car", Vehicles.STARTER)
+		changed = true
 	if changed:
 		cfg.save(SAVE)
 
@@ -3678,24 +3571,10 @@ func _save() -> void:
 	cfg.set_value("best", "score", maxi(int(cfg.get_value("best", "score", 0)), int(score)))
 	cfg.set_value("best", "combo", maxi(int(cfg.get_value("best", "combo", 0)), best_combo))
 	cfg.set_value("best", "dist", maxi(int(cfg.get_value("best", "dist", 0)), int(dist)))
-	cfg.set_value("total", "coins", int(cfg.get_value("total", "coins", 0)) + coins_got - coins_banked)
-	coins_banked = coins_got
-	cfg.save(SAVE)
-
-
-## Confetti is one wallet across every run: what's picked up goes into the saved total within a second, so
-## nothing is lost to a crash, a restart, going home, or the app being closed.
-func _bank_coins() -> void:
-	if coins_got <= coins_banked:
-		return
-	var cfg := _load()
-	cfg.set_value("total", "coins", int(cfg.get_value("total", "coins", 0)) + coins_got - coins_banked)
-	coins_banked = coins_got
 	cfg.save(SAVE)
 
 
 func _exit_tree() -> void:
-	_bank_coins()
 	if get_tree().node_added.is_connected(_on_node_added):
 		get_tree().node_added.disconnect(_on_node_added)
 	get_tree().paused = false

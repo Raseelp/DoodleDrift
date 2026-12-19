@@ -49,12 +49,12 @@ const LAMPS := {
 	"buggy": Vector3(0.21, 1.005, 0.453),
 }
 
-## The garage: what each costs in confetti (placeholders until the gameplay plan sets them) and how it is
-## described on its note at the meet. Weakest first, each dearer than the last; the Datsun is everyone's first
-## car (the Evo was until 2026-12: a player who had it keeps it, drift.gd _retired).
+## The garage: the cars by rank, weakest first (the order they will be won in), and how each is described on its
+## note at the meet. The Datsun is everyone's first car (the Evo was until 2026-12).
 const STARTER := "datsun"
 const ORDER := ["datsun", "pickup", "evo", "s14", "r34", "mustang", "buggy", "polestar", "shelby"]
-const PRICES := {"datsun": 0, "pickup": 600, "evo": 900, "s14": 1200, "r34": 1600, "mustang": 2000, "buggy": 2250, "polestar": 2500, "shelby": 3000}
+## Where each car is won, by beating it (a car that isn't here has no duel yet).
+const WON_IN := {"pickup": "the city", "evo": "the airport", "s14": "the parking lot"}
 const ABOUT := {  # (its strength, then its weakness: IDENTITY below)
 	"datsun": "big floaty angles,|but slow to settle",
 	"pickup": "swings its tail right out,|but runs wide",
@@ -73,6 +73,16 @@ const DRIVE_NAMES := {"rwd": "rear drive", "awd": "all-wheel drive", "awd_r": "a
 static func spec_line(id: String) -> String:
 	var v: Dictionary = SPECS.get(id, SPECS[STARTER])
 	return "%s, %d hp, %s kg" % [DRIVE_NAMES.get(v["drive"], ""), int(v["hp"]), thousands(int(v["mass"]))]
+
+
+## Whether a car is yours: the first one always is, the rest are won in duels. Saved in drift.cfg: [garage] won; the dev
+## switch that opens them all is [dev] all_cars.
+static func owns(cfg: ConfigFile, id: String) -> bool:
+	return id == STARTER or bool(cfg.get_value("dev", "all_cars", false)) or won(cfg, id)
+
+
+static func won(cfg: ConfigFile, id: String) -> bool:
+	return (cfg.get_value("garage", "won", []) as Array).has(id)
 
 
 static func thousands(n: int) -> String:

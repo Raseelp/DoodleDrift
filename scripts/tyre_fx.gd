@@ -183,12 +183,12 @@ func step(delta: float) -> void:
 		bufs[kind] = PackedFloat32Array()
 		var wrote := false
 		var n: int = CAP[kind]
+		var t_in := 0.25 if floats else 0.05
+		var gone_by := 0.0  # (inside the loop: when its fade out begins)
 		for i in n:
 			var lf := life[i]
-			if lf <= 0.0:
-				continue
-			if now < wake[i]:
-				continue  # (at rest, not yet fading: nothing to do, not even its age)
+			if lf <= 0.0 or now < wake[i]:
+				continue  # (an empty slot; or at rest, not yet fading: nothing to do, not even its age)
 			var t := now - born[i]
 			var o := i * 12
 			if t >= lf:
@@ -199,7 +199,15 @@ func step(delta: float) -> void:
 				continue
 			var ux := vx[i]
 			var uy := vy[i]
-			if floats or ux * ux + uy * uy > 0.25:
+			if floats:
+				ux *= f
+				uy *= f
+				vx[i] = ux
+				vy[i] = uy
+				px[i] += ux * delta
+				py[i] += uy * delta
+				rot[i] += vr[i] * delta * minf(1.0, sqrt(ux * ux + uy * uy) / 40.0 + 1.0)
+			elif ux * ux + uy * uy > 0.25:
 				ux *= f
 				uy *= f
 				vx[i] = ux
@@ -207,45 +215,47 @@ func step(delta: float) -> void:
 				px[i] += ux * delta
 				py[i] += uy * delta
 				if spins:
-					rot[i] += vr[i] * delta * minf(1.0, sqrt(ux * ux + uy * uy) / 40.0 + (1.0 if floats else 0.0))
+					rot[i] += vr[i] * delta * minf(1.0, sqrt(ux * ux + uy * uy) / 40.0)
 			elif t > 0.05 and t < lf - t_out:
 				wake[i] = born[i] + lf - t_out  # settled: skipped until its fade begins
 				continue
-			var r := 0.0
-			var sx := 1.0
-			var sy := 1.0
-			var c := Color.WHITE
-			match kind:
-				"smoke", "smudge":
-					var u := t / lf
-					sx = lerpf(pa[i], pb[i], 1.0 - (1.0 - u) * (1.0 - u))
-					sy = sx
-					r = rot[i]
-					c.a = peak[i] * _fade(t, lf, 0.25, lf * 0.6)
-				"rubber":
-					sx = pa[i] * 2.0
-					sy = sx
-					c = Color(RUBBER, 0.8 * _fade(t, lf, 0.05, 1.5))
-				_:
-					r = rot[i]
-					sx = pa[i]
-					sy = pb[i]
-					c = Color(cr[i], cg[i], cb[i], _fade(t, lf, 0.05, 2.0))
-			var cs := cos(r)
-			var sn := sin(r)
+			gone_by = lf * 0.4 if floats else lf - t_out
+			var a := 1.0
+			if t < t_in:
+				a = smoothstep(0.0, t_in, t)
+			if t > gone_by:
+				a *= 1.0 - smoothstep(gone_by, lf, t)
+			b[o + 3] = px[i]
+			b[o + 7] = py[i]
+			wrote = true
+			if not spins:  # rubber: round, all one colour
+				var wide := pa[i] * 2.0
+				b[o] = wide
+				b[o + 1] = 0.0
+				b[o + 4] = 0.0
+				b[o + 5] = wide
+				b[o + 8] = RUBBER.r
+				b[o + 9] = RUBBER.g
+				b[o + 10] = RUBBER.b
+				b[o + 11] = 0.8 * a
+				continue
+			var sx := pa[i]
+			var sy := pb[i]
+			if floats:
+				var u := 1.0 - t / lf
+				sx = lerpf(sx, sy, 1.0 - u * u)
+				sy = sx
+				a *= peak[i]
+			var cs := cos(rot[i])
+			var sn := sin(rot[i])
 			b[o] = cs * sx
 			b[o + 1] = -sn * sy
-			b[o + 2] = 0.0
-			b[o + 3] = px[i]
 			b[o + 4] = sn * sx
 			b[o + 5] = cs * sy
-			b[o + 6] = 0.0
-			b[o + 7] = py[i]
-			b[o + 8] = c.r
-			b[o + 9] = c.g
-			b[o + 10] = c.b
-			b[o + 11] = c.a
-			wrote = true
+			b[o + 8] = cr[i]
+			b[o + 9] = cg[i]
+			b[o + 10] = cb[i]
+			b[o + 11] = a
 		d["px"] = px
 		d["py"] = py
 		d["vx"] = vx
@@ -258,10 +268,6 @@ func step(delta: float) -> void:
 			m.buffer = b
 		if m.visible_instance_count != n:
 			m.visible_instance_count = n
-
-
-static func _fade(t: float, life: float, t_in: float, t_out: float) -> float:
-	return smoothstep(0.0, t_in, t) * (1.0 - smoothstep(life - t_out, life, t))
 
 
 # ---- the sprites, drawn once in code

@@ -8,7 +8,7 @@ extends Control
 ## and the finger that held carries straight on steering.
 ## Crash: the same, slower: the spin-out plays at a third of the speed as the colour drains, then it
 ## freezes and the run is written up in the middle: what happened, the score underlined (NEW BEST circled
-## in red), distance, best combo, confetti; "hold to drive again" (holds count after a second) turns the
+## in red), distance, best combo; "hold to drive again" (holds count after a second) turns the
 ## page to a fresh run; "home" with a doodled arrow.
 ## Runs on real time throughout, so it keeps moving while the game is slowed or stopped.
 
@@ -24,7 +24,7 @@ const PAPER := Color(0.97, 0.965, 0.95)
 
 var g: Node  # drift.gd
 var kind := "pause"  # pause, crash
-var info := {}  # crash: why, score, best, new_best, dist, combo, confetti
+var info := {}  # crash: why, score, best, new_best, dist, combo
 var phase := "slowing"  # slowing, frozen, resuming
 var t := 0.0
 var last_us := 0
@@ -45,7 +45,7 @@ func setup(game: Node, instant: bool, what := "pause", details := {}) -> void:
 	g = game
 	kind = what
 	info = details
-	if kind == "crash":
+	if kind != "pause":
 		note = Vector2(470, 520)
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -85,10 +85,10 @@ func _process(_delta: float) -> void:
 	t += dt
 	match phase:
 		"slowing":  # time, sound and colour all ease down together, and the camera leans in
-			var slow := CRASH_SLOW if kind == "crash" else SLOW
+			var slow := CRASH_SLOW if kind != "pause" else SLOW
 			var u := smoothstep(0.0, slow, t)
-			var low := 0.3 if kind == "crash" else 0.1
-			Engine.time_scale = lerpf(1.0, low, smoothstep(0.0, 0.35, t) if kind == "crash" else u)
+			var low := 0.3 if kind != "pause" else 0.1
+			Engine.time_scale = lerpf(1.0, low, smoothstep(0.0, 0.35, t) if kind != "pause" else u)
 			AudioServer.playback_speed_scale = lerpf(1.0, 0.4, u)
 			g.cam.zoom = base_zoom * lerpf(1.0, 1.08, u)
 			_set_grey(u)
@@ -96,11 +96,11 @@ func _process(_delta: float) -> void:
 				_freeze()
 		"frozen":
 			var holding := not fingers.is_empty() or Input.is_action_pressed("ui_left") or Input.is_action_pressed("ui_right")
-			if kind == "crash" and t < CRASH_WAIT:
+			if kind != "pause" and t < CRASH_WAIT:
 				holding = false  # a hand still down from the run doesn't restart it
 			held = minf(HOLD, held + dt) if holding else maxf(0.0, held - dt * 2.0)
 			if held >= HOLD:
-				if kind == "crash":
+				if kind != "pause":
 					phase = "done"
 					g.drive_again()  # the page turns to a fresh run
 				else:
@@ -197,6 +197,8 @@ func _draw_ink(n: Node2D) -> void:
 	words.clear()
 	if kind == "crash":
 		_draw_crash(n, tt)
+	elif kind == "race":
+		_draw_race(n, tt)
 	else:
 		_draw_pause(n, tt, fade)
 
@@ -261,14 +263,11 @@ func _draw_crash(n: Node2D, tt: float) -> void:
 	var ry := y0 + 250.0
 	if rv > 0.0:
 		_pencil(n, [Vector2(cx - 150.0, ry), Vector2(cx, ry + 2.0), Vector2(cx - 150.0 + 300.0 * rv, ry - 1.0)], 1.8, 0.5, 33)
-	var stats := [[_thousands(int(info.get("dist", 0))) + " m", "distance"], ["x%d" % int(info.get("combo", 1)), "best combo"], [_thousands(int(info.get("confetti", 0))), "confetti"]]
-	for k in 3:
-		var sx := cx + (k - 1) * note.x * 0.31
+	var stats := [[_thousands(int(info.get("dist", 0))) + " m", "distance"], ["x%d" % int(info.get("combo", 1)), "best combo"]]
+	for k in 2:
+		var sx := cx + (k - 0.5) * note.x * 0.4
 		_centred(n, font, String(stats[k][0]), sx, ry + 58.0, 38, rv, PENCIL)
-		if k == 2:  # confetti: its icon (the handful from the counter), not the word
-			n.draw_texture_rect(g._tex("handful"), Rect2(Vector2(sx - 15.0, ry + 64.0), Vector2(30, 30)), false, Color(1, 1, 1, rv))
-		else:
-			_centred(n, font, String(stats[k][1]), sx, ry + 86.0, 20, rv, grey)
+		_centred(n, font, String(stats[k][1]), sx, ry + 86.0, 20, rv, grey)
 	# hold to drive again: the one thing to do, underlined as you hold (after a moment)
 	var hy := y0 + 420.0
 	var hold_text := "hold to drive again"
@@ -288,6 +287,55 @@ func _draw_crash(n: Node2D, tt: float) -> void:
 		_pencil(n, [Vector2(mx + 11, my - 20), Vector2(mx + 1, my - 12), Vector2(mx + 11, my - 4)], 2.4, hv * 0.7, 42)
 		_word(n, font, "home", Vector2(mx + 40.0, my), 32, hv, 0.7)
 		words.append([Rect2(mx - 16, my - 44, mw + 72, 64), func(): g._home()])
+
+
+## A race, written up: how it ended and by how much, your time and your best lap, then going again, and the way out.
+func _draw_race(n: Node2D, tt: float) -> void:
+	var font: Font = g.ui_font()
+	var cx := note_at.x + note.x * 0.5
+	var y0 := note_at.y
+	var won: bool = info["won"]
+	var title: String = info["title"]
+	_centred(n, font, title, cx, y0 + 100.0, 72, smoothstep(0.1, 0.5, tt), PENCIL)
+	if won:  # ringed in red pen
+		var u := smoothstep(0.7, 1.1, tt)
+		var half := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 72).x * 0.5 + 40.0
+		var ring := PackedVector2Array()
+		for i in int(1 + 36 * u):
+			var a := -2.6 + TAU * 1.08 * i / 36.0
+			ring.append(Vector2(cx, y0 + 78.0) + Vector2(cos(a) * half, sin(a) * 58.0) * (1.0 + 0.04 * i / 36.0))
+		if ring.size() > 1:
+			n.draw_polyline(ring, RED, 3.0, true)
+	_centred(n, font, info["by"], cx, y0 + 188.0, 38, smoothstep(0.5, 0.85, tt), PENCIL)
+	var stats := [[info["time"], "your time"], [info["lap"], "your best lap"]]
+	for k in 2:
+		var sx := cx + (k - 0.5) * 220.0
+		var rv := smoothstep(0.8 + k * 0.15, 1.1 + k * 0.15, tt)
+		_centred(n, font, String(stats[k][0]), sx, y0 + 270.0, 40, rv, PENCIL)
+		_centred(n, font, String(stats[k][1]), sx, y0 + 300.0, 22, rv, Color(PENCIL, 0.6))
+	if info["prize"] != "":  # the car you have just won, side on, and whose it is now
+		var rv := smoothstep(1.0, 1.5, tt)
+		var car: Dictionary = g.CARS[info["prize"]]
+		var px := float(car["px"])
+		n.draw_texture_rect_region(load(car["sheet"]), Rect2(cx - 110.0, y0 - 130.0 - 12.0 * (1.0 - rv), 220.0, 220.0), Rect2(0.0, 0.0, px, px), Color(1, 1, 1, rv))
+		_centred(n, font, "The %s is yours now." % info["name"], cx, y0 + 364.0, 36, rv, RED)
+	var hy := y0 + 396.0 + (52.0 if info["prize"] != "" else 0.0)
+	if info["opens"] != "":
+		_centred(n, font, info["opens"], cx, hy - 32.0, 36, smoothstep(1.2, 1.6, tt), RED)
+		hy += 48.0
+	var hold_text: String = info["again"]
+	var hw := font.get_string_size(hold_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 44).x
+	_centred(n, font, hold_text, cx, hy, 44, smoothstep(1.1, 1.5, tt), PENCIL if tt >= CRASH_WAIT else Color(PENCIL, 0.5))
+	if held > 0.0:
+		var u := held / HOLD
+		_pencil(n, [Vector2(cx - hw * 0.5 - 2, hy + 10), Vector2(cx - hw * 0.5 + hw * u * 0.5, hy + 13), Vector2(cx - hw * 0.5 + hw * u, hy + 9)], 3.4, 1.0, 40)
+	var my := hy + 74.0
+	var hv := smoothstep(1.3, 1.7, tt)
+	if hv > 0.0:
+		var mw := font.get_string_size("home", HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x
+		_centred(n, font, "home", cx, my, 36, hv, Color(PENCIL, 0.8))
+		_pencil(n, [Vector2(cx - mw * 0.5, my + 8), Vector2(cx + mw * 0.5, my + 6)], 2.0, hv * 0.7, 41)
+		words.append([Rect2(cx - mw * 0.5 - 40.0, my - 50.0, mw + 80.0, 72.0), func(): g._home()])
 
 
 ## A word written centred on `cx` (baseline at y).

@@ -76,6 +76,10 @@ func _place() -> City:
 	return land
 
 
+func _lines() -> String:
+	return "winter"
+
+
 func _gold() -> float:
 	return 112.0
 

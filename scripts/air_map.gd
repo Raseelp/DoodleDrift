@@ -42,6 +42,10 @@ func _place() -> City:
 	return Air.new(self)
 
 
+func _lines() -> String:
+	return "airport"
+
+
 func _gold() -> float:
 	return 88.0
 

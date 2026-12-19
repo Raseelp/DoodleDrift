@@ -42,7 +42,6 @@ var drag_moved := 0.0
 var signing := false
 var handed := -1.0  # seconds since DRIVE filled: the game's engine has the car's voice now, this one fades
 var sig := 0.0  # 0..1 of the signature
-var bought_t := -1.0
 
 # the 3D
 var vp: SubViewport
@@ -73,7 +72,7 @@ var write_from := 0.0  # the details are written in from this moment, over write
 var write_len := 1.2
 var ppm_now := 100.0  # pixels per metre at the car, as last posed
 var swing_c := INF  # the camera's way round to the hero view, kept continuous
-var riser: AudioStreamPlayer  # held to buy: a tone rising as the ticket fills
+var riser: AudioStreamPlayer  # held to drive: a pencil signing as the ticket fills
 var puffs: Array = []  # the next car braking in: its tyre smoke, one puff each ({spr, on, p, v, age, life, s0})
 var own_fx: StudioFx  # what comes off a car that has an effect of its own, in place of the smoke
 var own_on := false
@@ -176,7 +175,6 @@ func open(car_id: String, parked: Dictionary) -> void:
 	sig = 0.0
 	signing = false
 	handed = -1.0
-	bought_t = -1.0
 	ready3d = false
 	sw_from = ""
 	sw_to = ""
@@ -713,39 +711,23 @@ func update(delta: float) -> void:
 	_siren_step()
 	if handed >= 0.0:
 		handed += delta
-	if signing:  # held: PURCHASE, or DRIVE for one that's yours
+	if signing:  # DRIVE, held
 		sig = minf(1.0, sig + delta / SIGN_S)
 		if sig >= 1.0:
 			signing = false
-			if gr.owns(id):
-				gr.drive_this(id)  # (the ticket stays filled as it closes)
-				g.carry_hold = true  # (still holding when it's back at the meet: it takes off straight away)
-				g.launch(id)  # (its engine blips and holds, ready to pull away: the game's engine from here)
-				handed = 0.0
-			elif gr.buy(id):
-				bought_t = 0.0
-				sig = 0.0  # (from here the stamp's own sequence clears the hatching)
-				g._play("cash", -9.0, 1.0, false)  # the stamp (garage), the till's ring, then the crowd
-				g.get_tree().create_timer(0.3).timeout.connect(func() -> void: g._play("cheer", -11.0))
-			else:
-				sig = 0.0
+			gr.drive_this(id)  # (the ticket stays filled as it closes)
+			g.carry_hold = true  # (still holding when it's back at the meet: it takes off straight away)
+			g.launch(id)  # (its engine blips and holds, ready to pull away: the game's engine from here)
+			handed = 0.0
 	elif sig > 0.0 and opening:
 		sig = maxf(0.0, sig - delta * 2.5)  # let go early: the pencil lifts and it's rubbed out
-	if bought_t >= 0.0:
-		bought_t += delta
-		var jolt := 0.0
-		if bought_t > 0.1 and bought_t < 0.35:
-			jolt = (1.0 - (bought_t - 0.1) / 0.25) * 9.0 * g.view.x / 720.0
-		var off := Vector2(sin(bought_t * 90.0), cos(bought_t * 77.0)) * jolt
-		for l in [back_layer, layer3d, front_layer]:
-			(l as CanvasLayer).offset = off
 	if ready3d:
 		_wink(delta)
 		_lights()
 		_adapt(delta)
 	var wrote := clampf((t - write_from) / write_len, 0.0, 1.0) if opening else 1.0
 	var key_f := [snappedf(p, 0.0001), snappedf(az_user, 0.0002), snappedf(wrote, 0.002), snappedf(sig, 0.002), signing, snappedf(sw_t, 0.002), id,
-		snappedf(bought_t, 0.002) if bought_t < 1.7 else bought_t >= 0.0, g.view, quality]
+		g.view, quality]
 	if key_f != last_front:
 		last_front = key_f
 		front.queue_redraw()
@@ -923,7 +905,7 @@ func _pose() -> void:
 	var seen: float = maxf(absf(length * sin(rel)) + absf(width * cos(rel)), length * 0.82)  # (nose-on, the near end looms: never closer than this)
 	var k: float = g.view.x / 720.0
 	var free_top: float = g._top() + 320.0 * k  # (under the name and the stats)
-	var free_bot: float = g.view.y - 250.0 * k - ROW_H * k  # (above the row of figures, the price and the line to sign)
+	var free_bot: float = g.view.y - 250.0 * k - ROW_H * k  # (above the row of figures, the ticket)
 	var tall: float = height + width * 0.25  # (what the camera sees of it top to bottom, from this low)
 	var ppm1: float = minf(g.view.x * 0.92 / maxf(seen, width), maxf(free_bot - free_top, 160.0 * k) * 0.62 / tall)
 	var ppm := exp(lerpf(log(ppm0), log(ppm1), e))  # pixels per metre at the car
@@ -1140,7 +1122,7 @@ var arrow_y := 0.0  # where the arrows sit, beside the car
 ## The next car (side 1) or the one before (-1), all five, the one you drive among them: this one drives
 ## off ahead, the next drives in from behind it and pulls up where it stood.
 func switch_car(side: int) -> void:
-	if not opening or p < 1.0 or sw_to != "" or signing or (bought_t >= 0.0 and bought_t < 1.6):
+	if not opening or p < 1.0 or sw_to != "" or signing:
 		sw_wait = 0  # (a waiting press is dropped, not made later by surprise)
 		return
 	var ids: Array = Vehicles.ORDER
@@ -1202,7 +1184,6 @@ func _switch_step(delta: float) -> void:
 		height = keep.y
 		width = keep.z
 		sig = 0.0
-		bought_t = -1.0
 		write_from = t + 0.1
 		write_len = 0.55
 		last_front = []
@@ -1504,8 +1485,6 @@ func _spot_now() -> Array:
 
 ## The two arrows, in white pencil either side of the car.
 func _arrows(n: Node2D, a: float) -> void:
-	if bought_t >= 0.0 and bought_t < 1.6:
-		return
 	var k: float = g.view.x / 720.0
 	for side in [-1, 1]:
 		var x: float = 36.0 * k if side < 0 else g.view.x - 36.0 * k
@@ -1528,22 +1507,14 @@ func press(at: Vector2) -> void:
 		gr.close()
 		return
 	if sw_to != "":
-		return  # (the ticket is the last car's until halfway: held now, it would buy or drive the next one)
+		return  # (the ticket is the last car's until halfway: held now, it would drive the next one)
 	if (hit.get("sig", Rect2()) as Rect2).has_point(at):
-		if gr.owns(id):
-			if bought_t >= 0.0 and bought_t < 1.6:
-				return  # (the stamp is still coming down)
-			if id != gr.current():
-				signing = true  # (held to drive, as it was held to buy, with the same rising tone: the engine
-				if Game.sound_on:  # itself is heard once it starts, as the hold fills)
-					riser.play()
-			return
-		if gr.coins() >= int(Vehicles.PRICES[id]):
-			signing = true
+		if not gr.owns(id):
+			Sfx.reject()
+		elif id != gr.current():
+			signing = true  # (the engine itself is heard once it starts, as the hold fills)
 			if Game.sound_on:
 				riser.play()
-		else:
-			Sfx.reject()
 		return
 	drag_from = at  # anywhere else: a swipe round the car
 	drag_last = at.x
@@ -1828,7 +1799,7 @@ func _writing(n: Node2D, a: float) -> void:
 				if absf(pct) >= 1.0:
 					_say(n, scr, txt, Vector2(b1 + 12 * k, yy + 19 * k), int(25 * k), col, a, 99)
 	_spec_row(n, a, smoothstep(0.25, 0.95, wrote), k)
-	_price(n, a, k)
+	_ticket(n, a, k)
 
 
 ## Pencil hatching across a bar, from x0 to x1 (one batch of strokes).
@@ -1865,7 +1836,7 @@ const ICONS := {
 }
 
 
-## The car's figures in a row of their own under it, between it and the price: a little pencil drawing
+## The car's figures in a row of their own under it, between it and the ticket: a little pencil drawing
 ## each (a piston, a kettlebell, a wheel, a stopwatch) with its figure under it. They draw themselves
 ## stroke by stroke as the car settles; nothing sits on the car, so they read the same from any angle.
 func _spec_row(n: Node2D, a: float, drawn: float, k: float) -> void:
@@ -1926,98 +1897,46 @@ func _spec_row(n: Node2D, a: float, drawn: float, k: float) -> void:
 			_say(n, scr, lab, Vector2(cx - lw * 0.5, top + 133 * k), int(24 * k), Color(CHALK, 0.7), ta, 99)
 
 
-## The buying: a ticket drawn in white pencil. The price on its stub, PURCHASE on the main part, a dashed
-## tear line between, half-round notches at its ends. Hold it and it hatches in from the left. Bought: a big
-## OWNED stamp slams down across the screen (the picture jolts, ink spatters), PURCHASE is scribbled out and
-## DRIVE is written in its place, and the stamp comes down onto the stub where the price was. From then on
-## the ticket stays like that: OWNED on the stub, DRIVE on the main part (tap it). For the car you already
-## drive, the ticket is greyed, a tick on the stub, IN USE.
-func _price(n: Node2D, a: float, k: float) -> void:
+## The ticket, drawn in white pencil: OWNED stamped on its stub, DRIVE on the main part, a dashed tear line
+## between, half-round notches at its ends. Hold it and it hatches in from the left. For the car you already
+## drive, the ticket is greyed, a tick on the stub, IN USE. For one you haven't won: greyed, a padlock on the stub, LOCKED, and
+## how it is won.
+func _ticket(n: Node2D, a: float, k: float) -> void:
 	var vs: Vector2 = g.view
-	var hand: Font = fonts["hand"]
-	var scr: Font = fonts["script"]
 	var hf: Font = Game.heading_font
-	var price := int(Vehicles.PRICES[id])
-	var owned: bool = gr.owns(id)
-	var in_use: bool = id == gr.current() and bought_t < 0.0
+	var in_use: bool = id == gr.current()
 	var tk := Rect2(30 * k, vs.y - 236 * k, vs.x - 60 * k, 126 * k)
 	hit["sig"] = tk.grow(10 * k)
-	var bt := bought_t
-	var fresh := bt >= 0.0  # bought just now: the sequence plays
-	var short: int = price - gr.coins() if not owned else 0
-	var dim := 0.45 if short > 0 or in_use else 1.0
+	var locked: bool = not gr.owns(id)
+	var dim := 0.45 if in_use or locked else 1.0
 	var cut := tk.position.x + tk.size.x * 0.3
 	var stub_c := Vector2((tk.position.x + cut) * 0.5, tk.get_center().y)
 	var mid := (cut + tk.end.x) * 0.5
-	# the ticket (the hold's hatching clears away after it's bought)
-	var fill := sig if not owned else maxf(sig, (1.0 - smoothstep(0.5, 1.1, bt)) if fresh else 0.0)
-	_ticket_part(n, tk, cut, true, Transform2D.IDENTITY, fill, a * dim, k)
-	_ticket_part(n, tk, cut, false, Transform2D.IDENTITY, fill, a * dim, k)
-	# the stub: the price (until the stamp lands on it), or a tick for the car you drive
-	var landed := smoothstep(1.15, 1.55, bt) if fresh else (1.0 if owned else 0.0)
+	_ticket_part(n, tk, cut, true, Transform2D.IDENTITY, sig, a * dim, k)
+	_ticket_part(n, tk, cut, false, Transform2D.IDENTITY, sig, a * dim, k)
 	if in_use:
 		sp._stroke(n, [stub_c + Vector2(-16, 2) * k, stub_c + Vector2(-4, 14) * k, stub_c + Vector2(18, -14) * k], 3.2 * k, Color(CHALK, a), 3796, 0.4)
-	elif landed < 1.0:
-		var pa := a * dim * (1.0 - landed)
-		var pt := Vehicles.thousands(price)
-		var pw := hand.get_string_size(pt, HORIZONTAL_ALIGNMENT_LEFT, -1, int(52 * k)).x
-		_say(n, hand, pt, Vector2(stub_c.x - pw * 0.5, tk.position.y + 62 * k), int(52 * k), CHALK, pa, 99)
-		icon(n, Vector2(stub_c.x, tk.position.y + 92 * k), 34 * k, pa)
-	# the main part: PURCHASE; once it's yours, DRIVE (just bought: PURCHASE scribbled out, DRIVE written in)
-	var word_a := a * dim
-	if in_use:
 		_spaced(n, hf, "IN USE", Vector2(mid, tk.position.y + 74 * k), int(34 * k), 7.0 * k, Color(CHALK, a * 0.6), 99)
-	elif owned and not fresh:
-		_spaced(n, hf, "DRIVE  >", Vector2(mid, tk.position.y + 64 * k), int(40 * k), 9.0 * k, Color(CHALK, a), 99)
-		_drive_sub(n, scr, mid, tk, k, a)
-	else:
-		var gone := smoothstep(0.55, 0.85, bt) if fresh else 0.0
-		if gone < 1.0:
-			_spaced(n, hf, "PURCHASE", Vector2(mid, tk.position.y + 64 * k), int(36 * k), 7.0 * k, Color(CHALK, word_a * (1.0 - gone)), 99)
-			if fresh and bt > 0.35:  # scribbled through, quickly, back and forth
-				var sc := smoothstep(0.35, 0.6, bt)
-				var pts := PackedVector2Array()
-				var steps := int(24 * sc)
-				for q in steps:
-					var u := float(q) / 23.0
-					pts.append(Vector2(mid - 120 * k + u * 240 * k, tk.position.y + 52 * k + (10 if q % 2 == 0 else -6) * k + sp._n(q, 3797) * 4 * k))
-				if pts.size() > 1:
-					n.draw_polyline(pts, Color(CHALK, 0.85 * a * (1.0 - gone)), 2.4 * k, true)
-			if not fresh:
-				var sub := ("%s more to go" % Vehicles.thousands(short)) if short > 0 else "hold to purchase"
-				var sw2 := scr.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, int(26 * k)).x
-				var extra := 34 * k if short > 0 else 0.0
-				var sx := mid - (sw2 + extra) * 0.5
-				_say(n, scr, sub, Vector2(sx, tk.position.y + 98 * k), int(26 * k), Color(CHALK, 0.72), a * (1.0 if short <= 0 else 0.8), 99)
-				if short > 0:
-					icon(n, Vector2(sx + sw2 + 20 * k, tk.position.y + 89 * k), 26 * k, a * dim)
-		if fresh and bt > 0.75:  # DRIVE, written in letter by letter
-			var letters := int(clampf((bt - 0.75) / 0.45, 0.0, 1.0) * 8.0)
-			_spaced(n, hf, "DRIVE  >", Vector2(mid, tk.position.y + 64 * k), int(40 * k), 9.0 * k, Color(CHALK, a), letters)
-			if bt > 1.25:
-				_drive_sub(n, scr, mid, tk, k, a * smoothstep(1.25, 1.6, bt))
-	# the stamp: big across the screen as it slams down, then down onto the stub
-	if fresh and bt < 1.6:
-		var hit_t := 0.1
-		var slam := smoothstep(0.0, hit_t, bt)
-		var big_at := Vector2(vs.x * 0.5, vs.y * 0.5)
-		var move := smoothstep(1.15, 1.55, bt)
-		var at := big_at.lerp(stub_c, move)
-		var scale: float = lerpf(2.4, 1.0, slam) * lerpf(1.0, 0.34, move)
-		_stamp(n, at, 3.0 * k * scale, lerpf(-0.22, -0.16, move), a * slam, bt >= hit_t, 4100, false)
-	elif owned and not in_use:
-		_stamp(n, stub_c, 3.0 * k * 0.34, -0.16, a * landed, true, 4100)
-	# what you have, under the ticket
-	if not owned or fresh:
-		var have: int = gr.coins() + (int(price * (1.0 - smoothstep(0.15, 0.85, bt))) if fresh else 0)
-		var y2 := tk.end.y + 36 * k
-		_say(n, scr, "you have", Vector2(tk.position.x + 6 * k, y2), int(26 * k), Color(CHALK, 0.7), a, 99)
-		var hw := scr.get_string_size("you have", HORIZONTAL_ALIGNMENT_LEFT, -1, int(26 * k)).x
-		icon(n, Vector2(tk.position.x + 6 * k + hw + 20 * k, y2 - 8 * k), 26 * k, a)
-		_say(n, hand, Vehicles.thousands(have), Vector2(tk.position.x + hw + 46 * k, y2), int(26 * k), Color(CHALK, 0.85), a, 99)
+		return
+	if locked:
+		var body := Rect2(stub_c + Vector2(-19, -5) * k, Vector2(38, 30) * k)
+		sp._stroke(n, [body.position, Vector2(body.end.x, body.position.y), body.end, Vector2(body.position.x, body.end.y), body.position], 3.0 * k, Color(CHALK, a * 0.8), 3797, 0.4)
+		var bow := []
+		for q in 9:
+			bow.append(stub_c + Vector2(0, -12) * k + Vector2(-cos(PI * q / 8.0) * 12.0, -sin(PI * q / 8.0) * 14.0) * k)
+		sp._stroke(n, [stub_c + Vector2(-12, -5) * k] + bow + [stub_c + Vector2(12, -5) * k], 3.0 * k, Color(CHALK, a * 0.8), 3798, 0.3)
+		n.draw_circle(stub_c + Vector2(0, 8) * k, 3.6 * k, Color(CHALK, a * 0.8))
+		_spaced(n, hf, "LOCKED", Vector2(mid, tk.position.y + 64 * k), int(36 * k), 7.0 * k, Color(CHALK, a * 0.6), 99)
+		var how := "beat it in %s to win it" % Vehicles.WON_IN[id] if Vehicles.WON_IN.has(id) else "its race is still to come"
+		var how_w: float = fonts["script"].get_string_size(how, HORIZONTAL_ALIGNMENT_LEFT, -1, int(28 * k)).x
+		_say(n, fonts["script"], how, Vector2(mid - how_w * 0.5, tk.position.y + 99 * k), int(28 * k), Color(CHALK, 0.9), a, 99)
+		return
+	_spaced(n, hf, "DRIVE  >", Vector2(mid, tk.position.y + 64 * k), int(40 * k), 9.0 * k, Color(CHALK, a), 99)
+	_drive_sub(n, fonts["script"], mid, tk, k, a)
+	_stamp(n, stub_c, 3.0 * k * 0.34, -0.16, a, true, 4100)
 
 
-## Under DRIVE, as under PURCHASE: how to use it.
+## Under DRIVE: how to use it.
 func _drive_sub(n: Node2D, scr: Font, mid: float, tk: Rect2, k: float, a: float) -> void:
 	var sub := "hold to drive"
 	var sw2 := scr.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, int(26 * k)).x
@@ -2039,7 +1958,7 @@ func _spaced(n: Node2D, f: Font, word: String, c: Vector2, size: int, spacing: f
 ## A rubber stamp's mark, OWNED, in white ink: a thick border and a thin one inside it, the letters spaced,
 ## the ink uneven (heavier along one edge, gaps where it didn't take, a faint second strike a hair off) and,
 ## once it has hit the page, a few spatters round it. `u` is a size: 1 = the stamp on the stub.
-func _stamp(n: Node2D, c: Vector2, u: float, ang: float, a: float, landed: bool, sd: int, still := true) -> void:
+func _stamp(n: Node2D, c: Vector2, u: float, ang: float, a: float, landed: bool, sd: int) -> void:
 	if a <= 0.0:
 		return
 	var hf: Font = Game.heading_font
@@ -2055,16 +1974,14 @@ func _stamp(n: Node2D, c: Vector2, u: float, ang: float, a: float, landed: bool,
 		var ih := half - Vector2(4, 4) * u
 		var inner := [Vector2(-ih.x, -ih.y), Vector2(ih.x, -ih.y), Vector2(ih.x, ih.y), Vector2(-ih.x, ih.y), Vector2(-ih.x, -ih.y)]
 		n.draw_polyline(PackedVector2Array(inner), Color(ink, sa * 0.8), 1.0 * u, true)
-		var fu: float = u if still else 3.0 * g.view.x / 720.0  # (the size the letters are made at)
-		n.draw_set_transform_matrix(xf * Transform2D(0.0, off) * Transform2D(0.0, Vector2.ONE * (u / fu), 0.0, Vector2.ZERO))
-		var size := int(22 * fu)
-		var spacing := 4.0 * fu
+		var size := int(22 * u)
+		var spacing := 4.0 * u
 		var ww := -spacing
 		for ch in "OWNED":
 			ww += hf.get_string_size(ch, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x + spacing
 		var x := -ww * 0.5
 		for ch in "OWNED":
-			n.draw_string(hf, Vector2(x, 8 * fu), ch, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(ink, sa))
+			n.draw_string(hf, Vector2(x, 8 * u), ch, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(ink, sa))
 			x += hf.get_string_size(ch, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x + spacing
 	n.draw_set_transform_matrix(xf)
 	# where the ink didn't take: little gaps of the dark page showing through, more towards one edge
@@ -2144,11 +2061,6 @@ func _ticket_part(n: Node2D, tk: Rect2, cut: float, is_stub: bool, xf: Transform
 			y += 12 * k
 		if dl.size() > 1:
 			n.draw_multiline(dl, Color(CHALK, 0.8 * a), 1.6 * k)
-
-
-## The confetti icon (the handful from the run's counter), centred on `at`, `size` across.
-func icon(n: Node2D, at: Vector2, size: float, a: float) -> void:
-	n.draw_texture_rect(g._tex("handful"), Rect2(at - Vector2(size, size) * 0.5, Vector2(size, size)), false, Color(1, 1, 1, a))
 
 
 const SKY := """

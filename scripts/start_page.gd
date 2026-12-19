@@ -68,7 +68,7 @@ var gone_t := 0.0  # how long since the run began
 var mode := "home"  # home (the pit), maps, modes, fly (the camera on its way between them), settings, look (a garage car's note), swap (cars changing places), exit, gone
 var menu: HomeMenu  # the maps and the ways to play them, further up the sheet (home_menu.gd)
 var settings_from := "home"  # where the settings go back to
-var garage: RefCounted  # the cars parked at the meet, to look at, buy and drive (garage.gd)
+var garage: RefCounted  # the cars parked at the meet, to look at and drive (garage.gd)
 var home_cam := Vector2(0, 70)
 var settings_cam := Vector2(370, 300)
 var panel_top := 0.0  # the "settings" heading, level with the gear
@@ -630,7 +630,6 @@ func leave() -> void:
 	mode = "gone"
 	me_lit = 0.0
 	_light_step(0.0)
-	_set_coins()
 	menu.gone()
 	panel.hide()
 	panel.queue_redraw()
@@ -982,7 +981,6 @@ func _panel_rect() -> Rect2:
 func _close() -> void:
 	Sfx.tap()
 	picking = false
-	_set_coins()  # (a typed amount is kept, and its box goes, however the settings are left)
 	if rebuild:
 		reopen_from_settings = true
 		g.home_requested.emit()
@@ -1000,7 +998,7 @@ func _use(h: Dictionary, wp: Vector2) -> void:
 				if key == "music":
 					g._radio()
 			else:
-				_set_dev(key, not bool(_cfg().get_value("dev", key, key != "own_all")))
+				_set_dev(key, not bool(_cfg().get_value("dev", key, not key in ["all_cars", "all_maps"])))
 		"cycle":
 			Sfx.tap()
 			if key == "jump":  # too many to step through: open the list
@@ -1010,11 +1008,10 @@ func _use(h: Dictionary, wp: Vector2) -> void:
 				return
 			var opts: Dictionary = _c(h["opts"])
 			var ids := opts.keys()
+			if key == "car":  # (only those that are yours)
+				ids = ids.filter(func(id: String) -> bool: return garage.owns(id))
 			var cur := ids.find(String(_cfg().get_value("dev", key, h["def"])))
 			_set_dev(key, ids[(cur + 1) % ids.size()])
-		"input":
-			Sfx.tap()
-			_type_coins()
 		"pick":
 			Sfx.tap()
 			_set_dev("jump", key)
@@ -1027,47 +1024,6 @@ func _use(h: Dictionary, wp: Vector2) -> void:
 		"pick_back":
 			Sfx.tap()
 			picking = false
-	panel.queue_redraw()
-
-
-## Dev: the confetti you have, typed in (the phone's number pad comes up); saved when you press done or
-## tap away.
-var coin_edit: LineEdit
-
-
-func _type_coins() -> void:
-	if coin_edit != null and is_instance_valid(coin_edit):
-		return
-	coin_edit = LineEdit.new()
-	coin_edit.text = str(int(_cfg().get_value("total", "coins", 0)))
-	coin_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
-	coin_edit.select_all_on_focus = true
-	coin_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	coin_edit.placeholder_text = "0"
-	coin_edit.add_theme_font_size_override("font_size", 44)
-	coin_edit.size = Vector2(g.view.x * 0.6, 84)
-	coin_edit.position = Vector2(g.view.x * 0.2, g._top() + 120.0)
-	g.ui.add_child(coin_edit)
-	coin_edit.grab_focus()
-	coin_edit.text_submitted.connect(func(_t): _set_coins())
-	coin_edit.focus_exited.connect(_set_coins)
-
-
-func _set_coins() -> void:
-	if coin_edit == null or not is_instance_valid(coin_edit):
-		return
-	var digits := ""
-	for ch in coin_edit.text:
-		if ch >= "0" and ch <= "9":
-			digits += ch
-	var e := coin_edit
-	coin_edit = null
-	e.queue_free()
-	if digits == "":
-		return
-	var cfg := _cfg()
-	cfg.set_value("total", "coins", clampi(int(digits.left(9)), 0, 999999999))
-	cfg.save(_c("SAVE"))
 	panel.queue_redraw()
 
 
@@ -1096,8 +1052,12 @@ func _set_dev(key: String, value: Variant, art_now := true) -> void:
 		g.apply_dev(key, value)
 	if key == "car" and art_now:
 		_redraw_stats()  # the stats belong to the car
-	if (key == "car" or key == "own_all") and garage:
+	if key == "car" and garage:
 		garage.refresh()
+	if key == "all_cars" and not garage.owns(garage.current()):  # (locked again: back to the first car)
+		_set_dev("car", Vehicles.STARTER)
+	if key == "all_maps":
+		menu.fresh()
 
 
 ## One of drift.gd's constants (read through its script, not the node).
@@ -2096,12 +2056,13 @@ func _panel(n: Node2D) -> void:
 		["toggle", "music", "music", _game_on("music")],
 		["toggle", "vibration", "vibration", _game_on("vibration")],
 		["cycle", "car", "car", "CARS", Vehicles.STARTER],
-		["toggle", "own all cars", "own_all", bool(cfg.get_value("dev", "own_all", false))],
-		["input", "tap to type", "coins"],
+		["toggle", "unlock all cars", "all_cars", bool(cfg.get_value("dev", "all_cars", false))],
+		["toggle", "open all maps and races", "all_maps", bool(cfg.get_value("dev", "all_maps", false))],
 		["cycle", "paper", "paper", "PAPERS", "white"],
 		["cycle", "music track", "music", "MUSIC_CHOICES", "shuffle"],
 		["cycle", "depth (camera height)", "depth", "DEPTHS", "normal"],
 		["cycle", "graphics", "graphics", "GRAPHICS", "high"],
+		["cycle", "watch a rival drive the city", "watch", "WATCH", "off"],
 		["cycle", "jump to (applies when you close)", "jump", "JUMPS", "off"],
 	]
 	for i in rows.size():
@@ -2122,15 +2083,6 @@ func _panel(n: Node2D) -> void:
 				_write_left(n, font, String(cur["name"]), Vector2(x0 + 6.0, y + 6.0), 23, -0.01, sd + 1)
 				var ax := Vector2(x1 - 6.0, y - 4.0)
 				_stroke(n, [ax + Vector2(-8, -9), ax, ax + Vector2(-8, 9)], 2.2, PENCIL, sd + 2)
-				rect = Rect2(x0 - 10.0, y - 44.0, x1 - x0 + 20.0, ROW + 6.0)
-				y += 10.0
-			"input":
-				_write_left(n, font, r[1], Vector2(x0, y - 22.0), 18, 0.0, sd)
-				n.draw_texture_rect(g._tex("handful"), Rect2(Vector2(x0 + 2.0, y - 16.0), Vector2(26, 26)), false)  # (the confetti icon)
-				_write_left(n, font, "%d" % int(cfg.get_value("total", "coins", 0)), Vector2(x0 + 34.0, y + 6.0), 23, -0.01, sd + 1)
-				var bx := Rect2(x1 - 34.0, y - 16.0, 28.0, 22.0)  # a little pencilled box: you write in it
-				_stroke(n, [bx.position, Vector2(bx.end.x, bx.position.y), bx.end, Vector2(bx.position.x, bx.end.y), bx.position + Vector2(1, -1)], 1.6, PENCIL, sd + 2)
-				_stroke(n, [bx.position + Vector2(6, 15), bx.position + Vector2(22, 5)], 1.4, PENCIL, sd + 3)
 				rect = Rect2(x0 - 10.0, y - 44.0, x1 - x0 + 20.0, ROW + 6.0)
 				y += 10.0
 		hits.append({"rect": rect, "kind": r[0], "key": r[2], "opts": r[3] if r[0] == "cycle" else "", "def": r[4] if r[0] == "cycle" else ""})

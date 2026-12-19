@@ -6,6 +6,7 @@ extends RefCounted
 
 const DrawNode = preload("res://scripts/draw_node.gd")
 const Brush = preload("res://scripts/brush.gd")
+const Ladder = preload("res://scripts/ladder.gd")
 const SHEET := Color(0.45, 0.45, 0.5, 0.95)  # the smaller writing
 const RED := Color(0.76, 0.2, 0.17, 0.95)
 const FLY := 1.35  # seconds from one part to the next
@@ -19,12 +20,12 @@ const CHOSEN := 0.42  # seconds the red ring is drawn for before the camera leav
 ## The maps to choose from. Each says in a line or two how it came to be drawn as far as it is, and shows what with
 ## ("kit": tools/map_kit_art.py, map_kit_road.py).
 const MAPS := [
-	{"id": "city", "name": "The city", "short": "city", "sub": "match day, one lap", "pic": preload("res://art/menu/city.png"), "modes": ["city"],
+	{"id": "city", "name": "The city", "short": "city", "sub": "match day, one lap", "pic": preload("res://art/menu/city.png"), "modes": ["city", "city_duel", "city_knockout"],
 		"story": ["I coloured the houses first, and then the road.", "After that I ran out of paint."], "kit": preload("res://art/menu/kit_city.png")},
-	{"id": "mall", "name": "The parking lot", "short": "parking lot", "sub": "mall day, one lap", "pic": preload("res://art/menu/mall.png"), "modes": ["mall"],
-		"story": ["I got a new box of paints for my birthday.", "I used all of it here."], "kit": preload("res://art/menu/kit_mall.png")},
-	{"id": "airport", "name": "The airport", "short": "airport", "sub": "flight day, one lap", "pic": preload("res://art/menu/airport.png"), "modes": ["airport"],
+	{"id": "airport", "name": "The airport", "short": "airport", "sub": "flight day, one lap", "pic": preload("res://art/menu/airport.png"), "modes": ["airport", "airport_duel", "airport_knockout"],
 		"story": ["I drew this while I waited for my plane.", "I had a blue pen, a red one and a yellow marker."], "kit": preload("res://art/menu/kit_airport.png")},
+	{"id": "mall", "name": "The parking lot", "short": "parking lot", "sub": "mall day, one lap", "pic": preload("res://art/menu/mall.png"), "modes": ["mall", "mall_duel", "mall_knockout"],
+		"story": ["I got a new box of paints for my birthday.", "I used all of it here."], "kit": preload("res://art/menu/kit_mall.png")},
 	{"id": "winter", "name": "The last week of winter", "short": "winter", "sub": "thaw day, one lap", "pic": preload("res://art/menu/winter.png"), "modes": ["winter"],
 		"story": ["I started this in the snow.", "By the time I finished, most of it was gone."], "kit": preload("res://art/menu/kit_winter.png")},
 	{"id": "open_road", "name": "The open road", "short": "open road", "sub": "the endless run", "pic": preload("res://art/menu/open_road.png"), "modes": ["endless"],
@@ -32,14 +33,21 @@ const MAPS := [
 ]
 const MODES := {
 	"city": {"name": "City lap", "lines": ["Once round the whole city,", "against the clock and your ghost."]},
+	"city_duel": {"name": "Duel", "lines": ["Two laps against the Doro.", "The first over the line wins."], "wins": "pickup"},
+	"city_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
 	"mall": {"name": "Time attack", "lines": ["Once round the whole parking lot,", "with other cars driving about."]},
+	"mall_duel": {"name": "Duel", "lines": ["Two laps against the Kaze S2.", "The first over the line wins."], "wins": "s14"},
+	"mall_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
 	"airport": {"name": "Airport lap", "lines": ["Once round the whole airport,", "while the planes come in to land."]},
+	"airport_duel": {"name": "Duel", "lines": ["Two laps against the Inazuma.", "The first over the line wins."], "wins": "evo"},
+	"airport_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
 	"winter": {"name": "Village lap", "lines": ["Once round the whole village.", "The snow and the ice are slippery."]},
 	"endless": {"name": "Endless run", "lines": ["Drift as far as you can.", "The road never ends."]},
 }
 
 static var map_i := 0  # what was chosen last, kept between visits to this page
 static var mode_i := 0
+static var last_map := 0  # the last one gone into (the one in the middle may be locked)
 static var seen := false  # the game has been opened: later visits start in the pit
 
 var sp: Node  # start_page.gd
@@ -78,6 +86,8 @@ var slide_from := 0.0
 var down := Vector2.INF
 var moved := 0.0
 var pace := 0.0  # how fast the finger slides the maps
+var shake := 0.0  # seconds left of a lock rattling, after a tap on what isn't open
+var shaken := 0  # which way to play it is on
 
 
 func _init(page: Node) -> void:
@@ -102,6 +112,26 @@ func map_id() -> String:
 
 func mode_id() -> String:
 	return MAPS[map_i]["modes"][mode_i]
+
+
+func _open(id: String) -> bool:
+	return Ladder.is_open(sp._cfg(), id)
+
+
+## Nothing locked is ever what a hold in the pit would start: back to the map last gone into, and its first way to play.
+func _only_open() -> void:
+	if not _open(map_id()):
+		_pick_map(last_map if _open(MAPS[last_map]["id"]) else 0)
+	if not _open(mode_id()):
+		mode_i = 0
+		ring_mode.queue_redraw()
+		label.queue_redraw()
+
+
+## Something may have opened, or been locked again (the dev switch).
+func fresh() -> void:
+	for n: Node2D in [ring_map, modes_node, ring_mode] + cards:
+		n.queue_redraw()
 
 
 func setup() -> void:
@@ -129,6 +159,8 @@ func setup() -> void:
 	whole = sp._layer(_draw_whole)  # (last: over everything on the sheet)
 	whole.z_index = 3
 	whole.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	_only_open()
+	slide = map_i
 	whole.modulate.a = 0.0  # (not seen, but drawn once now: its big letters took a slow frame the first time)
 	_see()
 
@@ -168,6 +200,8 @@ func gone() -> void:
 # ---------------------------------------------------------------- moving
 
 func go(to: String) -> void:
+	if to in ["modes", "home", "all"]:
+		_only_open()
 	var pos: Vector2 = sp.settings_cam if to == "settings" else (sp.pit_cam if to == "home" else at[to])
 	var now: Vector2 = sp.unframe * (g.page_at as Vector2)
 	var z: float = sp._settings_zoom() if to == "settings" else (all_zoom if to == "all" else (sp.pit_zoom if to == "home" else sp.home_zoom))
@@ -209,6 +243,9 @@ func update(delta: float) -> void:
 		if ring[k] < 1.0:
 			ring[k] = minf(1.0, float(ring[k]) + delta / CHOSEN)
 			(ring_map if k == "map" else ring_mode).queue_redraw()
+	if shake > 0.0:
+		shake = maxf(0.0, shake - delta)
+		(cards[map_i] if sp.mode == "maps" else modes_node).queue_redraw()
 	if down == Vector2.INF and absf(slide - map_i) > 0.0005:
 		slide = lerpf(slide, map_i, 1.0 - exp(-delta * 11.0))
 		_lay_cards()
@@ -392,6 +429,10 @@ func _tap(p: Vector2) -> void:
 			if absf(p.x - _card_x(i)) < PIC * 0.55 * _fit() and absf(p.y - _card_y()) < PIC * 0.82 * _fit():
 				Sfx.tap()
 				_pick_map(i)
+				if not _open(map_id()):
+					shake = 0.4
+					return
+				last_map = i
 				ring["map"] = 0.0
 				_leave("modes")
 				return
@@ -403,6 +444,10 @@ func _tap(p: Vector2) -> void:
 		for i in ids.size():
 			if _mode_rect(i).has_point(p):
 				Sfx.tap()
+				if not _open(ids[i]):
+					shake = 0.4
+					shaken = i
+					return
 				mode_i = i
 				ring["mode"] = 0.0
 				label.queue_redraw()
@@ -498,7 +543,7 @@ func _best_of(id: String) -> String:
 	var cfg: ConfigFile = sp._cfg()
 	match id:
 		"city", "mall", "airport", "winter":
-			var kept: String = {"city": "map_city_lap2", "mall": "map_mall2", "airport": "map_airport4", "winter": "map_winter2"}[id]
+			var kept: String = Ladder.KEPT[id]
 			var won := int(cfg.get_value(kept, "medal_run", 0))
 			var best := float(cfg.get_value(kept, "run_%s" % String(cfg.get_value("dev", "car", "datsun")), 0.0))
 			var said := PackedStringArray()
@@ -507,6 +552,8 @@ func _best_of(id: String) -> String:
 			if best > 0.0:
 				said.append("best %d:%05.2f in this car" % [int(best / 60.0), fmod(best, 60.0)])
 			return ", ".join(said)
+		"city_knockout", "airport_knockout", "mall_knockout":
+			return ["", "won", "came 2nd"][int(cfg.get_value("knockout", id.get_slice("_", 0), 0))]
 		"open_road", "endless":
 			var s := int(cfg.get_value("best", "score", 0))
 			return "best %d" % s if s > 0 else ""
@@ -567,9 +614,16 @@ func _draw_note(n: Node2D, i: int) -> void:
 
 func _draw_card(n: Node2D, i: int) -> void:
 	var m: Dictionary = MAPS[i]
-	n.draw_texture_rect(m["pic"], Rect2(-Vector2.ONE * PIC * 0.6, Vector2.ONE * PIC * 1.2), false)
+	var open := _open(m["id"])
+	n.draw_texture_rect(m["pic"], Rect2(-Vector2.ONE * PIC * 0.6, Vector2.ONE * PIC * 1.2), false, Color(1, 1, 1, 1.0 if open else 0.3))
 	var y := PIC * 0.5 + 42.0
 	sp._write(n, _font(), m["name"], Vector2(0, y), 46 if m["name"].length() < 20 else 36, -0.015, 920 + i * 5)
+	if not open:
+		_lock(n, Vector2(_rattle() if i == map_i else 0.0, -20.0), 2.1)
+		var wants := Ladder.wants(sp._cfg(), m["id"])
+		_words(n, wants[0], Vector2(0, y + 42.0), 27, SHEET, true)
+		_words(n, wants[2] if wants[2] != "" else wants[1], Vector2(0, y + 80.0), 27, RED if wants[2] != "" else SHEET, true)
+		return
 	_words(n, m["sub"], Vector2(0, y + 42.0), 27, SHEET, true)
 	var best := _best_of(m["id"])
 	if best != "":
@@ -587,7 +641,32 @@ func _ring(n: Node2D, c: Vector2, rx: float, ry: float, upto: float) -> void:
 		Brush.line(n, pts, 5.0, RED)
 
 
+func _rattle() -> float:
+	return sin(shake * 50.0) * 14.0 * shake / 0.4
+
+
+## A padlock, shut.
+func _lock(n: Node2D, c: Vector2, k: float) -> void:
+	var bow := PackedVector2Array([c + Vector2(-17, 24) * k, c + Vector2(-17, 0) * k])  # (its ends, where the brush thins, go in behind the body)
+	for i in 15:
+		bow.append(c + (Vector2(0, -19) + Vector2.from_angle(PI + PI * i / 14.0) * 17.0) * k)
+	bow.append(c + Vector2(17, 0) * k)
+	bow.append(c + Vector2(17, 24) * k)
+	Brush.line(n, bow, 7.0 * k, sp.PENCIL)
+	var body := PackedVector2Array()
+	for q: Vector2 in [Vector2(-27, 1), Vector2(-25, -2), Vector2(25, -3), Vector2(28, 0), Vector2(27, 37), Vector2(24, 40), Vector2(-24, 41), Vector2(-27, 38)]:
+		body.append(c + q * k)
+	n.draw_colored_polygon(body, Color(0.98, 0.975, 0.955))
+	Brush.wash(n, body, Color(0.95, 0.78, 0.36, 0.75))
+	body.append_array([body[0], body[1]])
+	Brush.line(n, body, 4.0 * k, sp.PENCIL)
+	n.draw_circle(c + Vector2(0, 14) * k, 4.6 * k, sp.PENCIL, true, -1.0, true)
+	Brush.line(n, PackedVector2Array([c + Vector2(0, 14) * k, c + Vector2(0, 21) * k, c + Vector2(0, 28) * k]), 4.6 * k, sp.PENCIL)
+
+
 func _draw_ring_map(n: Node2D) -> void:
+	if not _open(map_id()):
+		return
 	_ring(n, Vector2(0, 58.0), PIC * 0.63, PIC * 0.79, ring["map"])
 
 
@@ -606,12 +685,22 @@ func _draw_modes(n: Node2D) -> void:
 	for i in ids.size():
 		var r := _mode_rect(i)
 		var d: Dictionary = MODES[ids[i]]
-		_icon(n, ids[i], Vector2(r.position.x + 82.0, r.get_center().y - 8.0))
+		var spot := Vector2(r.position.x + 82.0, r.get_center().y - 8.0)
+		var wants: Array = [] if _open(ids[i]) else Ladder.wants(sp._cfg(), ids[i])
+		if wants.is_empty():
+			_icon(n, ids[i], spot)
+		else:
+			_lock(n, spot + Vector2(_rattle() if i == shaken else 0.0, -4.0), 1.25)
 		var tx := r.position.x + 172.0
 		sp._write_left(n, _font(), d["name"], Vector2(tx, r.position.y + 70.0), 50, -0.01, 950 + i * 6)
-		for k in (d["lines"] as Array).size():
-			_words(n, d["lines"][k], Vector2(tx, r.position.y + 112.0 + k * 32.0), 26, SHEET)
-		var best := _best_of(ids[i])
+		var lines: Array = d["lines"]
+		if d.has("wins") and not sp.garage.Vehicles.won(sp._cfg(), d["wins"]):
+			lines = [lines[0], "Win, and the %s is yours." % g.CARS[d["wins"]]["name"]]
+		if not wants.is_empty():
+			lines = wants.slice(0, 2)
+		for k in lines.size():
+			_words(n, lines[k], Vector2(tx, r.position.y + 112.0 + k * 32.0), 26, SHEET)
+		var best: String = _best_of(ids[i]) if wants.is_empty() else wants[2]
 		if best != "":
 			_words(n, best, Vector2(tx, r.position.y + 186.0), 26, RED)
 		if i < ids.size() - 1:
@@ -701,6 +790,41 @@ func _icon(n: Node2D, id: String, c: Vector2) -> void:
 			Brush.wash(n, road, Color(0.5, 0.52, 0.58, 0.45))
 			Brush.line(n, rims[0], 3.6, sp.PENCIL)
 			Brush.line(n, rims[1], 3.6, sp.PENCIL)
+		"city_duel", "airport_duel", "mall_duel":  # two cars sliding round one another, each on its own black marks
+			for s: float in [1.0, -1.0]:
+				for e: float in [38.0, 49.0]:
+					var mark := PackedVector2Array()
+					for k in 17:
+						var a := lerpf(2.75, 0.75, k / 16.0)
+						mark.append(c + (Vector2(cos(a), sin(a)) * e + Vector2(0, 4)) * s)
+					Brush.line(n, mark, 4.2, Color(sp.PENCIL, 0.55))
+				var f := Vector2.from_angle(-0.3) * s  # (its nose turned in from the way it goes)
+				var r := f.orthogonal()
+				var at_ := c + (Vector2(cos(0.5), sin(0.5)) * 44.0 + Vector2(0, 2)) * s
+				var shell := PackedVector2Array()
+				for q: Vector2 in [Vector2(-25, -9), Vector2(-22, -12), Vector2(16, -12), Vector2(25, -8), Vector2(26, 0), Vector2(25, 8), Vector2(16, 12), Vector2(-22, 12), Vector2(-25, 9)]:
+					shell.append(at_ + f * q.x + r * q.y)
+				n.draw_colored_polygon(shell, SHEET.lerp(Color(0.97, 0.965, 0.95, 1.0), 0.96))
+				Brush.wash(n, shell, Color(0.84, 0.3, 0.26, 0.7) if s > 0.0 else Color(0.36, 0.52, 0.86, 0.7))
+				shell.append_array([shell[0], shell[1]])
+				Brush.line(n, shell, 3.6, sp.PENCIL)
+				var glass := PackedVector2Array()
+				for q: Vector2 in [Vector2(9, -9), Vector2(2, -8), Vector2(2, 8), Vector2(9, 9), Vector2(9, -9)]:
+					glass.append(at_ + f * q.x + r * q.y)
+				Brush.line(n, glass, 2.8, sp.PENCIL)
+				Brush.strokes(n, PackedVector2Array([at_ - f * 13.0 - r * 8.0, at_ - f * 13.0 + r * 8.0]), 2.8, sp.PENCIL)
+		"city_knockout", "airport_knockout", "mall_knockout":  # a row of five, the last one crossed out
+			for k in 5:
+				var x := c.x - 52.0 + k * 26.0
+				var y := c.y + 22.0 - k * 11.0
+				var shell := PackedVector2Array()
+				for q: Vector2 in [Vector2(-9, 20), Vector2(-10, -14), Vector2(-6, -21), Vector2(6, -21), Vector2(10, -14), Vector2(9, 20)]:
+					shell.append(Vector2(x, y) + q)
+				Brush.wash(n, shell, [Color(0.5, 0.5, 0.5, 0.35), Color(0.95, 0.78, 0.36, 0.7), Color(0.36, 0.62, 0.5, 0.65), Color(0.36, 0.52, 0.86, 0.7), Color(0.84, 0.3, 0.26, 0.7)][k])
+				shell.append_array([shell[0], shell[1]])
+				Brush.line(n, shell, 3.4, sp.PENCIL)
+				Brush.strokes(n, PackedVector2Array([Vector2(x - 7, y - 8), Vector2(x + 7, y - 8), Vector2(x - 6, y + 12), Vector2(x + 6, y + 12)]), 2.6, sp.PENCIL)
+			Brush.strokes(n, PackedVector2Array([c + Vector2(-70, -4), c + Vector2(-34, 48), c + Vector2(-34, -3), c + Vector2(-70, 49)]), 5.0, RED)
 		"endless":  # a road winding away
 			var l := PackedVector2Array()
 			var r := PackedVector2Array()

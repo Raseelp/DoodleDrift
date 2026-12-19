@@ -16,7 +16,7 @@ const MEDALS := {
 	"run": {"datsun": 98.5, "pickup": 95.0, "evo": 84.2, "s14": 75.3, "r34": 73.0, "mustang": 69.4, "buggy": 70.5, "polestar": 73.6, "shelby": 62.3},
 }
 const MEDAL_NAMES := ["", "bronze", "silver", "gold"]
-const MEDAL_PAY := [0, 50, 100, 200]  # confetti, the first time each is won
+const Ladder = preload("res://scripts/ladder.gd")
 const READY := 0.6  # a retry pulls away by itself after this long
 const FADE := 0.22
 const REC := 0.1
@@ -233,27 +233,21 @@ func _finish(kind: String) -> void:
 	fanfare = "medal" if medal > had else ("best" if last_best > 0.0 and final_t < last_best else "")
 	fanfare_t = clock + 0.75  # (after the bell and the stamp)
 	fanfare_gold = medal == 3
+	var before := Ladder.opened(cfg)
+	var mine := "medal_%s_%s" % [kind, car_id]
+	if medal > int(cfg.get_value("map_" + save_as, mine, 0)):
+		cfg.set_value("map_" + save_as, mine, medal)
 	if medal > had:
 		cfg.set_value("map_" + save_as, "medal_" + kind, medal)
-		var pay := 0
-		for k in range(had + 1, medal + 1):
-			pay += MEDAL_PAY[k]
-		_pay(pay)
 	cfg.save(SAVE)
 	var next := "" if medal == 3 else "%.2f s from %s" % [final_t - float(tg[2 - medal]), MEDAL_NAMES[medal + 1]]
-	res = {"t": final_t, "last": last_best, "medal": medal, "from": next}
+	res = {"t": final_t, "last": last_best, "medal": medal, "from": next, "news": Ladder.news(cfg, before)}
 	lap_done = clock
 	if last_best > 0.0 and final_t < last_best:
 		_celebrate()
 	_play("finish", -4.0, 1.0, false)
 	_play("stamp", -2.0, 0.9)
 	Game.vibrate(25)
-
-
-func _pay(n: int) -> void:
-	coins_got += n  # (banked with the rest, drift.gd _bank_coins)
-	pop_t = clock
-	_play("coin", -3.0, 1.1)
 
 
 func _draw_ghost(n: Node2D) -> void:
@@ -282,6 +276,11 @@ func pause_start_over() -> void:
 	overlay = null
 	touches.clear()
 	_reset()
+
+
+## (after a duel: the same as starting over)
+func drive_again() -> void:
+	pause_start_over()
 
 
 func _back() -> void:
@@ -315,12 +314,16 @@ func _draw_hud(n: Node2D) -> void:
 ## The last run's time, its medal, and how it compares. A new best: circled in red pen, on a patch of paper, and the paper
 ## from the poppers over it all (_celebrate).
 func _draw_result(n: Node2D, h: float) -> void:
-	if clock - lap_done < 4.0:
-		var a := 1.0 - smoothstep(3.5, 4.0, clock - lap_done)
+	var stay := 6.0 if res.get("news", "") != "" else 4.0
+	if clock - lap_done < stay:
+		var a := 1.0 - smoothstep(stay - 0.5, stay, clock - lap_done)
 		var lb_: float = res["last"]
 		var best_ := lb_ > 0.0 and float(res["t"]) < lb_
-		if best_:
+		if res["news"] != "":
+			_patch(n, Vector2(view.x * 0.5, h + 70.0), Vector2(290.0, 190.0), a)
+		elif best_:
 			_patch(n, Vector2(view.x * 0.5, h + 40.0), Vector2(250.0, 150.0), a)
+		if best_:
 			_ring(n, Vector2(view.x * 0.5, h - 30.0), Vector2(170.0, 62.0), clampf((clock - lap_done) / 0.4, 0.0, 1.0), a)
 		_mid(n, clock_text(res["t"]), h, 84, Color(PEN, a))
 		var yy := h + 50.0
@@ -334,8 +337,11 @@ func _draw_result(n: Node2D, h: float) -> void:
 		if best_:
 			_mid(n, "new best!", yy + 4.0, 44, Color(RED_INK, a))
 			_mid(n, "%.2f s quicker" % (lb - float(res["t"])), yy + 48.0, 32, Color(PEN, a))
+			yy += 48.0
 		elif lb > 0.0:
 			_mid(n, "%.2f s from your best" % absf(float(res["t"]) - lb), yy, 28, Color(PEN, 0.75 * a))
+		if res["news"] != "":
+			_mid(n, res["news"], yy + 50.0, 40, Color(RED_INK, a))
 	_draw_paper(n)
 
 

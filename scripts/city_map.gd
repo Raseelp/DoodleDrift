@@ -4,7 +4,11 @@ extends "res://scripts/timed_map.gd"
 ## between the camera and the car: it is seen through round the car, as an overpass is.
 
 const City = preload("res://scripts/city_land.gd")
+const Rival = preload("res://scripts/rival.gd")
+const Race = preload("res://scripts/race.gd")
 const GOLD := 81.0  # the Inazuma's, s (a first guess: a test driver takes 75)
+## The two slowest cars can't come near the Inazuma's gold: theirs is as far from the quickest lap there is (tools/racing_line.gd) as its own.
+const SLOWER := {"datsun": 1.24, "pickup": 1.24}
 const SEE := """
 uniform vec2 car_at;
 uniform float open = 0.0;  // how far the hole round the car is open
@@ -27,6 +31,10 @@ var back := 0.0  # and for how long it has been there
 var cut_n := 0  # the last penalty,
 var cut_at := -9.0  # and when it was given
 var cleared := false
+var rival: Rival  # another car on the lap
+var watching := false  # only looking on as it drives: the camera goes with it, and your own car isn't there
+var seen_lap := [0, 0.0, 0.0]  # watching: its laps so far, when this one began, the last one's time
+var race: Race  # this is a race (a duel, or an elimination), not a lap against the clock
 var shown := 0.0  # how far round the writing says: it fills up after a cut
 
 
@@ -60,6 +68,7 @@ func _hint() -> String:
 func _ready() -> void:
 	super._ready()
 	save_as = "city_lap2"  # (each new route keeps its own times and ghost)
+	var racing := event.get_slice("_", 1)  # (the menu's names: city_duel, city_knockout)
 	event = "run"
 	roams = true
 	depth.strength = 1.0
@@ -119,6 +128,13 @@ func _ready() -> void:
 	world.add_child(arrow)
 	mark_group = 6
 	lap_long = 6000.0
+	if racing in ["duel", "knockout"]:
+		race = Race.new()
+		var out := racing == "knockout"
+		if not race.setup(self, _lines(), Race.field(Vehicles.ORDER, car_id, _lines()) if out else [_rival()], out):
+			race = null
+	else:
+		_watch(String(cfg.get_value("dev", "watch", "off")))
 	_reset()
 
 
@@ -220,10 +236,103 @@ func _reset() -> void:
 	point = Vector2.ZERO
 	shown = 0.0
 	cut_at = -9.0
+	if watching:
+		rival.start(pos, heading)
+		seen_lap = [0, clock, 0.0]
+	elif race != null:
+		race.reset()
 	_found()
 	for p: Dictionary in roadside.put_back():  # (whatever was knocked over stands again)
 		p.erase("down")
 		crowd.people.append(p)
+
+
+## Dev: a rival driving this map's lap by itself, to look at (the settings: "watch a rival").
+func _watch(id: String) -> void:
+	if not CARS.has(id):
+		return
+	var r := Rival.new()
+	if not r.setup(self, _lines(), id):
+		r.free()
+		return
+	rival = r
+	watching = true
+	car_fade = 0.0
+
+
+func _go() -> void:
+	if race != null and not race.may_go():  # (3, 2, 1 first)
+		return
+	super._go()
+	seen_lap[1] = clock
+	if race != null:
+		race.off()
+
+
+## The app left during 3, 2, 1: the race waits for a hold again, it doesn't go off without you.
+func _notification(what: int) -> void:
+	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED] and race != null and race.phase == "count":
+		race.phase = "wait"
+		first = true
+		touches.clear()
+
+
+## Who the duel on this map is against.
+func _rival() -> String:
+	return Race.Ladder.PRIZE[_lines()]
+
+
+## Where the rivals' way round this map is (lines/).
+func _lines() -> String:
+	return "city"
+
+
+func _drive(delta: float) -> void:
+	if not watching:
+		super._drive(delta)
+		if race != null:
+			race.step(delta)
+		return
+	rival.step(delta)
+	pos = rival.at.pos  # (the camera, what opens round a car, what is drawn near it)
+	heading = rival.at.heading
+	vdir = rival.at.vdir
+	speed = rival.at.speed
+	slip = rival.at.slip
+	if rival.at.lap > int(seen_lap[0]):
+		seen_lap = [rival.at.lap, clock, clock - float(seen_lap[1])]
+
+
+func _process(delta: float) -> void:
+	if race != null and state == "ready" and not _laying():
+		race.stand(delta)
+	super._process(delta)
+	if race != null and state == "play":
+		fade_rect.color.a = race.cover()
+	if race != null:
+		race.drift_on(delta)
+	elif rival != null:
+		rival.drift_on(delta)
+
+
+func _marks() -> void:
+	if not watching:
+		super._marks()
+
+
+func _score(delta: float) -> void:
+	if not watching and race == null:  # (no points in a race)
+		super._score(delta)
+
+
+func _engine(delta: float) -> void:
+	if not watching:
+		super._engine(delta)
+
+
+func _squeal(delta: float) -> void:
+	if not watching:
+		super._squeal(delta)
 
 
 func _way_on() -> Vector2:
@@ -252,7 +361,9 @@ func _look_back(delta: float) -> void:
 				best = d
 				further = k
 	back = back + delta if further >= 0 else 0.0
-	if back > 0.6:
+	if back > 0.6 and race != null:
+		race.cut()
+	elif back > 0.6:
 		var past := further - city.way.size()
 		_cut(further)
 		if past >= 0:
@@ -286,9 +397,13 @@ func _slow() -> float:
 
 ## Over the line at the end of a lap, or past it by `past` points of the next one (the time those take belongs to that one).
 func _passed(past := 0) -> void:
-	if lap_no < _laps():  # (round again)
+	if lap_no < (race.laps if race != null else _laps()):  # (round again)
 		lap_no += 1
 		_play("clip", -8.0, 1.1, false)
+		if race != null:
+			race.lap_done()
+	elif race != null:
+		race.mine_done()
 	else:
 		var since := past / maxf(_slow(), speed / 14.0)
 		run_t = maxf(0.0, run_t - since)
@@ -303,7 +418,8 @@ func _passed(past := 0) -> void:
 func _set_off() -> void:
 	lap_on = true
 	lap_no = 1
-	_begin("run")
+	if race == null:
+		_begin("run")
 	run_t = 0.0
 	cones_hit = 0
 	at_i = 0
@@ -314,16 +430,23 @@ func _set_off() -> void:
 
 ## Round the lap: how far the car has come, kept to by following it (a street cut off costs time: _cut).
 func _gates(was: Vector2, delta: float) -> void:
+	if race != null and race.phase != "race":
+		return
 	var n := city.way.size()
 	var line: Vector2 = city.way[0]
 	var over := was.y > line.y and pos.y <= line.y and absf(pos.x - line.x) < City.ROAD + 10.0
+	if race != null and not lap_on and pos.y <= line.y:  # (or knocked over it, between two frames)
+		over = true
 	if over:
 		_pop_line()
 		if lap_on and at_i <= n - 60 and at_i > n / 2:  # (the end of it cut off)
+			if race != null:
+				race.cut()
+				return
 			_cut(n - 1)
 		if lap_on and at_i > n - 60:
 			_passed()
-		else:
+		elif race == null or not lap_on:  # (in a race, turning back over the line doesn't start the laps again)
 			_set_off()
 		return
 	if not lap_on:
@@ -343,7 +466,7 @@ func _gates(was: Vector2, delta: float) -> void:
 		_found()
 	else:
 		_look_back(delta)
-	if run_t > 400.0:  # (given up: the arrow leads back to the line)
+	if run_t > 400.0 and race == null:  # (given up: the arrow leads back to the line)
 		lap_on = false
 		at_i = 0
 
@@ -354,7 +477,7 @@ func _hits(_was: Vector2) -> void:
 
 func _targets(_kind: String) -> Array:
 	var times: Dictionary = MEDALS["run"]
-	var gold := _gold() * lerpf(1.0, float(times.get(car_id, times[Vehicles.STARTER])) / float(times["evo"]), 0.5)
+	var gold: float = _gold() * float(SLOWER.get(car_id, lerpf(1.0, float(times.get(car_id, times["evo"])) / float(times["evo"]), 0.5)))
 	return [gold, gold * 1.1, gold * 1.28]
 
 
@@ -409,8 +532,24 @@ func _follow(delta: float) -> void:
 	arrow.queue_redraw()
 
 
+func _draw_hud(n: Node2D) -> void:
+	if watching or race != null:
+		_own_hud(n)  # (no points of your own)
+	else:
+		super._draw_hud(n)
+
+
 func _own_hud(n: Node2D) -> void:
+	if race != null:
+		race.draw(n)
+		return
 	var y := _top() + 70.0
+	if watching:
+		_mid(n, "You are watching the " + rival.title, y - 24, 30, PEN)
+		_mid(n, "lap %d, %s" % [int(seen_lap[0]) + 1, clock_text(clock - float(seen_lap[1])) if state == "play" else "0.00"] + ("   the last one took " + clock_text(seen_lap[2]) if float(seen_lap[2]) > 0.0 else ""), y + 8, 24, Color(PEN, 0.7))
+		if state == "ready" and first and city.todo.is_empty():
+			_mid(n, "hold to start", view.y * 0.3, 60, PEN)
+		return
 	if lap_on:
 		_mid(n, clock_text(run_t) + ("  +%d" % cones_hit if cones_hit > 0 else ""), y - 24, 44, RED_INK if cones_hit > 0 else PEN)
 		_mid(n, ("%d%% of the lap" if _laps() == 1 else "lap " + str(lap_no) + " of " + str(_laps()) + ", %d%%") % int(100.0 * shown / city.way.size()), y + 6, 24, Color(PEN, 0.7))

@@ -27,6 +27,10 @@ func _laps() -> int:
 	return 1
 
 
+func _lines() -> String:
+	return "mall"
+
+
 func _gold() -> float:
 	return 100.0
 
@@ -99,6 +103,8 @@ func _fountain() -> Vector2:
 ## Some of the people go to and fro between the mall and their cars, a few with a trolley before them or bags in hand.
 func _people_walk() -> void:
 	var paths := _walks()
+	if race != null:  # (nobody crosses the road then)
+		paths = paths.filter(func(p: Array) -> bool: return _beside(p))
 	for k in 64:
 		var path: Array = paths[k % paths.size()]
 		var off := Vector2(luck.randf_range(-13, 13), luck.randf_range(-13, 13))
@@ -129,10 +135,13 @@ func _fill_traffic() -> void:
 		b["who"] = -1
 	var kinds := ["hatch", "sedan", "taxi", "suv", "auto", "van", "minivan", "estate", "pickup", "classic", "hatch", "auto"]
 	var many := clampi(bays.size() - 3, 0, MANY)
-	for k in many + city.loops.size():
+	var loops: Array = city.loops
+	if race != null:  # (nor drives on it)
+		loops = loops.filter(func(l: Array) -> bool: return _beside(Array(l[2]) + [l[2][0]]))
+	for k in many + loops.size():
 		var kind: String = kinds[luck.randi() % kinds.size()]
 		var tint: Color = Cars.PAINTS[luck.randi() % Cars.PAINTS.size()]
-		var ring: Array = city.loops[k - many] if k >= many else []
+		var ring: Array = loops[k - many] if k >= many else []
 		if not ring.is_empty():
 			kind = ring[0]
 			tint = ring[1]
@@ -166,8 +175,18 @@ func _fill_traffic() -> void:
 			continue
 		_to_bay(t)
 		t["wait"] = luck.randf_range(0.0, 14.0)
-		if k < 6:  # (some are on their way already)
+		if k < 6 and race == null:  # (some are on their way already)
 			_set_out(t, true)
+
+
+## Whether the way from corner to corner of `at` stays off the lap.
+func _beside(at: Array) -> bool:
+	for k in at.size() - 1:
+		var many := ceili((at[k] as Vector2).distance_to(at[k + 1]) / 60.0)
+		for j in many + 1:
+			if city.off_lap((at[k] as Vector2).lerp(at[k + 1], j / float(maxi(1, many)))) < City.ROAD + 35.0:
+				return false
+	return true
 
 
 func _free_bay(from_k: float, dir: int) -> int:
@@ -275,7 +294,7 @@ func _drive_traffic(delta: float) -> void:
 			"park":
 				_settle(t, delta)
 				t["wait"] = float(t["wait"]) - delta
-				if float(t["wait"]) <= 0.0 and out < AT_ONCE and state == "play" and (t["at"] as Vector2).distance_to(pos) > FAIR and _clear_at(t, t["at"], 330.0):
+				if race == null and float(t["wait"]) <= 0.0 and out < AT_ONCE and state == "play" and (t["at"] as Vector2).distance_to(pos) > FAIR and _clear_at(t, t["at"], 330.0):
 					_set_out(t)
 					out += 1
 			"out":

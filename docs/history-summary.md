@@ -2,6 +2,49 @@
 
 Taken from the two saved chat files, 33bb5a15… (older, 28–30 Nov) and c5d035fd… (newer, 30 Nov–4 Dec), in `C:\Users\rasee\.claude\projects\C--Users-rasee-Desktop-DoodleDrift\`. Only Raseel's messages and the AI replies were used. Images and tool output were skipped. Where two entries disagree, the newer one wins, and the older one is marked *(replaced)*. Read this file together with docs/handover-2026-12-04.md, docs/TODO.md, docs/gameplay-loop-plan.md, docs/rewards-research.md, docs/handling-research.md and docs/garage-plan.md.
 
+## HANDOVER: read this first (written 2026-12-19 by Account B's "Godot - Doodle Drift" chat, newer than everything below)
+
+Raseel is moving this chat to the other account and wants it to feel like the same chat. Everything below section 0 is older; where it disagrees, this section wins.
+
+**How to catch up properly (do all of it before answering):**
+1. Read this whole section.
+2. Memory is shared on disk and already loaded as an index. Also read, in full: `C:\Users\rasee\.claude\projects\C--\memory\doodle-drift.md` from the line starting "2026-12-13" to the END (newest entries are last), and these linked notes: map-props-not-baked.md, bug-pass-test-the-real-path.md, testing-scope-preference.md, test-time-limit.md, token-economy.md, plain-game-copy.md, verification-preference.md, godot-setup.md, plus `C:\Users\rasee\.claude\projects\C--Users-rasee-Desktop-DoodleDrift\memory\` (mute-when-testing, release-credits-and-licences).
+3. Read `docs/modes-plan.md` (the agreed plan for what's next) and `docs/sounds.md` top part.
+4. Read the TwinSync delta for anything said after this was written.
+5. Then use the same tools as before, without asking: Bash/PowerShell, Godot from `C:\Users\rasee\Desktop\Godot\Godot_v4.7.2-stable_win64_console.exe` (headless or through the test harness, always muted with `--audio-driver Dummy`, never a visible window in front), adb to the phone `1597960160000JZ`, git in this folder, Python tools in `tools/`, the browser for research. The rules below still limit what needs Raseel's yes.
+
+**State on 2026-12-19:**
+- main pushed to GitHub at `7afa598` (Raseelp/DoodleDrift). Working tree clean.
+- Last commits: c36bb5b winter rework + real sounds + steady 60 fps on phones; 6a7ddfe new-best celebration + party poppers at the line; 7afa598 modes plan + celebration mock-up.
+- Maps (menu order): city, parking lot ("The parking lot", long lap), airport, winter ("The last week of winter", painted lap baked in Python), open road (endless). Gymkhana and the old meet car park are gone. Mountain pass was built and removed on purpose.
+- Cars: 9 of our own designs (Kumo, Doro, Inazuma, Kaze, Tsuki, Hagane, Hayate, Nishiki, Okami), each with its own trail from its exhaust. Engines from engine-sim.
+- The latest APK `build\DoodleDrift-debug.apk` (with the redrawn poppers) is built but NOT installed: the phone was disconnected.
+- NEXT (not started, wait for Raseel to say start): modes plan step 1 = unlock all cars, remove confetti and car prices. Then the drift duel on the city, in the 6 steps in the plan, each shown before the next.
+
+**Art style (keep it exactly):**
+- White paper is the ground. Hand-drawn ink lines, brush and watercolour washes, coloured buildings; colour on the ground only for water/grass. Each map is drawn "as if the artist had more or less time": open road rough pen, city half coloured, parking lot fully painted, airport blue pen + red pen + yellow marker, winter in coloured pencil. Map stories on the choose-a-map page tell this.
+- Things stand upright at real scale (17 px = 1 m, car 76 px), never tilted to the camera. Slanted camera with depth.
+- Realistic, never "AI looking": copy real places (look at photos first), no writing on roofs, no silly rooftop things, no repeated icon rows on liveries, no identical copies (trees grown naturally, uneven). Clean but never too clean; no sharp boxy edges.
+- Effects must look real and have depth (the poppers were rejected when flat). Trails must be something a vehicle would really leave.
+- UI: paper scraps, red pen rings, brush strokes, plain short sentences (no slogans or shorthand).
+
+**Mistakes already corrected here (don't repeat them):**
+- Hittable things on a map are separate objects, never painted into the ground picture (winter lesson).
+- Never claim a fix without testing the real path, on the phone when the bug is a phone bug. Change one render thing at a time and measure on the phone (mipmaps + FAR made the phone slower).
+- Phone judder cause was the 120 Hz screen vs a 60 fps cap: `game.gd _sixty()` sets the surface to 60 Hz. Don't undo it, and don't use the separate render thread (crashes Godot 4.7).
+- Per-frame GDScript drawing of many pieces kills phone fps: bake standing things per area, draw only what's near or moving.
+- Every new lap: the start goes UP the screen; bends must not be cuttable straight (big angle, short straights); obstacles at least 110 px from the lap's middle; colliders stop where the drawn line stops.
+- `pack_sounds.py` re-encodes every sound: after running it, `git checkout -- sounds/` the unchanged ones so only new files are added.
+- Mixkit sounds stay out of git; sounds are real recordings with a commercial-safe licence, and each download needs Raseel's yes (say what, from where, how big).
+
+**Raseel's working rules (still all in force):**
+- Never commit or push without a clear yes; no Claude attribution lines.
+- Phone: Raseel usually installs (`adb -s 1597960160000JZ install -r "C:\Users\rasee\Desktop\DoodleDrift\build\DoodleDrift-debug.apk"`). Install yourself only when told for that day. Never uninstall or clear data, even on a signature mismatch.
+- Do only what's asked; list other ideas as suggestions. "Let's plan X" = talk in chat, don't build.
+- Self-testing max 5 minutes and only when needed; quick, measured fixes, few rounds. Use few tokens without lowering quality.
+- Plain sentences in replies and game text. Use they/them for Raseel.
+- Everything for the game stays in Desktop\DoodleDrift.
+
 ## 0. Newest: the other account's "Godot - Doodle Drift" chat, 2026-12-12 to 12-13 (newer than everything below)
 
 Read from the TwinSync catch-up (2026-12-14). None of it is committed: main is still at 5f8d273, eight commits ahead of GitHub (not pushed).
