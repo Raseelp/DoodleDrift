@@ -415,6 +415,7 @@ func _round(pen: Ink, p: PackedVector2Array, h: float, w: float) -> void:
 ## A floodlight mast: two legs and their bracing, and a frame of lamps turned to the pitch.
 func _floodlight(pen: Ink, p: Vector2, toward: Vector2, h: float) -> void:
 	var x := Vector2.RIGHT.rotated(g.YAW)
+	preload("res://scripts/street_kit.gd").shine(p + toward * 90.0, h, Color(0.93, 0.97, 1.0), 230.0)
 	for e: float in [-1.0, 1.0]:
 		pen.stroke(p + x * 5.0 * e, p + x * 2.0 * e, 0.0, h, x * 2.4, 0.0)
 	var n := int(h / 14.0)

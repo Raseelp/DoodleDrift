@@ -219,6 +219,26 @@ for k, (i, a, db) in enumerate([(1137, 0.022, -12), (1138, 0.012, -12), (1139, 0
 save('ui/rustle', level(part(load(F % 416453), 77.0, 80.0, fin=0.4, fout=1.2), -22))  # the paper drifting down, then quiet
 save('ui/best', level(part(load(M % 600), 0.0, 1.6, fout=0.6), -15))
 save('ui/medal', level(part(load(M % 2015), 0.0, 1.6, fout=0.5), -15))
+
+# ---------------------------------------------------------------- the checkpoint rush: the petrol stations, the rain, the night
+x = load(B % '0524')
+save('rush/nozzle', level(part(x, 1.9, 2.75, fout=0.15), -16))  # into the car,
+save('rush/fill', level(part(x, 6.0, 8.45, fin=0.15, fout=0.2), -21, loud=True))  # the petrol running,
+save('rush/hang', level(part(x, 62.4, 63.5, fout=0.25), -16))  # and hung up again
+for k, (i, a, b, at, gain) in enumerate([(839843, 0.04, 0.6, 0.1, 1.0), (650573, 0.44, 0.86, 0.12, 0.35)]):  # a petrol can picked up: the can, and what is in it
+    can = part(load(F % i), a, b, fout=0.2) * gain
+    can = can / np.abs(can).max()
+    y = np.zeros(int(0.85 * SR))
+    y[:len(can)] += can
+    glug = part(load(B % '0524'), 6.3 + k * 0.7, 6.95 + k * 0.7, fin=0.08, fout=0.35)
+    n = int(at * SR)
+    y[n:n + len(glug)] += (glug / np.abs(glug).max() * 0.4)[:len(y) - n]
+    save('rush/can_%d' % (k + 1), level(y, -15))
+ambience('amb/rain', [[B % '1289', 10, 45, 1.0]], -23)
+ambience('amb/night', [[B % '1880', 30, 75, 1.0]], -27)
+for k, (i, q0, q1) in enumerate([('3113', 0.6, 5.1), ('3114', 0.4, 10.5), ('3115', 0.5, 14.0), ('3116', 0.4, 16.0)]):  # thunder, near and far
+    save('rush/thunder_%d' % (k + 1), level(part(load(B % i), q0, q1, fin=0.05, fout=1.5), -15))
+ambience('rush/wind', [[B % '0152', 5, 18, 1.0]], -20)  # past the car when it is chased
 with open(os.path.join(OUT, '.gitignore'), 'w', newline='\n') as f:
     f.write('# Made by tools/pack_sounds.py: sounds cut from Mixkit recordings. Their licence lets the game use them but not\n'
             '# pass the files on by themselves, so they stay on this PC and in the built game, never in the repo.\n')

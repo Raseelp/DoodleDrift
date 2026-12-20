@@ -198,9 +198,13 @@ func _draw_ink(n: Node2D) -> void:
 		return
 	var clean := smoothstep(0.0, 0.3, tt) * fade
 	var squash := 0.72 if kind == "pause" else note.y / note.x * 0.92  # the crash note is taller: cover all of it
+	var wide := 0.6
+	if kind == "pause" and g.get("night") != null and g.night.dark > 0.2:  # (dark paper round it: all of the words have to be on the clean patch)
+		wide = 0.78
+		squash = 0.92
 	for k in 3:  # the paper under the note, rubbed clean so it reads over anything already there
 		n.draw_set_transform(note_at + note * 0.5, -0.04, Vector2(1.0, squash))
-		n.draw_circle(Vector2.ZERO, note.x * 0.6 + k * 22.0, Color(PAPER, (0.55 - k * 0.15) * clean))
+		n.draw_circle(Vector2.ZERO, note.x * wide + k * 22.0, Color(PAPER, (0.55 - k * 0.15) * clean))
 	n.draw_set_transform(Vector2.ZERO)
 	words.clear()
 	if kind == "crash":

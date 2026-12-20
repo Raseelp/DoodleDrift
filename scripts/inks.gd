@@ -83,11 +83,14 @@ func save() -> void:
 
 ## A new page has started at road length `at`: pick its pen (a saved deck, so the order never feels set).
 func new_page(at: float) -> void:
+	if g.walls:  # (every page is a red one: explained once, on the first)
+		_teach("red", at)
+		return
 	var kind: String = g.scrib._cycle("chapter", ["plain", "red", "marked", "plain"])
 	if kind == chapters[chapters.size() - 1][1]:
 		return
 	chapters.append([at, kind])
-	if kind != "plain":
+	if kind != "plain" and not (kind == "marked" and g.get("plan") != null):  # (the checkpoint rush has no cones or points)
 		_teach(kind, at)
 
 
@@ -103,7 +106,7 @@ func kind_at(l: float) -> String:
 
 ## Red ink for the road edges in a red chapter (the chunk asks before drawing).
 func edge_ink(l: float) -> Array:
-	if kind_at(l) == "red":
+	if kind_at(l) == "red" or g.walls:
 		return ["ballpoint", RED, 3.3, 0.25, 0.0]
 	return []
 
@@ -151,7 +154,7 @@ func prune(behind: float) -> void:
 # ---------------------------------------------------------------- rules (asked by the game)
 
 func red_here(l: float) -> bool:
-	return kind_at(l) == "red"
+	return kind_at(l) == "red" or g.walls
 
 
 ## Grip multiplier where the car is: waxy crayon, or tyres still wet from an ink puddle.

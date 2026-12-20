@@ -685,7 +685,7 @@ const RED_INK := Color(0.82, 0.16, 0.14, 0.95)
 ## piers; hammerhead piers (a column with a cap beam across under the deck) on the verges, never on the
 ## track; a direction sign; and traffic driving on it (cars, vans, buses, container lorries). Drawn over
 ## the car, fading while the car is under it. Returns the shade on the ground (a "shade" job: the caller bakes it).
-func overpass(c: Vector2, u: Vector2, half_len: float, half_w: float, rise: float, road_half: float, end_len: float, r: RandomNumberGenerator) -> Array:
+func overpass(c: Vector2, u: Vector2, half_len: float, half_w: float, rise: float, road_half: float, end_len: float, r: RandomNumberGenerator, later := Callable()) -> Array:
 	half_w = 78.0
 	var n := u.orthogonal()
 	var top := height_at(c) + rise
@@ -708,10 +708,54 @@ func overpass(c: Vector2, u: Vector2, half_len: float, half_w: float, rise: floa
 		s.box(col, height_at(pc), ph - 24.0, CONCRETE_DARK, CONCRETE)
 		var cap := PackedVector2Array([pc - u * 8 - n * (half_w - 10), pc + u * 8 - n * (half_w - 10), pc + u * 8 + n * (half_w - 10), pc - u * 8 + n * (half_w - 10)])
 		s.box(cap, ph - 24.0, ph - 17.0, CONCRETE_DARK, CONCRETE)
+	var spans: Array = []  # the deck, a few steps of it at a time (all at once it was 40 to 110 ms on a PC: a jolt in the drive)
+	var first := -half_len
+	while first < half_len - 0.01:
+		spans.append([first, minf(first + 30.0 * 12.0, half_len)])
+		first += 30.0 * 12.0
+	var lay := func(from: float, to: float) -> void: _deck_part(s, c, u, half_len, half_w, flat, hgt, r, from, to)
+	var end := func() -> void: _deck_end(s, c, u, half_w, flat, hgt, r, piers, end_len)
+	if later.is_valid() and g.clock > 0.1:
+		for sp: Array in spans:
+			later.call(func() -> void:
+				settle()
+				lay.call(sp[0], sp[1]))
+		later.call(func() -> void:
+			settle()
+			end.call())
+	else:
+		for sp: Array in spans:
+			lay.call(sp[0], sp[1])
+		end.call()
+	# its shade on the ground: one even tone, thrown away from the sun by the deck's height there (so it closes up to the
+	# ramps' walls as they come down) and softer along its edges the higher the deck is
+	var sv := PackedVector2Array()
+	var sc := PackedColorArray()
+	var si := PackedInt32Array()
+	var sn := int(half_len / 25.0)
+	for q in sn + 1:
+		var st := lerpf(-half_len, half_len, float(q) / sn)
+		var at := c + u * st
+		var up := maxf(float(hgt.call(st)) - height_at(at), 0.0)
+		at += SUN * up * 0.55
+		var soft := 3.0 + up * 0.16
+		var dark := SHADE.a * smoothstep(0.0, 30.0, up)
+		for e: Array in [[-half_w - soft, 0.0], [-half_w + soft, dark], [half_w - soft, dark], [half_w + soft, 0.0]]:
+			sv.append(at + n * float(e[0]))
+			sc.append(Color(SHADE, float(e[1])))
+		if q > 0:
+			var b0 := q * 4 - 4
+			for w in 3:
+				si.append_array([b0 + w, b0 + w + 1, b0 + w + 5, b0 + w, b0 + w + 5, b0 + w + 4])
+	return ["shade", sv, sc, si]
+
+
+func _deck_part(s: Solid, c: Vector2, u: Vector2, half_len: float, half_w: float, flat: float, hgt: Callable, r: RandomNumberGenerator, from: float, to: float) -> void:
+	var n := u.orthogonal()
 	var step := 30.0
-	var t := -half_len
-	var k := 0
-	while t < half_len - 0.01:
+	var t := from
+	var k := roundi((from + half_len) / step)
+	while t < to - 0.01:
 		var t2 := minf(t + step, half_len)
 		var h1: float = hgt.call(t)
 		var h2: float = hgt.call(t2)
@@ -748,6 +792,10 @@ func overpass(c: Vector2, u: Vector2, half_len: float, half_w: float, rise: floa
 		s.line(a, b, h1 + 8.0, h2 + 8.0, 2.2, CONCRETE_DARK)
 		t = t2
 		k += 1
+
+
+func _deck_end(s: Solid, c: Vector2, u: Vector2, half_w: float, flat: float, hgt: Callable, r: RandomNumberGenerator, piers: Array, end_len: float) -> void:
+	var n := u.orthogonal()
 	for pp in piers:  # expansion joints over the piers: a dark line across the deck
 		var ph: float = hgt.call(pp)
 		var pc: Vector2 = c + u * pp
@@ -774,27 +822,6 @@ func overpass(c: Vector2, u: Vector2, half_len: float, half_w: float, rise: floa
 	decks.append({"node": node, "end_len": end_len, "under": func(p: Vector2) -> bool:
 		return absf((p - c).dot(n)) < half_w + 30.0 and absf((p - c).dot(u)) < flat})
 	decks.append({"node": traffic, "end_len": end_len})
-	# its shade on the ground: one even tone, thrown away from the sun by the deck's height there (so it closes up to the
-	# ramps' walls as they come down) and softer along its edges the higher the deck is
-	var sv := PackedVector2Array()
-	var sc := PackedColorArray()
-	var si := PackedInt32Array()
-	var sn := int(half_len / 25.0)
-	for q in sn + 1:
-		var st := lerpf(-half_len, half_len, float(q) / sn)
-		var at := c + u * st
-		var up := maxf(float(hgt.call(st)) - height_at(at), 0.0)
-		at += SUN * up * 0.55
-		var soft := 3.0 + up * 0.16
-		var dark := SHADE.a * smoothstep(0.0, 30.0, up)
-		for e: Array in [[-half_w - soft, 0.0], [-half_w + soft, dark], [half_w - soft, dark], [half_w + soft, 0.0]]:
-			sv.append(at + n * float(e[0]))
-			sc.append(Color(SHADE, float(e[1])))
-		if q > 0:
-			var b0 := q * 4 - 4
-			for w in 3:
-				si.append_array([b0 + w, b0 + w + 1, b0 + w + 5, b0 + w, b0 + w + 5, b0 + w + 4])
-	return ["shade", sv, sc, si]
 
 
 ## A street lamp standing at p (its foot at height h0): a pole, an arm reaching `toward`, the lamp head.

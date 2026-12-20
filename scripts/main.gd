@@ -45,17 +45,20 @@ func start_run(home := false) -> void:
 
 
 ## A map driven against the clock: the city, the parking lot, the airport or the village in winter. Its retries start themselves; home comes back to the pit.
-func start_map(event: String) -> void:
-	var s: Node = load("res://scripts/%s.gd" % {"mall": "mall_map", "airport": "air_map", "winter": "winter_map"}.get(event.get_slice("_", 0), "city_map")).new()
+func start_map(event: String, again := false) -> void:
+	var s: Node = load("res://scripts/%s.gd" % {"mall": "mall_map", "airport": "air_map", "winter": "winter_map", "rush": "rush"}.get(event.get_slice("_", 0), "city_map")).new()
 	s.event = event
 	s.home_requested.connect(show_home)
+	if event == "rush":  # (a new road each time: a new scene)
+		s.again = again
+		s.again_requested.connect(_again.bind(event))
 	_swap(s)
 
 
 ## Drive again (after a crash, or "start over"): the screen as it is now is kept as a picture, the new run
 ## is laid under it straight away, and the picture is rubbed out from the top right down to the bottom in
 ## zigzag strokes, uncovering the new page.
-func _again() -> void:
+func _again(event := "") -> void:
 	if turning:
 		return
 	turning = true
@@ -70,7 +73,10 @@ func _again() -> void:
 		layer.queue_free()
 		turning = false
 	layer.add_child(wipe)
-	start_run(false)
+	if event != "":
+		start_map(event, true)
+	else:
+		start_run(false)
 
 
 var turning := false

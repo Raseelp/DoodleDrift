@@ -70,6 +70,7 @@ var layer: Node2D
 var rng := RandomNumberGenerator.new()
 var chapters: Array = [[-INF, "downtown"]]  # [start len, district], in order (see setup)
 var pages_left := 0
+var planned := false  # the districts come from outside (rush_road.gd), not with the pages
 var pieces: Array = []  # {node, end_len}
 var sides: Array = []  # side roads already laid: {pts (centre line), w, len}; the road keeps clear of them
 var plots: Array = []  # {poly, side, a, b (len), district}: building plots, for step 2
@@ -114,6 +115,7 @@ var skips: Array = []  # [len a, len b]: stretches drawn by something else (the 
 var next_over := 2200.0  # road length where the next overpass may go
 var force_feature := ""  # dev (drift.gd JUMPS): overpass, river, station, crest or crossing, early and often
 var force_landmark := ""  # dev: every landmark this kind
+var first_mark := ""  # a run starts beside this one (rush.gd), on the first ground it fits
 var force_plot := ""  # dev: every plot this, where it fits
 var pending_wonder: Dictionary = {}  # set by drift.gd just before on_block for a big bridge or a dam piece
 var next_river := 3000.0  # and the next river gorge
@@ -153,7 +155,7 @@ func block_mul(kind: String) -> float:
 
 ## A new page starts at road length `at`: after a page or two the district changes.
 func new_page(at: float) -> void:
-	if force != "":
+	if force != "" or planned:
 		return
 	pages_left -= 1
 	if pages_left > 0:
@@ -213,9 +215,15 @@ func on_block(from: int) -> void:
 		var wd := pending_wonder
 		pending_wonder = {}
 		skips.append([wd["la"], wd["lb"]])
-		red_spans.append([wd["la"], wd["lb"]])
+		if wd.get("red", true):  # (a petrol station's has no edge to fall off)
+			red_spans.append([wd["la"], wd["lb"]])
 		for band in wd["bands"]:
 			_book(band, float(wd["end_len"]), "wonder")
+			if not (wd.get("wharf", PackedVector2Array()) as PackedVector2Array).is_empty():
+				plots[-1]["wharf"] = wd["wharf"]
+				plots[-1]["tug"] = wd["tug"]
+			elif wd.has("shore"):
+				plots[-1]["shore"] = wd["shore"]
 		piece["tasks"].append(func(): (wd["build"] as Callable).call(layer, _later))
 	var start_len: float = g.lens[from]
 	var end_len: float = g.lens[m - 1]
@@ -252,15 +260,31 @@ func booking() -> bool:
 	return false
 
 var _more: Array = []  # steps a step adds (one per plot), run right after it
+var grown_was := 0
+var rested := false
 const BUDGET_US := 3000  # time per frame for laying out
 
 
 func _process(_d: float) -> void:
+	var painted: int = dbg["paints"]
 	_bake_due()
+	var late: bool = planned and g.lens[g.lens.size() - 1] - g._progress_len() < 1500.0  # (the road ahead runs short: no time to spare)
+	if planned and not late and not rested and (int(dbg["paints"]) != painted or int(g.dbg["grow"]) != grown_was):
+		grown_was = g.dbg["grow"]
+		rested = true  # (one heavy thing a frame: new road, a picture painted, or ground laid out)
+		return
+	rested = false
 	if not queue.is_empty():
-		_work(BUDGET_US)
+		_work(BUDGET_US if not planned or late else 1800)
 	else:
 		top_up_pool()
+
+
+## Work left over when a run is left holds on to its own piece: let go of by hand, or it never leaves the memory.
+func _exit_tree() -> void:
+	for piece: Dictionary in queue:
+		(piece["tasks"] as Array).clear()
+	queue.clear()
 
 
 ## Runs queued steps until `budget` microseconds are used (always at least one).
@@ -417,7 +441,7 @@ func _stand_some(list: Array, foot: PackedVector2Array, h: float, end_len: float
 	else:
 		g.depth.settle()
 	var n := 0.0
-	while not list.is_empty() and n < STAND_N:
+	while not list.is_empty() and n < (STAND_N if not planned else 5):
 		var jb: Array = list.pop_front()[1]
 		var from: int = pen.v.size()
 		var sd := randi()
@@ -653,7 +677,7 @@ func _bake_due() -> void:
 		_waiting.remove_at(best)
 		_bake_tile(w[0], w[1], w[2], w[3])
 		done += 1
-		if not at_start and (done >= 3 or bd > BAKE_URGENT):
+		if not at_start and (done >= (1 if planned and bd > 700.0 else 3) or bd > BAKE_URGENT):
 			return
 
 
@@ -1163,7 +1187,7 @@ func _raised(jobs: Array, la: float, lb: float, d: String) -> void:
 			var u := along.orthogonal().rotated(rng.randf_range(-0.3, 0.3))
 			var band := _band(c, u, 2300.0, 90.0)
 			if _band_free(band, c, u, 2300.0, 90.0, half + 160.0):  # (near: past its own road and the band's width)
-				jobs.append(g.depth.overpass(c, u, 2300.0, 62.0, rng.randf_range(75.0, 95.0), half, lb + 2600.0, rng))
+				jobs.append(g.depth.overpass(c, u, 2300.0, 62.0, rng.randf_range(75.0, 95.0), half, lb + 2600.0, rng, _later))
 				_book(band, lb + 2600.0, "overpass")
 				next_over = lb + (1500.0 if force_feature == "overpass" else rng.randf_range(3500.0, 6000.0))
 				return
@@ -1599,19 +1623,23 @@ func _solid(poly: PackedVector2Array, l: float) -> void:
 ## A landmark for road lengths la..lb, if one is due: picked from the district's list, placed square to the
 ## road behind the plots on whichever side has room, drawn into its own picture.
 func _landmark(la: float, lb: float, d: String) -> void:
+	if d != "downtown":
+		first_mark = ""
 	if lb < next_landmark or (LANDMARKS[d] as Dictionary).is_empty():
 		return
 	var kind := _deck(LANDMARKS[d], func(_k: String) -> bool: return true, false)
 	if force_landmark != "":
 		kind = force_landmark  # (dev: always this one)
+	if first_mark != "":
+		kind = first_mark
 	if kind == "":
 		return
-	next_landmark = lb + (rng.randf_range(900.0, 1400.0) if force_landmark != "" else rng.randf_range(LANDMARK_GAP[0], LANDMARK_GAP[1]))
+	next_landmark = lb + 10.0 if first_mark != "" else lb + (rng.randf_range(900.0, 1400.0) if force_landmark != "" else rng.randf_range(LANDMARK_GAP[0], LANDMARK_GAP[1]))
 	var size: Vector2 = {"skyscraper": Vector2(rng.randf_range(110, 170), rng.randf_range(110, 170)), "crane": Vector2(rng.randf_range(70, 100), rng.randf_range(260, 340)),
 		"football": Vector2(640, 470), "american": Vector2(660, 460), "cricket": Vector2(600, 520), "airport": Vector2(rng.randf_range(1500, 1700), 700), "railway": Vector2.ZERO}[kind]
 	var mid := (la + lb) * 0.5
 	var tries: Array = []
-	for shift: float in ([0.0, -260.0, 260.0, -520.0, 520.0, -780.0, 780.0] if force_landmark != "" else [0.0, -260.0, 260.0]):
+	for shift: float in ([0.0, -260.0, 260.0, -520.0, 520.0, -780.0, 780.0] if force_landmark != "" or first_mark != "" else [0.0, -260.0, 260.0]):
 		for side: float in ([1.0, -1.0] if rng.randf() < 0.5 else [-1.0, 1.0]):
 			tries.append([mid + shift, side])
 	if kind == "skyscraper":  # on the side away from the camera first: there it can stand tall and hide nothing
@@ -1651,6 +1679,9 @@ func _landmark_try(tries: Array, n: int, kind: String, size: Vector2, la: float,
 	var box := Rect2(poly[0], Vector2.ZERO)
 	for q in poly:
 		box = box.expand(q)
+	if kind == first_mark:
+		first_mark = ""
+		next_landmark = l + rng.randf_range(LANDMARK_GAP[0], LANDMARK_GAP[1])
 	plots.append({"poly": poly, "box": box, "side": side, "a": l, "b": l + size.length(), "district": d})
 	taken.append([box, l + size.length()])
 	_solid(poly, l + size.length())
@@ -1856,6 +1887,7 @@ var sea_sides := {}
 const QUAY := 200.0  # port land between the kerb and the water's edge (containers, warehouses), at the road's furthest point
 const SEA_FAR := 700.0  # how far out the sea reaches from the waterfront
 const SHIPS_MAX := 2  # ships in one docks chapter (moored or at anchor)
+var quayed := {}  # docks chapters whose beginning has its wall
 var ships_in := {}  # chapter start -> ships so far
 
 
@@ -1930,6 +1962,12 @@ func _sea(la: float, lb: float, fade: float, side_override := 0.0) -> void:
 		if Geometry2D.is_polygon_clockwise(taper):
 			taper.reverse()  # (the outline the cuts below expect: not a hole)
 		outer.assign([taper] if not Geometry2D.triangulate_polygon(taper).is_empty() else [])
+		if planned:  # (the piece after a station is too short to narrow along: a round end, as wide as the sea)
+			var cap := PackedVector2Array()
+			for q in 40:
+				var w := TAU * q / 40.0
+				cap.append(road[a] + _nrm(a) * side * (front + SEA_FAR * 0.5) + Vector2.from_angle(w) * SEA_FAR * 0.5 * (1.0 + 0.04 * sin(w * 3.0 + a) + 0.025 * sin(w * 7.0)))
+			outer.assign([cap])
 	var reach_box := Rect2(own[0], Vector2.ZERO)
 	for q in own:
 		reach_box = reach_box.expand(q)
@@ -1947,6 +1985,14 @@ func _sea(la: float, lb: float, fade: float, side_override := 0.0) -> void:
 		inner += Geometry2D.offset_polyline(run, front)
 	for sr in sides:  # and round the side roads (with room for a quay at their ends)
 		inner += Geometry2D.offset_polyline(sr["pts"], float(sr["w"]) * 0.5 + KERB + 60.0)
+	if planned:  # (and a petrol station's empty paper, where it is written on)
+		for st: Dictionary in g.stops.all:
+			var sq := PackedVector2Array()
+			for e: Vector2 in [Vector2(-330, 0), Vector2(330, 0), Vector2(330, 300), Vector2(-330, 300)]:
+				sq.append(Vector2(st["c"]) + Vector2(st["u"]) * e.x - Vector2(st["back"]) * (float(st["half"]) + e.y))
+			if Geometry2D.is_polygon_clockwise(sq):
+				sq.reverse()
+			inner.append(sq)
 	var parts: Array = outer.filter(func(pl): return not Geometry2D.is_polygon_clockwise(pl))
 	for c in inner:
 		if Geometry2D.is_polygon_clockwise(c):
@@ -1972,6 +2018,19 @@ func _sea(la: float, lb: float, fade: float, side_override := 0.0) -> void:
 		for pl in parts:
 			next += Geometry2D.intersect_polygons(pl, keep_q)
 		parts = next
+	if planned and fade >= 0.0:  # (the checkpoint rush bends more sharply, and beside such a bend that square cut takes water off
+		var late := PackedVector2Array()  # the piece's beginning too, which nothing filled: the stretch before gets its whole band)
+		for k in range(maxi(0, a - 150), a + 1, 2):
+			if district_at(g.lens[k]) == "docks":
+				late.append(road[k])
+		if late.size() > 4:
+			var behind: Array = Geometry2D.offset_polyline(late, front + SEA_FAR, Geometry2D.JOIN_ROUND, Geometry2D.END_BUTT).filter(func(pl): return not Geometry2D.is_polygon_clockwise(pl))
+			for c in inner.filter(func(q): return not Geometry2D.is_polygon_clockwise(q)) + parts:
+				var next: Array = []
+				for pl in behind:
+					next += _clip_whole(pl, c, 0)
+				behind = next
+			parts = parts + behind.filter(func(pl): return Kit3._area(pl) > 40000.0)  # (the slivers: stray ponds)
 	var sea: Array = []
 	for pl in parts:
 		if Geometry2D.is_polygon_clockwise(pl) or Kit3._area(pl) < 3000.0:
@@ -2002,17 +2061,24 @@ func _sea(la: float, lb: float, fade: float, side_override := 0.0) -> void:
 			continue
 		var next: Array = []
 		for pl in sea:
-			next += _clip_whole(pl, old["poly"], 0)
+			next += _clip_whole(pl, old.get("wharf", old.get("shore", old["poly"])), 0)  # (a station in the port stands on a wharf: water all round that)
 		sea = next
 	sea = sea.filter(func(pl): return not Geometry2D.is_polygon_clockwise(pl) and Kit3._area(pl) >= 400.0)
 	if sea.is_empty():
 		return
 	var coast := PackedVector2Array()  # the waterfront line itself, for the quay wall and the berths
 	var outs: Array = []
+	var runs: Array = []  # (in two, where a station's wharf stands out from it)
+	var wharfs: Array = plots.filter(func(p: Dictionary) -> bool: return p.has("wharf")).map(func(p: Dictionary) -> PackedVector2Array: return p["wharf"])
 	for k in range(a, b + 1, 2):
 		var nv := _nrm(k) * side
 		var q: Vector2 = road[k] + nv * front
-		if _clear(q, front, 4.0):
+		if wharfs.any(func(w: PackedVector2Array) -> bool: return Geometry2D.is_point_in_polygon(q, w)):
+			if coast.size() > 2:
+				runs.append([coast, outs])
+			coast = PackedVector2Array()
+			outs = []
+		elif _clear(q, front, 4.0):
 			coast.append(q)
 			outs.append(nv)
 	var lj: Array = []
@@ -2026,9 +2092,20 @@ func _sea(la: float, lb: float, fade: float, side_override := 0.0) -> void:
 		taken.append([box, lb + SEA_FAR])
 		_solid(pl, lb + SEA_FAR)  # the road still to be laid keeps out of the water
 	var pc := {"jobs": lj, "end_len": lb + SEA_FAR + 600.0}
-	if coast.size() > 2:
-		_more.append(func(): Kit3.quay_edge(lj, coast, outs, rng))
-		_more.append(func(): _harbour(lj, coast, outs, sea, la))
+	if coast.size() > 2 and not (planned and fade < 0.0):
+		runs.append([coast, outs])
+	for run_: Array in runs:
+		_more.append(func(): Kit3.quay_edge(lj, run_[0], run_[1], rng))
+		_more.append(func(): _harbour(lj, run_[0], run_[1], sea, la))
+	var first := _chapter_start(la)
+	if planned and fade < 0.0:  # the quay goes on round where it ends
+		var on := Vector2.from_angle(g._dir_at(a))  # (asked now: the road may have been shortened by then)
+		_more.append(func(): _last_quay(lj, inner, road[a], on))
+	elif planned and la > first + 600.0 and not quayed.has(first):  # and where it begins, once all the water there is in
+		quayed[first] = true
+		var s := _at(first)
+		var off := -Vector2.from_angle(g._dir_at(s))
+		_more.append(func(): _last_quay(lj, inner, road[s], off))
 	_more.append(func(): _finish(pc))
 
 
@@ -2064,11 +2141,76 @@ func _clip_whole(pl: PackedVector2Array, c: PackedVector2Array, depth: int) -> A
 	return out
 
 
+## The quay wall round the water where the port begins and where it ends, all that is left open there. Taken round all the water
+## so far as one (round each piece's own outline it ran through the sea where two pieces meet). `beyond`: which way from `at` the
+## port's own road, with the quay beside it, is not.
+func _last_quay(lj: Array, land: Array, at: Vector2, beyond: Vector2) -> void:
+	var one: Array = []
+	for p: Dictionary in plots:
+		if p["district"] != "sea":
+			continue
+		for q: PackedVector2Array in Geometry2D.offset_polygon(p["poly"], 7.0, Geometry2D.JOIN_ROUND):
+			var grown := q
+			var rest: Array = []
+			for o: PackedVector2Array in one:
+				var m := Geometry2D.merge_polygons(grown, o).filter(func(x: PackedVector2Array) -> bool: return not Geometry2D.is_polygon_clockwise(x))
+				if m.size() == 1:
+					grown = m[0]
+				else:
+					rest.append(o)
+			rest.append(grown)
+			one = rest
+	var shut: Array = plots.filter(func(p: Dictionary) -> bool: return p.has("wharf")).map(func(p: Dictionary) -> PackedVector2Array: return p["wharf"])
+	for big: PackedVector2Array in one:
+		for pl: PackedVector2Array in Geometry2D.offset_polygon(big, -7.0, Geometry2D.JOIN_ROUND):
+			if Geometry2D.is_polygon_clockwise(pl):
+				continue
+			var run := PackedVector2Array()
+			var outs: Array = []
+			for k in pl.size():
+				var a := pl[k]
+				var b := pl[(k + 1) % pl.size()]
+				var steps := maxi(1, int(a.distance_to(b) / 16.0))
+				var out := (b - a).normalized().orthogonal()
+				if not Geometry2D.is_point_in_polygon((a + b) * 0.5 + out * 2.0, pl):
+					out = -out
+				for e in steps:
+					var q := a.lerp(b, float(e) / steps)
+					if _open_shore(q, land, at, beyond, shut):
+						run.append(q)
+						outs.append(out)
+					else:
+						if run.size() > 2:
+							Kit3.quay_edge(lj, run, outs, rng)
+						run = PackedVector2Array()
+						outs = []
+			if run.size() > 2:
+				Kit3.quay_edge(lj, run, outs, rng)
+
+
+func _open_shore(p: Vector2, land: Array, at: Vector2, beyond: Vector2, shut: Array) -> bool:
+	var past := (p - at).dot(beyond)
+	if past < -700.0 or p.distance_squared_to(at) > 1700.0 * 1700.0:
+		return false
+	for e in 6:
+		var q := p + Vector2.from_angle(TAU * e / 6.0) * 10.0
+		for o: PackedVector2Array in (shut + land if past < 0.0 else shut):
+			if Geometry2D.is_point_in_polygon(q, o):
+				return false
+	return true
+
+
 ## What's on the water: container ships alongside the quay with the cranes working them, piers with boats
 ## tied up between, a ship at anchor further out, small boats about (some under way).
 func _harbour(lj: Array, edge: PackedVector2Array, outs: Array, sea: Array, la: float) -> void:
 	var key := _chapter_start(la)  # ships are counted per docks chapter
 	var used: Array = []  # what's on the water already (rects), so nothing overlaps
+	for old: Dictionary in plots:
+		if old.has("tug"):
+			var tb := Rect2(old["tug"][0], Vector2.ZERO)
+			for q: Vector2 in old["tug"]:
+				tb = tb.expand(q)
+			used.append(tb)
 	var free := func(pts: Array) -> bool:
 		var bb := Rect2(pts[0], Vector2.ZERO)
 		for q in pts:

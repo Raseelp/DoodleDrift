@@ -85,8 +85,6 @@ var gap := 0.0  # at the end, s
 var noted := false
 var back_t := -1.0  # s since a corner was cut (-1: none): the car is put back where it left the road
 var air: Array[Wash.Car] = []  # yours, then the rivals': what hangs in the air makes way for them
-var touched := {}  # who touched whom, and when last
-var scraped := -9.0
 
 
 ## False if a rival has no way round this map (then there is no race).
@@ -196,7 +194,7 @@ func reset() -> void:
 	back_t = -1.0
 	fell = 0
 	beaten = g.Vehicles.won(g._load(), rivals[0].id)
-	touched.clear()
+	g.knocks.clear()
 
 
 ## The hold, or the retry, sets the count going; true once it is over.
@@ -464,6 +462,8 @@ func _meet(one: Racer, two: Racer) -> void:
 	var rel: Vector2 = Vector2.from_angle(a.vdir) * a.speed + a.shove - Vector2.from_angle(b.vdir) * b.speed - b.shove
 	var into := -rel.dot(n)
 	var key := one.id + " " + two.id + (" you" if one == you else "")
+	var heavy := clampf(into / 260.0, 0.0, 1.0)
+	var fresh: bool = g.fresh_knock(key, heavy)  # (asked on every touch)
 	if into > 0.0:
 		var hard := (1.0 + SPRINGY) * into / both
 		var swing := _kick(a, n * hard * one.light, at)
@@ -472,17 +472,14 @@ func _meet(one: Racer, two: Racer) -> void:
 		else:
 			a.slide["w"] = float(a.slide["w"]) + swing
 		b.slide["w"] = float(b.slide["w"]) + _kick(b, -n * hard * two.light, at)
-		if g.clock - float(touched.get(key, -9.0)) > 0.25 and into > 12.0 and at.distance_squared_to(g.pos) < 900.0 * 900.0:
-			var heavy := clampf(into / 260.0, 0.0, 1.0)
+		if fresh and at.distance_squared_to(g.pos) < 900.0 * 900.0:
 			g.hit_sound("car", at, heavy)
 			if one == you:
 				Game.vibrate(int(lerpf(8.0, 45.0, heavy)))
 				g.jolt_t = g.clock
 				g.jolt_k = lerpf(0.05, 0.45, heavy)
-	if one == you and absf(rel.dot(n.orthogonal())) > 50.0 and g.clock - scraped > 0.7:
-		scraped = g.clock
+	if one == you and g.fresh_knock("scrape " + key, 0.1 if absf(rel.dot(n.orthogonal())) > 50.0 else 0.0):  # (one scrape a lean)
 		g._play_at("scrape", at, -12.0)
-	touched[key] = g.clock
 
 
 ## What a knock does to one car; returns how it swings it round (rad/s).

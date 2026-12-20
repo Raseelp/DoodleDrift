@@ -796,8 +796,18 @@ static func tree(jobs: Array, c: Vector2, rad: float, r: RandomNumberGenerator, 
 	jobs.append(["disc", c, 1.8, Color(PENCIL, 0.6)])
 
 
+static var lit: Variant = null  # (an Array, when somebody wants to know where the lamps are: night.gd)
+
+
+## Something at p, h up, shines at night (night.gd lamp).
+static func shine(p: Vector2, h: float, col: Color, reach: float, kind := "lamp") -> void:
+	if lit != null and not old:
+		lit.append({"p": p, "h": h, "col": col, "reach": reach, "kind": kind})
+
+
 ## A street lamp at `p` reaching over the road (`toward`): its post, arm and head, and a faint warm pool.
 static func lamp(jobs: Array, p: Vector2, toward: Vector2, r: RandomNumberGenerator) -> void:
+	shine(p + toward * 20.0, 45.0, Color(1.0, 0.8, 0.5), 135.0)
 	if not old:
 		jobs.append(["disc", p + toward * 20.0, 30.0, Color(1.0, 0.85, 0.45, 0.07)])
 		stand(jobs, _obox(p, toward, Vector2(3, 3)), 44.0, func(pen) -> void:

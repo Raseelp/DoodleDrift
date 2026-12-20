@@ -14,6 +14,7 @@ config/name="Doodle Drift"
 config/description="Light the lanterns with your trail before the water settles."
 run/main_scene="res://main.tscn"
 run/max_fps=60
+run/delta_smoothing=false
 config/quit_on_go_back=false
 config/features=PackedStringArray("4.7")
 boot_splash/bg_color=Color(0.97, 0.965, 0.95, 1)

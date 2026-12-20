@@ -55,3 +55,10 @@ Kenney "Impact Sounds" (kenney.nl), CC0: hit/tree (impactWood_heavy), hit/wood (
   hit/soft and car/land_2 (impactSoft_heavy), hit/wall (impactPunch_heavy), hit/metal (impactMetal_heavy),
   hit/plate (impactPlate_heavy), hit/pole (impactMetal_medium), hit/rattle (impactMetal_light),
   hit/plastic (impactGeneric_light), hit/snow (footstep_snow)
+
+Added 2026-12-20 for the checkpoint rush, cut by tools/pack_sounds.py. BigSoundBank (bigsoundbank.com), recorded by Joseph Sardin, CC0:
+- rush/nozzle, rush/fill, rush/hang 0524 ("Service station: Service"); amb/rain 1289 ("Rain on concrete");
+  amb/night 1880 ("Campaign at Night #4")
+  rush/thunder_1 to _4 3113 3114 3115 3116 ("Thunder #2" to "#5"); rush/wind 0152 ("Strong wind #2")
+Freesound (freesound.org/s/<id>), CC0, over the petrol of 0524:
+- rush/can_1 839843 ("Metal Canister", TommyListens); rush/can_2 650573 ("Metal Canister Impact Hard", h2p34)

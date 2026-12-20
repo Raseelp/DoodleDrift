@@ -271,6 +271,9 @@ static func ship(jobs: Array, c: Vector2, fwd: Vector2, L: float, B: float, r: R
 ## The ship standing up out of the water: its hull, the containers on its deck, the white house with its bridge aft, the
 ## funnel.
 static func _stand_ship(jobs: Array, c: Vector2, fwd: Vector2, side: Vector2, L: float, B: float, outline: PackedVector2Array, r: RandomNumberGenerator) -> void:
+	Kit.shine(c - fwd * L * 0.38, 26.0, Color(1.0, 0.84, 0.56), 90.0)
+	Kit.shine(c + fwd * L * 0.1, 16.0, Color(1.0, 0.84, 0.56), 60.0)
+	Kit.shine(c + fwd * L * 0.46, 14.0, Color(0.3, 1.0, 0.5), 40.0, "sign")
 	var hull: Color = (HULLS[r.randi() % HULLS.size()] as Color).lightened(0.1)
 	var big := B > 34.0
 	var hh := 22.0 if big else 12.0
@@ -326,6 +329,8 @@ static func quay_crane(jobs: Array, base: Vector2, along: Vector2, out: Vector2,
 	var legs := PackedVector2Array([base - along * 14.0 - out * 10.0, base + along * 14.0 - out * 10.0, base + along * 14.0 + out * 6.0, base - along * 14.0 + out * 6.0])
 	var boom_a := base - out * 30.0
 	var boom_b := base + out * reach
+	Kit.shine(base - out * 12.0, 74.0, Color(0.95, 0.97, 1.0), 170.0)
+	Kit.shine(boom_b, 80.0, Color(1.0, 0.2, 0.14), 46.0, "blink")
 	var boom := PackedVector2Array([boom_a - along * 4.0, boom_b - along * 4.0, boom_b + along * 4.0, boom_a + along * 4.0])
 	var sh := PackedVector2Array()
 	for q in boom:
@@ -471,6 +476,8 @@ static func farmland(jobs: Array, f: Dictionary, r: RandomNumberGenerator, farm:
 	var cuts: Array = []  # [a, b]: the lines fields were split along (a border two fields share gets one hedge)
 	for k in r.randi_range(1, 3):  # split the biggest piece along a line at a slight slant
 		fields.sort_custom(func(a, b): return _area(a) > _area(b))
+		if fields.is_empty():  # (a plot too small to split)
+			break
 		var big: PackedVector2Array = fields.pop_front()
 		var bb := Rect2(big[0], Vector2.ZERO)
 		for p in big:
@@ -830,6 +837,7 @@ static func _farmyard(jobs: Array, poly: PackedVector2Array, axis: float, r: Ran
 static func _stand_farmyard(jobs: Array, f: Dictionary, c: Vector2, u: Vector2, nv: Vector2, k: float, r: RandomNumberGenerator) -> void:
 	var house := Kit.rect(f, 6.0 * k, 6.0 * k, 58.0 * k, 42.0 * k)
 	Kit.shadow(jobs, house, 28.0 * k)
+	Kit.shine((house[0] + house[2]) * 0.5, 10.0, Color(1.0, 0.78, 0.44), 62.0 * k)
 	var tile: Color = [Color(0.86, 0.48, 0.36), Color(0.5, 0.6, 0.7)][r.randi() % 2]
 	Kit.stand(jobs, house, 34.0 * k, func(pen) -> void:
 		pen.box(house, 0.0, 20.0 * k, 0, Color(0.95, 0.88, 0.72), tile, 2.4)

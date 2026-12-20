@@ -70,6 +70,12 @@ func setup(game: Node2D, map: String, car_id: String, lap := 0.0, share := 1.0, 
 		return false
 	car = g.CARS[id]
 	title = String(car["name"])
+	dress(hd, share)
+	return true
+
+
+## All that is seen and heard of it (rush_rival.gd uses only this half: its car has no lap).
+func dress(hd: Dictionary, share: float) -> void:
 	spec = Vehicles.SPECS[id]
 	fx_name = String(car.get("fx", ""))
 	tex = load(car["sheet"])
@@ -108,7 +114,6 @@ func setup(game: Node2D, map: String, car_id: String, lap := 0.0, share := 1.0, 
 	add_child(body)
 	high.add_child(haze.over)
 	_voice_setup()
-	return true
 
 
 ## On the grid at `p`, `behind` points before the line, pointing `way`, standing.

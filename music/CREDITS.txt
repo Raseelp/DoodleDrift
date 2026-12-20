@@ -6,3 +6,7 @@ Converted to OGG Vorbis (quality 2) with metadata stripped; otherwise unchanged.
 - awake.ogg             "Awake! (Megawall-10)" by cynicmusic  https://opengameart.org/content/awake-megawall-10
 - the_rush.ogg          "The Rush" by tebruno99            https://opengameart.org/content/the-rush
 - midnight_cruiser.ogg  "Midnight Cruiser" by Zane Little Music  https://opengameart.org/content/midnight-cruiser
+
+Added 2026-12-20, for the duels and races of the checkpoint rush (a little quieter than they came, otherwise as above):
+- pure_raceway.ogg, pure_raceway_last.ogg  "Pure Raceway" (160 and 175 bpm) by MintoDog  https://opengameart.org/content/pure-raceway
+- hyper_racing.ogg      "Hyper Ultra-Racing" by cynicmusic  https://opengameart.org/content/hyper-ultra-racing

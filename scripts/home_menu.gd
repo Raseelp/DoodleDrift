@@ -29,7 +29,7 @@ const MAPS := [
 		"story": ["I got a new box of paints for my birthday.", "I used all of it here."], "kit": preload("res://art/menu/kit_mall.png")},
 	{"id": "winter", "name": "The last week of winter", "short": "winter", "sub": "thaw day, one lap", "pic": preload("res://art/menu/winter.png"), "modes": ["winter", "winter_duel", "winter_knockout"],
 		"story": ["I started this in the snow.", "By the time I finished, most of it was gone."], "kit": preload("res://art/menu/kit_winter.png")},
-	{"id": "open_road", "name": "The open road", "short": "open road", "sub": "the endless run", "pic": preload("res://art/menu/open_road.png"), "modes": ["endless"],
+	{"id": "open_road", "name": "The open road", "short": "open road", "sub": "a new road every time", "pic": preload("res://art/menu/open_road.png"), "modes": ["endless", "rush"],
 		"story": ["This road never ends, and I tried to draw all of it.", "There was no time left to colour it."], "kit": preload("res://art/menu/kit_open_road.png")},
 ]
 const MODES := {
@@ -45,7 +45,8 @@ const MODES := {
 	"winter": {"name": "Time attack", "lines": ["Once round the whole village.", "The snow and the ice are slippery."]},
 	"winter_duel": {"name": "Duel", "lines": ["Two laps against the Tsuki.", "The first over the line wins."], "wins": "r34"},
 	"winter_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
-	"endless": {"name": "Endless run", "lines": ["Drift as far as you can.", "The road never ends."]},
+	"endless": {"name": "Free run", "lines": ["Drift as far as you can.", "The road never ends."]},
+	"rush": {"name": "Checkpoint rush", "lines": ["Get to the next petrol station", "before the tank is empty."]},
 }
 
 static var map_i := 0  # what was chosen last, kept between visits to this page
@@ -758,6 +759,11 @@ func _best_of(id: String) -> String:
 			if not sp.garage.Vehicles.won(cfg, car):
 				return ""
 			return "won" if Ladder.due(cfg, "cars").has(car) else "won, the %s is yours" % g.CARS[car]["name"]  # (it is told in the pit first)
+		"rush":
+			var car := String(cfg.get_value("dev", "car", "datsun"))
+			var n := int(cfg.get_value("rush", "stations_" + car, 0))
+			var m := int(cfg.get_value("rush", "metres_" + car, 0))
+			return ("best %d station%s, %d m in this car" % [n, "" if n == 1 else "s", m] if n > 0 else "best %d m in this car" % m) if m > 0 else ""
 		"open_road", "endless":
 			var s := int(cfg.get_value("best", "score", 0))
 			return "best %d" % s if s > 0 else ""
@@ -1040,6 +1046,17 @@ func _icon(n: Node2D, id: String, c: Vector2) -> void:
 				Brush.line(n, shell, 3.4, sp.PENCIL)
 				Brush.strokes(n, PackedVector2Array([Vector2(x - 7, y - 8), Vector2(x + 7, y - 8), Vector2(x - 6, y + 12), Vector2(x + 6, y + 12)]), 2.6, sp.PENCIL)
 			Brush.strokes(n, PackedVector2Array([c + Vector2(-70, -4), c + Vector2(-34, 48), c + Vector2(-34, -3), c + Vector2(-70, 49)]), 5.0, RED)
+		"rush":  # a petrol pump
+			var body := PackedVector2Array([c + Vector2(-32, 48), c + Vector2(-30, -42), c + Vector2(-24, -48), c + Vector2(12, -48), c + Vector2(18, -42), c + Vector2(19, 48)])
+			Brush.wash(n, body, Color(0.84, 0.3, 0.26, 0.6))
+			body.append_array([body[0], body[1]])
+			Brush.line(n, body, 4.5, sp.PENCIL)
+			var glass := PackedVector2Array([c + Vector2(-20, -10), c + Vector2(-19, -34), c + Vector2(8, -34), c + Vector2(9, -10), c + Vector2(-20, -10), c + Vector2(-19, -20)])
+			Brush.wash(n, glass.slice(0, 4), Color(0.97, 0.965, 0.95, 1.0))
+			Brush.line(n, glass, 3.4, sp.PENCIL)
+			Brush.strokes(n, PackedVector2Array([c + Vector2(-42, 50), c + Vector2(30, 50), c + Vector2(-13, -16), c + Vector2(-1, -28)]), 4.5, sp.PENCIL)
+			Brush.line(n, PackedVector2Array([c + Vector2(19, 4), c + Vector2(29, 5), c + Vector2(31, 14), c + Vector2(32, 30), c + Vector2(39, 35), c + Vector2(46, 28), c + Vector2(45, -14), c + Vector2(42, -26), c + Vector2(30, -38)]), 4.0, sp.PENCIL)
+			Brush.strokes(n, PackedVector2Array([c + Vector2(39, -22), c + Vector2(47, -22)]), 6.0, sp.PENCIL)
 		"endless":  # a road winding away
 			var l := PackedVector2Array()
 			var r := PackedVector2Array()
@@ -1069,7 +1086,7 @@ func _scale() -> float:
 
 func _corner_back() -> Rect2:
 	var k := _scale()
-	return Rect2(Vector2(16.0 * k, g._top() + 16.0 * k), Vector2(236.0, 148.0) * k)
+	return Rect2(Vector2(16.0 * k, g._top() + 16.0 * k), Vector2(maxf(236.0, _font().get_string_size(MODES[mode_id()]["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 34).x + 38.0), 148.0) * k)
 
 
 func _corner(what: String) -> Rect2:

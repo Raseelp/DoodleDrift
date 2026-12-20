@@ -207,6 +207,7 @@ static func crane(jobs: Array, f: Dictionary, r: RandomNumberGenerator) -> void:
 	Kit.line(jobs, Kit.at(f, 0, d * 0.45), Kit.at(f, w, d * 0.45), r, 1.4, 0.6)
 	var x := w * r.randf_range(0.35, 0.65)
 	var legs := Kit.rect(f, x - 20, d * 0.22, x + 20, d * 0.48)
+	Kit.shine((legs[0] + legs[2]) * 0.5, 55.0, Color(0.95, 0.97, 1.0), 150.0)
 	Kit.shadow(jobs, legs, 60.0)
 	Kit.hand(jobs, legs, r, 1.6, 0.8)
 	Kit.line(jobs, legs[0], legs[2], r, 1.0, 0.5)

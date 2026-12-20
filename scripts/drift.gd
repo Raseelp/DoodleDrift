@@ -141,6 +141,7 @@ const SAVE := "user://drift.cfg"
 const SOUNDS := {
 	"rip": ["res://sounds/rip_a.ogg", "res://sounds/rip_b.ogg"],
 	"coin": ["res://sounds/coin_1.ogg", "res://sounds/coin_2.ogg"],
+	"can": ["res://sounds/rush/can_1.ogg", "res://sounds/rush/can_2.ogg"],
 	"bump": ["res://sounds/bump.ogg"],
 	"crash": ["res://sounds/crash.ogg"],
 	"stamp": ["res://sounds/ui/stamp_1.ogg", "res://sounds/ui/stamp_2.ogg", "res://sounds/ui/stamp_3.ogg"],
@@ -331,6 +332,7 @@ var seams: Array = []  # page edges ahead: {y, x0, x1, hit, len}
 var jolt_t := -9.0
 var jolt_k := 0.0  # how hard the last bump was (0.5 a page edge)
 var prev_y := 0.0
+var walls := false  # every edge of the road is a red line (rush.gd)
 var chunks: Array = []  # {node, end_len}: each piece of road drawn once
 
 # On the paper
@@ -374,6 +376,9 @@ var car_tall := 1.0  # the car stretched up the screen, where the ground is seen
 var car_off := Vector2.ZERO  # and shown higher by this, when it is off the ground or up a ramp there
 var cam_goal_zoom := 1.0
 var cam_goal_pos := Vector2.ZERO
+var eye := Vector2.INF  # see _ease_eye
+var eye_v := Vector2.ZERO
+var eye_was := Vector2.ZERO
 var car_model := ""
 var flakes: Array = []  # torn paper bits flying
 var car_siren := false  # it has a light bar, flashing (siren.gd)
@@ -1185,7 +1190,9 @@ func _chunk(from: int, to := -1, parent: Node = null) -> Node2D:
 			if m - 1 - j < 14:
 				j = m - 1
 			_stroke(holder, edge, bend, nrm, side, i, j, ink)
-			i = j + (1 if rng.randf() < 0.15 else -1)  # pencil lifted: a small gap, or the next stroke overlaps
+			if walls and j == m - 1:
+				break
+			i = j + (1 if rng.randf() < 0.15 and not walls else -1)  # pencil lifted: a small gap, or the next stroke overlaps
 			i = maxi(i, 0)
 		# A palm dragged through fresh graphite smears it, on the side the hand rests (screen right).
 		if ink[4] > 0.0 and rng.randf() < ink[4]:
@@ -1744,6 +1751,7 @@ func _process(delta: float) -> void:
 	if state == "home" and start_page != null and start_page.garage != null:
 		start_page.garage.showroom.late_update()  # (the close look's 3D camera, after the page's camera has moved)
 	_levels(delta)
+	cam.force_update_scroll()  # (a new offset left the old centre standing for a frame: the whole world stopped and then jumped)
 	depth.update(delta, cam.get_screen_center_position(), _ground(pos))
 	depth.tidy(lens[0] - 600.0)
 	towers.update(delta)
@@ -1937,11 +1945,16 @@ func _move(delta: float) -> void:
 	if in_lot:
 		return
 	var out_side := signf((pos - road[i]).dot(Vector2.from_angle(_dir_at(i) + PI * 0.5)))
-	if off > half + 34.0 and (inks.red_here(lens[i]) or street.red_side_at(lens[i], out_side)):  # fully over a red line (a bridge's, or one beside a building)
+	if off > half + 34.0 and not _open_edge(lens[i], out_side) and (inks.red_here(lens[i]) or street.red_side_at(lens[i], out_side)):  # fully over a red line (a bridge's, or one beside a building)
 		inks.mark_out(pos)
 		_crash("Over the red line")
 	if off > half + 170.0:
 		_crash("Lost the road")
+
+
+## Where the road has no edge on that side (rush.gd: a station's way in and out).
+func _open_edge(_l: float, _side: float) -> bool:
+	return false
 
 
 var wall_hit := -9.0  # when it last struck something solid
@@ -1955,6 +1968,8 @@ var wall_aim := Vector2.ZERO  # where the car is turned to, until it runs free o
 var wall_t := 0.0  # s left of that turn
 var wall_v := INF  # the speed it has left, reached within a moment
 var shove := Vector2.ZERO  # what throws it back, dying away
+const KNOCK_REST := 1.5  # s two have to be apart before the next light touch is heard
+var knocks := {}  # who -> see fresh_knock
 
 
 ## Against something solid. Nothing jumps: the car is pressed out of it (`way`) and thrown back a little, it keeps the speed it
@@ -1979,6 +1994,8 @@ func _against(way: Vector2, rail: bool, mat := "") -> void:
 	if not fresh:  # (still leaning on it)
 		wall_n = nrm
 		wall_t = maxf(wall_t, 0.25)
+		if knocks.has("wall"):
+			knocks["wall"][0] = clock
 		return
 	var along := nrm.orthogonal()
 	var lean := d.dot(along)
@@ -2004,7 +2021,7 @@ func _against(way: Vector2, rail: bool, mat := "") -> void:
 		if deep == Vector2.ZERO or q.dot(nrm) < (pos + deep).dot(nrm):
 			deep = q - pos
 	slip_v = slip_v * 0.5 + clampf(deep.cross(nrm) * speed * into * 0.0003, -1.3, 1.3)
-	if since > 0.25:
+	if fresh_knock("wall", into):
 		var at := pos - nrm * 16.0
 		hit_sound(mat if mat != "" else ("rail" if rail else "wall"), at, into)
 		if into > 0.6 and not rail:
@@ -2092,7 +2109,7 @@ func _seam_bump() -> void:
 			if depth.flat_k(pos) < 0.5:
 				continue  # (on a big set piece's level ground there is no step to feel)
 			jolt_t = clock
-			jolt_k = 0.5
+			jolt_k = 0.5 if get("plan") == null else 0.0  # (the checkpoint rush crosses one every few seconds)
 			speed *= 0.97
 			slip_v += rng.randf_range(-1.0, 1.0) * jolt_k * 1.5  # (a kick to the body's swing)
 			_play("land", -10.0, 1.1)
@@ -2441,6 +2458,16 @@ func _play_at(kind: String, at: Vector2, db: float, pitch := 1.0, vary := true) 
 	p.pitch_scale = pitch * (rng.randf_range(0.94, 1.06) if vary else 1.0)
 	p.play()
 	return p
+
+
+## Something the car leans on or bounces along is heard (and felt) once, not over and over: again only after they have been apart
+## for a while, or when it is plainly a harder knock. Asked on every frame of the touch, by every mode (race.gd, rush_rival.gd, _against).
+func fresh_knock(who: String, heavy: float) -> bool:
+	var was: Array = knocks.get(who, [-9.0, -1.0, -9.0])  # [when they last touched, how hard the one heard was, when that was]
+	var loud: float = was[1] if clock - float(was[0]) < KNOCK_REST else -1.0
+	var fresh := heavy > 0.045 and heavy >= minf(loud + 0.2, 0.8) and clock - float(was[2]) > 0.6  # (a mere lean makes no sound; a full hit always does)
+	knocks[who] = [clock, heavy if fresh else loud, clock if fresh else was[2]]
+	return fresh
 
 
 ## The car hitting something: what it is made of (HIT), how hard (0..1).
@@ -2833,7 +2860,7 @@ func _intro(delta: float) -> void:
 		pos += Vector2.from_angle(vdir) * speed * delta
 	var done := off_line or start_page.drive_exit(delta)
 	_marks()
-	if start_page.menu.map_id() != "open_road":
+	if start_page.menu.mode_id() != "endless":
 		off_line = done
 		if map_cover == null and (done or start_page.driver.s > start_page.driver.total * 0.5):
 			map_cover = ColorRect.new()
@@ -2885,9 +2912,22 @@ func _follow(delta: float) -> void:
 	var z := _drive_zoom()
 	_look_ahead(delta, z)
 	z = exp(lerpf(log(home_z), log(z), u))
-	_aim(home_at.lerp(pos + lead, u), z, lerpf(page_lean, 1.0, u), 0.0, lerpf(PIT_PITCH, PITCH, u), lerpf(PIT_LENS, LENS, u))
-	var shake := 7.0 * _jolt()
-	cam.offset = Vector2(rng.randf_range(-shake, shake), rng.randf_range(-shake, shake))
+	_ease_eye(delta)
+	_aim(home_at.lerp(eye + lead, u), z, lerpf(page_lean, 1.0, u), 0.0, lerpf(PIT_PITCH, PITCH, u), lerpf(PIT_LENS, LENS, u))
+	cam.offset = Vector2(0.25, 1.0) * 6.0 * _jolt() * sin((clock - jolt_t) * 34.0)  # (one soft bob: thrown about at random it looked like stutter)
+
+
+## What the camera follows: the car as it travels, but where the car is pushed aside all at once (out of a wall, off another
+## car) the view comes after it softly, instead of the whole world jumping by that much.
+func _ease_eye(delta: float) -> void:
+	if eye.distance_squared_to(pos) > 200.0 * 200.0 or delta <= 0.0:  # (just put there)
+		eye = pos
+		eye_was = pos
+		eye_v = Vector2.from_angle(vdir) * speed
+		return
+	eye_v = eye_v.lerp((pos - eye_was) / delta, 1.0 - exp(-delta * 14.0))
+	eye_was = pos
+	eye = (eye + eye_v * delta).lerp(pos, 1.0 - exp(-delta * 9.0))
 
 
 func _drive_zoom() -> float:

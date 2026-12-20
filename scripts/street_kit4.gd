@@ -1175,6 +1175,7 @@ static func train(jobs: Array, line: PackedVector2Array, d0: float, coaches: int
 		var dirv := (b - a).normalized()
 		var body := Kit._obox((a + b) * 0.5, dirv, Vector2(l * 0.5, 10.0))
 		Kit.shadow(jobs, body, 14.0)
+		Kit.shine(p1[0] if not loco else p0[0] - dirv * 60.0, 8.0, Color(1.0, 0.86, 0.6), 52.0 if not loco else 110.0)
 		if not Kit.old:
 			_stand_coach(jobs, body, dirv, l, loco, Color(0.88, 0.34, 0.27) if loco else tint.lightened(0.22))
 			d += l + gap
@@ -1445,6 +1446,8 @@ static func _stand_station(jobs: Array, at_: Vector2, tan: Vector2, nv: Vector2,
 ## One of: striped barricade boards with warning lamps, cones and a ROAD CLOSED sign; a row of concrete
 ## barriers with a no-entry sign; or construction fencing with sandbags and cones.
 static func roadblock(jobs: Array, mouth: Vector2, across: Vector2, into: Vector2, w: float, r: RandomNumberGenerator) -> void:
+	for e: float in [-0.4, 0.4]:
+		Kit.shine(mouth + into * 10.0 + across * w * e, 17.0, Color(1.0, 0.6, 0.14), 58.0, "blink")
 	match r.randi() % 3:
 		0:
 			for row in 2:
