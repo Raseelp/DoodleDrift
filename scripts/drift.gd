@@ -154,7 +154,7 @@ const SOUNDS := {
 	"best": ["res://sounds/ui/best.ogg"],
 	"medal": ["res://sounds/ui/medal.ogg"],
 	"cheer_small": ["res://sounds/crowd/cheer_small.ogg"],
-	"pop": ["res://sounds/ui/popper_1.ogg", "res://sounds/ui/popper_2.ogg"],
+	"pop": ["res://sounds/ui/popper_1.ogg", "res://sounds/ui/popper_2.ogg", "res://sounds/ui/popper_3.ogg", "res://sounds/ui/popper_4.ogg"],
 	"rustle": ["res://sounds/ui/rustle.ogg"],
 	"cheer_big": ["res://sounds/crowd/cheer_big.ogg"],
 	"plane_land": ["res://sounds/amb/plane_land.ogg"],
@@ -3551,6 +3551,13 @@ static func _retired(cfg: ConfigFile) -> void:
 	for old in [["total", "coins"], ["dev", "own_all"]]:
 		if cfg.has_section_key(old[0], old[1]):
 			cfg.erase_section_key(old[0], old[1])
+			changed = true
+	# (one dev switch opens everything now, there were two)
+	for old in ["all_cars", "all_maps"]:
+		if cfg.has_section_key("dev", old):
+			if cfg.get_value("dev", old):
+				cfg.set_value("dev", "unlock_all", true)
+			cfg.erase_section_key("dev", old)
 			changed = true
 	# (cars are won in duels now: a save driving one that isn't won drives the first car)
 	if not Vehicles.owns(cfg, String(cfg.get_value("dev", "car", Vehicles.STARTER))):

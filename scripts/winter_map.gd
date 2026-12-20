@@ -19,9 +19,7 @@ void fragment() {
 	COLOR.a *= 1.0 - open * 0.84 * (1.0 - smoothstep(70.0, 140.0, distance(scr, car_s)));
 }
 """
-## Dry road, wet, packed snow, slush, ice: how hard it turns, how much further its tail comes round (degrees), how soon the
-## swing settles, how much a drift slows it, and its speed, each against a dry road's.
-const GRIP := [[1.0, 0.0, 1.0, 1.0, 1.0], [0.96, 3.0, 0.94, 0.9, 1.0], [0.9, 8.0, 0.84, 0.72, 1.0], [0.92, 4.0, 0.92, 1.25, 0.9], [0.82, 13.0, 0.74, 0.5, 1.02]]
+const GRIP := Winter.GRIP
 const SOFT := 0.6  # the pace on deep snow or grass beside the road
 const WILD := 360.0  # px from the middle of the road: no further than this
 const TRAIN_EVERY := 30.0  # s: time enough for all of it to be over the viaduct and gone
@@ -157,13 +155,35 @@ func _fill() -> void:
 	run = h["run"]
 
 
+## The line lies any way here: along the road to it.
+func _grid() -> Array:
+	var n := city.way.size()
+	return [city.way[n - 17], city._dir(n - 17).angle()]
+
+
+func _road_feel() -> Array:
+	return Winter.feel(land.kinds)
+
+
+func _solids(_p: Vector2) -> Array:
+	return [0]
+
+
+## What stands here is a map of how far it is to the nearest solid thing: the deepest of the car's corners and the middles of its sides.
+func _pressed(box: PackedVector2Array, _it: Variant) -> Vector2:
+	var deep := 0.0
+	var where := Vector2.ZERO
+	for k in 4:
+		for q: Vector2 in [box[k], (box[k] + box[(k + 1) % 4]) * 0.5]:
+			var d := land.room(q)
+			if d < deep:
+				deep = d
+				where = q
+	return land.out_of(where) * -deep if deep < -0.3 else Vector2.ZERO
+
+
 func _reset() -> void:
 	super._reset()
-	var n := city.way.size()
-	pos = city.way[n - 17]
-	prev_y = pos.y
-	heading = city._dir(n - 17).angle()
-	vdir = heading
 	for o in astray:
 		o.erase("astray")
 		o["sy"] = (o["home"] as Vector2).rotated(-YAW).y  # (back where it stood: drawn in its place again)
@@ -193,7 +213,7 @@ func _feel(delta: float) -> void:
 		hd_dry = hd.duplicate(true)
 		hd = hd.duplicate(true)
 	var lies := land.lies(pos)
-	var k := at_i if lap_on else 0
+	var k := at_i if lap_on or race != null else 0  # (a race is over the line before the car stops)
 	var n := city.way.size()
 	var near := INF
 	var here := k
@@ -423,18 +443,29 @@ func _knock(o: Dictionary, burst := false) -> void:
 
 # ---------------------------------------------------------------- the lap: as city_map.gd has it, with a line that lies any way
 
+func _stand_back() -> float:
+	return 30.0  # (clear of the posts the flags hang from)
+
+
 func _gates(was: Vector2, delta: float) -> void:
+	if race != null and race.phase != "race" or over_t >= 0.0:
+		return
 	var n := city.way.size()
 	var line: Vector2 = city.way[0]
 	var d := city._dir(0)
 	var ahead := (pos - line).dot(d)
-	if (was - line).dot(d) < 0.0 and ahead >= 0.0 and absf((pos - line).cross(d)) < City.ROAD + 14.0:
-		_pop_line()
+	var over := (was - line).dot(d) < 0.0 and ahead >= 0.0 and absf((pos - line).cross(d)) < City.ROAD + 14.0
+	if race != null and not lap_on and ahead >= 0.0:  # (or knocked over it, between two frames)
+		over = true
+	if over:
 		if lap_on and at_i <= n - 60 and at_i > n / 2:
+			if race != null:
+				race.cut()
+				return
 			_cut(n - 1)
 		if lap_on and at_i > n - 60:
 			_passed()
-		else:
+		elif race == null or not lap_on:  # (in a race, turning back over the line doesn't start the laps again)
 			_set_off()
 		return
 	if not lap_on:
@@ -454,7 +485,7 @@ func _gates(was: Vector2, delta: float) -> void:
 		_found()
 	else:
 		_look_back(delta)
-	if run_t > 400.0:
+	if run_t > 400.0 and race == null:
 		lap_on = false
 		at_i = 0
 
@@ -606,22 +637,33 @@ func _graze(delta: float) -> void:
 
 func _spray(delta: float) -> void:
 	spray_t += delta
-	if spray_t < 0.028 or state != "play" or speed < 130.0:
+	if spray_t < 0.028 or state != "play":
 		return
+	if race != null and bits.size() < 80:  # (the rivals', while there is room for it)
+		for one in race.rivals:
+			var at_: Rival.Driver = one.rival.at
+			if one.rival.visible and at_.speed > 130.0 and at_.pos.distance_squared_to(pos) < 640000.0:
+				_throw_up(at_, land.kinds[posmod(at_.k, land.kinds.size())])
 	spray_t = 0.0
-	var k := on
-	if on < 0:
-		if land.lies(pos) != 1:
+	if speed < 130.0:
+		return
+	_throw_up(self, on)
+
+
+## What a car's back wheels throw up off this ground (`c`: the player's, or a rival's driver: the same names).
+func _throw_up(c: Variant, k: int) -> void:
+	if k < 0:
+		if land.lies(c.pos) != 1:
 			return
 		k = 2
-	var hard := clampf(slip * 1.6, 0.0, 1.0) * clampf(speed / 350.0, 0.3, 1.0)
+	var hard: float = clampf(c.slip * 1.6, 0.0, 1.0) * clampf(c.speed / 350.0, 0.3, 1.0)
 	if k == 0 or (hard < 0.2 and k != 3):
 		return
-	var back := -Vector2.from_angle(heading)
+	var back := -Vector2.from_angle(c.heading)
 	for e: float in [-1.0, 1.0]:
 		if luck.randf() < 0.35 + hard * 0.65:
-			var p := pos + back * float(hd["CAR_LEN"]) * 0.36 + back.orthogonal() * e * float(hd["CAR_R"]) * 0.7
-			_bit(p, 2.0, Vector2.from_angle(vdir) * speed * 0.35 + back * luck.randf_range(30.0, 130.0) + back.orthogonal() * e * luck.randf_range(0.0, 80.0), luck.randf_range(30.0, 60.0 + 120.0 * hard), luck.randf_range(1.6, 3.0 + 2.6 * hard) * (0.7 if k == 1 else 1.0), SPRAY[k], luck.randf_range(0.3, 0.65))
+			var p: Vector2 = c.pos + back * float(c.hd["CAR_LEN"]) * 0.36 + back.orthogonal() * e * float(c.hd["CAR_R"]) * 0.7
+			_bit(p, 2.0, Vector2.from_angle(c.vdir) * c.speed * 0.35 + back * luck.randf_range(30.0, 130.0) + back.orthogonal() * e * luck.randf_range(0.0, 80.0), luck.randf_range(30.0, 60.0 + 120.0 * hard), luck.randf_range(1.6, 3.0 + 2.6 * hard) * (0.7 if k == 1 else 1.0), SPRAY[k], luck.randf_range(0.3, 0.65))
 
 
 # ---------------------------------------------------------------- drawing it

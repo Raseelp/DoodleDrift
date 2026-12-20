@@ -4,6 +4,7 @@ extends Node2D
 ## from where it started (nothing is kept up every frame), and they all go in one draw, from one picture
 ## (art/ink/dust.png, made by tools/dust_texture.py).
 
+const Wash = preload("res://scripts/wash.gd")
 const GRAINS := [Color(0.53, 0.48, 0.79), Color(0.22, 0.23, 0.46), Color(0.95, 0.72, 0.27), Color(0.83, 0.63, 0.25)]
 const STARS := [Color(1.0, 0.9, 0.6), Color(1.0, 0.9, 0.6), Color(0.72, 0.67, 0.95)]
 const MAX_GRAINS := 300
@@ -17,6 +18,8 @@ var now := 0.0
 var dacc := 0.0
 var count := 0
 var density := 1.0  # the graphics setting: half on Low
+var cars := []  # in a race: all of them (wash.gd),
+var mine := 0  # and which is its own
 var rng := RandomNumberGenerator.new()
 
 
@@ -52,13 +55,34 @@ func step(delta: float) -> void:
 		if now - float(grains[i][2]) >= float(grains[i][3]):
 			grains[i] = grains[-1]
 			grains.pop_back()
+	if not cars.is_empty() and not grains.is_empty():
+		_part(delta)
 	queue_redraw()  # (once more after the last one goes, so it's wiped)
+
+
+## Where a grain is (but for how far it has risen).
+func _at(d: Array) -> Vector2:
+	return (d[0] as Vector2) + (d[1] as Vector2) * ((1.0 - exp(-DRAG * (now - float(d[2])))) / DRAG)
+
+
+## It makes way for the cars that come through it.
+func _part(delta: float) -> void:
+	var box := Rect2(_at(grains[0]), Vector2.ZERO)
+	for k in range(0, grains.size(), 12):
+		box = box.expand(_at(grains[k]))
+	for c: Wash.Car in Wash.near(cars, mine, box):
+		var k := c.firm(delta)
+		for d: Array in grains:
+			var way := c.part(_at(d), 5.0)
+			if way != Vector2.ZERO:
+				d[0] += way * k + c.t * c.v * 0.1 * k * delta
 
 
 func _draw() -> void:
 	var n := grains.size()
 	if n == 0:
 		return
+	var own: Wash.Car = cars[mine] if not cars.is_empty() else null  # (drawn over the cars then: none of it over its own)
 	var up := Vector2.UP.rotated(g.cam_rot)
 	var side := Vector2.RIGHT.rotated(g.cam_rot)
 	var pts := PackedVector2Array()
@@ -80,6 +104,8 @@ func _draw() -> void:
 		else:
 			s *= 1.15 * (1.0 - 0.5 * t)
 			col.a = 0.92 * (1.0 - smoothstep(0.5, 1.0, t))
+		if own != null:
+			s *= smoothstep(-2.0, 8.0, own.gap(at))
 		var x := side * s
 		var y := up * s
 		var o := k * 4

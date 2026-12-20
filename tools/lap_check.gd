@@ -29,7 +29,7 @@ func _ready() -> void:
 	if a[0] == "drive":
 		d = JSON.parse_string(FileAccess.get_file_as_string(a[2]))
 		cfg.set_value("dev", "car", d["car"])
-		cfg.set_value("dev", "all_cars", true)
+		cfg.set_value("dev", "unlock_all", true)
 	cfg.save("user://drift.cfg")
 	c = load("res://scripts/%s.gd" % MAPS[a[1]]).new()
 	c.event = a[1]

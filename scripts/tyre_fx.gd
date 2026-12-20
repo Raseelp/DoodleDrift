@@ -4,6 +4,7 @@ extends Node2D
 ## Each kind is one MultiMesh, so each is one draw call however many particles are alive.
 ## This node sits under the car (smudge, rubber, crumbs); `over` sits above it (smoke).
 
+const Wash = preload("res://scripts/wash.gd")
 const CAP := {"smoke": 135, "rubber": 240, "smudge": 135, "crumbs": 255}
 const CRUMB_COLS := [Color("e9a4ad"), Color("e4949f"), Color("bdb8b3"), Color("c9c3bd"), Color("9a9694"), Color("d8b0b5")]
 const DIRTY := Color("8f8a88")  # a crumb that picked up graphite
@@ -21,6 +22,8 @@ var alive := {}
 var mm := {}
 var bufs := {}  # per kind: 12 floats an instance (2D transform, then colour), sent in one call
 var acc := {"smoke": 0.0, "rubber": 0.0, "smudge": 0.0, "crumbs": 0.0}
+var cars := []  # in a race: all of them (wash.gd),
+var mine := 0  # and which is its own
 var rng := RandomNumberGenerator.new()
 var now := 0.0  # this effect's own clock (a particle keeps its birth time, and a resting one its wake time)
 var density := 1.0  # the graphics setting: 0.5 on Low (half the particles, each updated by script every frame)
@@ -177,13 +180,22 @@ func step(delta: float) -> void:
 		var cr: PackedFloat32Array = d["cr"]
 		var cg: PackedFloat32Array = d["cg"]
 		var cb: PackedFloat32Array = d["cb"]
-		for fld in ["px", "py", "vx", "vy", "life", "rot", "wake"]:
+		for fld in ["px", "py", "vx", "vy", "life", "rot", "wake", "peak"]:
 			d[fld] = PackedFloat32Array()
 		var b: PackedFloat32Array = bufs[kind]
 		bufs[kind] = PackedFloat32Array()
 		var wrote := false
 		var n: int = CAP[kind]
 		var t_in := 0.25 if floats else 0.05
+		var near := []  # (the cars that come through it)
+		var own: Wash.Car = null
+		if kind == "smoke" and not cars.is_empty():
+			own = cars[mine]
+			var box := Rect2()
+			for i in range(0, n):
+				if life[i] > 0.0:
+					box = Rect2(px[i], py[i], 0.0, 0.0) if box == Rect2() else box.expand(Vector2(px[i], py[i]))
+			near = Wash.near(cars, mine, box)
 		var gone_by := 0.0  # (inside the loop: when its fade out begins)
 		for i in n:
 			var lf := life[i]
@@ -207,6 +219,15 @@ func step(delta: float) -> void:
 				px[i] += ux * delta
 				py[i] += uy * delta
 				rot[i] += vr[i] * delta * minf(1.0, sqrt(ux * ux + uy * uy) / 40.0 + 1.0)
+				for c: Wash.Car in near:
+					var way := c.part(Vector2(px[i], py[i]), 16.0)
+					if way != Vector2.ZERO:
+						var k := c.firm(delta)
+						px[i] += way.x * k
+						py[i] += way.y * k
+						vx[i] += (way.x * 3.0 + c.t.x * c.v * 0.15) * k
+						vy[i] += (way.y * 3.0 + c.t.y * c.v * 0.15) * k
+						peak[i] *= 1.0 - 0.3 * k
 			elif ux * ux + uy * uy > 0.25:
 				ux *= f
 				uy *= f
@@ -246,6 +267,8 @@ func step(delta: float) -> void:
 				sx = lerpf(sx, sy, 1.0 - u * u)
 				sy = sx
 				a *= peak[i]
+				if own != null:  # (thin over its own car)
+					a *= lerpf(0.35, 1.0, smoothstep(0.0, 30.0, own.gap(Vector2(px[i], py[i]))))
 			var cs := cos(rot[i])
 			var sn := sin(rot[i])
 			b[o] = cs * sx
@@ -263,6 +286,7 @@ func step(delta: float) -> void:
 		d["life"] = life
 		d["rot"] = rot
 		d["wake"] = wake
+		d["peak"] = peak
 		bufs[kind] = b
 		if wrote:  # (only sent to the GPU when something changed)
 			m.buffer = b

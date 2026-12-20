@@ -25,6 +25,8 @@ static var booting := false
 static var boot_total := 1
 static var sheets := {}  # id -> its sprite sheet (kept for the session: loaded again from disk each time home was built, ~70 ms on a PC)
 var showroom: RefCounted  # the close look at a car, in 3D
+var named := {}  # {k, id, t}: a car just won, in its spot: its name is written by it
+var name_node: Node2D
 var pending_drive := ""  # "drive this", waiting for the close look to finish closing
 
 func setup(start_page: Node) -> void:
@@ -49,6 +51,116 @@ func setup(start_page: Node) -> void:
 		showroom.warm_now(parked + [current()])
 	started = true
 	refresh()
+	_expect()
+
+
+## A car won since you were last here isn't in its spot yet: it is up the road, and comes in once the pit is there to be seen.
+func _expect() -> void:
+	var cars: Array = (_cfg_now().get_value("news", "cars", []) as Array)
+	if cars.is_empty():
+		return
+	var k := parked.find(cars[-1])
+	if k < 0:  # (you are driving it already: every car was open)
+		_seen_cars()
+		return
+	var s := _spot(k)
+	var p: Vector2 = s["p"]
+	var fwd := Vector2.from_angle(s["ang"])
+	var gate: Vector2 = sp.frame * Vector2(0.0, sp.MEET_TOP + 70.0)
+	var out: Vector2 = -sp.frame.y
+	var path := PackedVector2Array()
+	for i in 30:
+		path.append(gate + out * 480.0 * (1.0 - i / 30.0))
+	var line := p + fwd * 150.0
+	var c := clampf(gate.distance_to(line) * 0.55, 120.0, 300.0)
+	for i in 61:
+		path.append(gate.bezier_interpolate(gate - out * c, line + fwd * 110.0, line, i / 60.0))
+	for i in range(1, 21):
+		path.append(line.lerp(p, i / 20.0))
+	path = sp.avoid_path(path, obstacles(k), 30, 21)
+	var d = sp.get_script().get_script_constant_map()["Driver"].new()
+	d.set_path(path, false)
+	d.v = 300.0
+	d.vmax = 340.0
+	d.grip = 420.0
+	d.end_speed = 35.0
+	d.accel = 260.0
+	parking = {"k": k, "id": parked[k], "drv": d, "e0": 0.0, "e_off": 0.0, "e_v": 0.0, "new": true, "wait": 0.35}
+	name_node = sp.DrawNode.new()
+	name_node.draw_fn = _draw_name
+	g.hud.get_parent().add_child(name_node)
+	g.hud.get_parent().move_child(name_node, g.hud.get_index())
+
+
+## Dev: nothing has been won after all, so nothing is on its way here.
+func lose_new() -> void:
+	if parking.has("new"):
+		parking = {}
+	named = {}
+	if name_node != null:
+		name_node.queue_redraw()
+
+
+func _seen_cars() -> void:
+	var cfg: ConfigFile = sp._cfg()
+	cfg.set_value("news", "cars", [])
+	cfg.save(sp._c("SAVE"))
+	_saved()
+
+
+## Every frame it is on its way: waits for the pit, gives way to the car in its tricks, and throws up smoke as it swings round.
+func _coming(delta: float) -> bool:
+	var d = parking["drv"]
+	if parking.has("wait"):
+		if sp.mode != "home":
+			return false
+		parking["wait"] = float(parking["wait"]) - delta
+		if parking["wait"] > 0.0:
+			return false
+		parking.erase("wait")
+		_seen_cars()
+	for far: float in [60.0, 110.0]:
+		if (g.pos as Vector2).distance_to(d.at(minf(d.s + far, d.total))) < 85.0:
+			d.v = maxf(40.0, d.v - 620.0 * delta)
+	var swing: float = d.s - (d.total - 160.0)
+	if swing > 0.0 and d.s < d.total - 30.0:
+		if not parking.has("slid"):
+			parking["slid"] = 0.0
+			g._play("screech", -9.0, 1.05)
+		parking["slid"] = float(parking["slid"]) - delta
+		if parking["slid"] <= 0.0:
+			parking["slid"] = 0.07
+			var way := Vector2.from_angle(d.dir(d.s) + d.slip + d.extra)
+			g.fx.burst(d.at(d.s) - way * 28.0, -way, 0.35)
+	return true
+
+
+func _arrived() -> void:
+	if sp.mode not in ["home", "look", "swap"]:  # (you have set off, or gone to choose something: nobody there to be told)
+		return
+	named = {"k": parking["k"], "id": parking["id"], "t": 0.0}
+	g._play("stamp", -5.0, 1.0)
+	g._play("cheer_small", -8.0, 1.0)
+
+
+## Whose it is, on a scrap of paper laid by it, as in the corners of the screen: it is put down, written on, and goes again.
+func _draw_name(n: Node2D) -> void:
+	if named.is_empty() or not is_instance_valid(sp.menu.label):
+		return
+	var t: float = named["t"]
+	var s: String = "the %s is yours" % g.CARS[named["id"]]["name"]
+	var k: float = sp.menu._scale()
+	var font: Font = g.ui_font()
+	var size := Vector2(font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, 40).x + 48.0, 76.0)
+	var at: Vector2 = g._on_screen(_spot(named["k"])["p"]) + Vector2(0.0, 74.0 * k)
+	var room: float = size.x * 0.5 * k + 14.0
+	at.x = clampf(at.x, room, g.view.x - room)
+	var put := smoothstep(0.0, 0.18, t)
+	n.modulate.a = put * (1.0 - smoothstep(5.2, 5.8, t)) * sp.menu.label.modulate.a
+	n.draw_set_transform(at, -0.03, Vector2.ONE * k * lerpf(1.25, 1.0, put))
+	sp.menu._scrap(n, Rect2(-size * 0.5, size), 17, 1.0)
+	n.draw_string(font, Vector2(-size.x * 0.5 + 24.0, 14.0), s.left(int(maxf(0.0, t - 0.15) * 26.0)), HORIZONTAL_ALIGNMENT_LEFT, -1, 40, sp.RED)
+	n.draw_set_transform(Vector2.ZERO)
 
 
 ## How far the first start's warm-up has got, 0..1 (the loading page's pencil line).
@@ -163,7 +275,7 @@ func spot_on_page(k: int) -> Vector2:
 ## A tap on the meet while nothing is open: a parked car opens its close-up. True when it hit one.
 func tap_home(wp: Vector2) -> bool:
 	for k in parked.size():
-		if wp.distance_to(spot_on_page(k)) < 46.0:
+		if wp.distance_to(spot_on_page(k)) < 46.0 and not (parking.has("new") and k == int(parking["k"])):
 			_open(parked[k])
 			return true
 	return false
@@ -483,13 +595,20 @@ func end_swap() -> void:
 
 ## Every frame, wherever the page is (home, the drive out, the run's start): the old car parking by itself.
 func parking_step(delta: float) -> void:
-	if parking.is_empty():
+	if not named.is_empty():
+		named["t"] = float(named["t"]) + delta * (1.0 if sp.mode in ["home", "look", "swap"] else 8.0)
+		name_node.queue_redraw()
+		if named["t"] > 5.8:
+			named = {}
+	if parking.is_empty() or parking.has("new") and not _coming(delta):
 		return
 	var d = parking["drv"]
 	d.step(delta)
 	_settle(parking, delta)
 	d.extra = float(parking["e0"]) + float(parking["e_off"]) + PI * smoothstep(d.total - 160.0, d.total - 25.0, d.s)
 	if d.s >= d.total:
+		if parking.has("new"):
+			_arrived()
 		parking = {}
 	park.queue_redraw()
 	if sp.mode == "gone":  # (the page itself has stopped moving)

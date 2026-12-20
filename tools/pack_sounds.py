@@ -214,8 +214,8 @@ save('ui/sign', level(part(load(B % 3236), 0.28, 1.5, fout=0.12), -16))  # (as l
 save('ui/penalty', level(part(load(B % 3233), 2.1, 3.0, fout=0.15), -15))
 save('ui/start', level(part(load(M % 615), 0.08, 0.6, fout=0.1), -16))
 save('ui/finish', level(part(load(B % 1928), 0.0, 1.0, fout=0.3), -15))
-save('ui/popper_1', level(part(load(F % 26349), 0.04, 0.61, fout=0.15), -12))  # a new best: two party poppers (timed_map.gd _celebrate), and the stands at the line
-save('ui/popper_2', level(part(load(F % 458398), 0.0, 0.35, fout=0.1), -12))
+for k, (i, a, db) in enumerate([(1137, 0.022, -12), (1138, 0.012, -12), (1139, 0.016, -12), (1140, 0.034, -15)]):  # a firecracker: the confetti machines at the line, and a new best (timed_map.gd _celebrate)
+    save('ui/popper_%d' % (k + 1), level(part(load('bigsoundbank/%d.flac' % i), a, a + 0.85, fin=0.002, fout=0.3), db))
 save('ui/rustle', level(part(load(F % 416453), 77.0, 80.0, fin=0.4, fout=1.2), -22))  # the paper drifting down, then quiet
 save('ui/best', level(part(load(M % 600), 0.0, 1.6, fout=0.6), -15))
 save('ui/medal', level(part(load(M % 2015), 0.0, 1.6, fout=0.5), -15))

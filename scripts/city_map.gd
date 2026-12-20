@@ -87,6 +87,14 @@ func _ready() -> void:
 	poppers.draw_fn = _draw_poppers
 	world.add_child(poppers)
 	world.move_child(poppers, top.get_index())
+	popper_low = DrawNode.new()
+	popper_low.draw_fn = func(n: Node2D) -> void: _draw_paper_at(n, false)
+	world.add_child(popper_low)
+	world.move_child(popper_low, top.get_index())
+	popper_air = DrawNode.new()  # (what is in the air is over the cars)
+	popper_air.draw_fn = func(n: Node2D) -> void: _draw_paper_at(n, true)
+	world.add_child(popper_air)
+	world.move_child(popper_air, top.get_index() + 1)
 	fade_rect = ColorRect.new()
 	fade_rect.color = Color(0.97, 0.965, 0.95, 1.0)
 	fade_rect.size = view
@@ -218,6 +226,9 @@ func _reset() -> void:
 	_bank_chain()
 	airborne = false
 	lap_on = false
+	if over_t >= 0.0:
+		over_t = -1.0
+		lap_done = -9.0  # (it has been written up)
 	lap_no = 1
 	run_t = 0.0
 	cones_hit = 0
@@ -228,9 +239,10 @@ func _reset() -> void:
 	cam_rot = YAW
 	flow = Vector2.ZERO
 	lead = Vector2.ZERO
-	pos = city.way[0] + Vector2(0.0, 240.0)
+	var on := _grid()
+	pos = on[0]
 	prev_y = pos.y
-	heading = -PI * 0.5  # (up the screen, as every run sets off)
+	heading = on[1]
 	vdir = heading
 	at_i = 0
 	point = Vector2.ZERO
@@ -245,6 +257,26 @@ func _reset() -> void:
 	for p: Dictionary in roadside.put_back():  # (whatever was knocked over stands again)
 		p.erase("down")
 		crowd.people.append(p)
+
+
+## Where every run sets off from, and which way: up the screen.
+func _grid() -> Array:
+	return [city.way[0] + Vector2(0.0, 240.0), -PI * 0.5]
+
+
+## What the road is like at each point of the lap, for the rivals ([]: dry all the way; winter_land.gd feel).
+func _road_feel() -> Array:
+	return []
+
+
+## What a rival at p could drive into, one after another,
+func _solids(p: Vector2) -> Array:
+	return roadside._around(p, 60.0).filter(func(it: Dictionary) -> bool: return it["solid"])
+
+
+## and the way out of one of them for a car of this outline (zero: it doesn't touch it).
+func _pressed(box: PackedVector2Array, it: Variant) -> Vector2:
+	return Race.Roadside.apart(box, it["foot"])
 
 
 ## Dev: a rival driving this map's lap by itself, to look at (the settings: "watch a rival").
@@ -275,6 +307,17 @@ func _notification(what: int) -> void:
 		race.phase = "wait"
 		first = true
 		touches.clear()
+
+
+## Home, at what has just been opened: an elimination opens a map, the rest a way to play this one.
+func see_it() -> void:
+	var menu: GDScript = StartPage.HomeMenu
+	for i in menu.MAPS.size():
+		if menu.MAPS[i]["id"] == _lines():
+			menu.map_i = i
+			menu.last_map = i
+	menu.arrive = "maps" if race != null and race.knocks else "modes"
+	_home()
 
 
 ## Who the duel on this map is against.
@@ -408,8 +451,9 @@ func _passed(past := 0) -> void:
 		var since := past / maxf(_slow(), speed / 14.0)
 		run_t = maxf(0.0, run_t - since)
 		_finish("run")
-		_set_off()
-		run_t = since
+		if over_t < 0.0:
+			_set_off()
+			run_t = since
 	at_i = past
 	shown = past
 	_found()
@@ -430,7 +474,7 @@ func _set_off() -> void:
 
 ## Round the lap: how far the car has come, kept to by following it (a street cut off costs time: _cut).
 func _gates(was: Vector2, delta: float) -> void:
-	if race != null and race.phase != "race":
+	if race != null and race.phase != "race" or over_t >= 0.0:
 		return
 	var n := city.way.size()
 	var line: Vector2 = city.way[0]
@@ -438,7 +482,6 @@ func _gates(was: Vector2, delta: float) -> void:
 	if race != null and not lap_on and pos.y <= line.y:  # (or knocked over it, between two frames)
 		over = true
 	if over:
-		_pop_line()
 		if lap_on and at_i <= n - 60 and at_i > n / 2:  # (the end of it cut off)
 			if race != null:
 				race.cut()
@@ -569,26 +612,47 @@ func _draw_arrow(_n: Node2D) -> void:
 	pass
 
 
-# ---------------------------------------------------------------- party poppers at the line
+# ---------------------------------------------------------------- confetti machines at the line
 
-## A party popper on a wooden stake each side of the line, aimed up and across the road. As the car passes, the string is pulled:
-## a bang and a puff of smoke, it kicks back, its foil cap blows off, and paper and streamers fly up and out and come down on the
-## road. Then it is spent (open, streamers hanging out of it) until a fresh one is on.
-const POST := 24.0  # the stake's height
-const AIM_UP := 0.85  # how steeply the popper points up (radians from the ground)
-const TUBE := 34.0  # its length, string end to mouth
-const FRESH := 4.5  # s until a fresh one is on the stake
+## A confetti machine on the ground each side of the line, as at a concert: a black box with its switches, and two barrels on a
+## floor plate, one nearly upright and one aimed over the road. Every car that comes over the line sets them off: a bang, a flash
+## and smoke, the barrels kick, and paper and streamers fly up and out and come down on the road. Cars that cross it side by side
+## or overlapping are one bang; nose to tail they are one each.
+const AIMS := [1.36, 0.92]  # how steeply each barrel points up (radians from the ground),
+const STANDS := [-16.0, 16.0]  # and how far from the box's middle it stands, towards the road
+const TUBE := 31.0  # a barrel's length
+const BORE := 5.2  # half its width
+const BOX := Vector3(8.5, 7.5, 21.0)  # the box: half of it towards the road, half along it, its height
+const TOGETHER := 68.0  # px: one less than this in front of the next is beside it (a car is 76 long)
+const MOST_PAPER := 170  # (when there is more, what has been lying longest goes)
+const MOST_STREAMERS := 20
+const CASE := Color(0.2, 0.205, 0.25)
 var poppers: DrawNode
+var popper_low: DrawNode  # the paper on the road,
+var popper_air: DrawNode  # and in the air
+var popper_turn := INF  # how the view was turned when the machines were last drawn
+var popper_frame := 0
+var paper_was := false
+var bat_pts := PackedVector2Array()  # (the machines are gathered into one drawing)
+var bat_cols := PackedColorArray()
+var bat_idx := PackedInt32Array()
 var line_paper: Array = []  # [at Vector3, way Vector3, colour, turn, odd, age]
 var line_streamers: Array = []  # [trail Array of Vector3, way Vector3, colour, age]
 var popped_t := -99.0
+var line_was := {}  # each car: how far over the line it was,
+var line_t := {}  # and when it last came over it
 
 
-## Where the two stakes stand (beside the banner's posts) and the way each popper points: across the road.
+## Where the two machines stand (beside the banner's posts) and the way each points: across the road.
 func _stands() -> Array:
-	var line: Vector2 = city.way[0]
+	var line: Vector2 = city.way[0] - city._dir(0) * _stand_back()
 	var across := city._dir(0).orthogonal()
 	return [[line + across * (City.ROAD + 34.0), -across], [line - across * (City.ROAD + 34.0), across]]
+
+
+## How far before the line.
+func _stand_back() -> float:
+	return 0.0
 
 
 ## A point at height z, as it is seen: straight up the screen from where it stands.
@@ -596,39 +660,80 @@ func _pop_lift(p: Vector3) -> Vector2:
 	return Vector2(p.x, p.y) + Vector2(0.0, -1.0).rotated(cam_rot) * p.z
 
 
-func _pop_aim(way: Vector2) -> Vector3:
-	return Vector3(way.x * cos(AIM_UP), way.y * cos(AIM_UP), sin(AIM_UP))
+## A barrel's foot and the way it points.
+func _barrel(g: Vector2, way: Vector2, k: int) -> Array:
+	var foot := g + way * float(STANDS[k])
+	var up: float = AIMS[k]
+	return [Vector3(foot.x, foot.y, 6.0), Vector3(way.x * cos(up), way.y * cos(up), sin(up))]
 
 
-func _pop_kick() -> float:  # (it jumps back in the hand as it goes off, and settles)
+func _pop_kick() -> float:  # (the barrels jump back as they go off, and settle)
 	var t := clock - popped_t
-	return 7.0 * exp(-t * 9.0) * cos(t * 28.0) if t < 0.7 else 0.0
+	return 5.0 * exp(-t * 9.0) * cos(t * 28.0) if t < 0.7 else 0.0
+
+
+## Which cars have come over the line since the last frame, yours and the rivals'.
+func _line_step() -> void:
+	if state != "play" and state != "ready":
+		line_was.clear()
+		return
+	var line: Vector2 = city.way[0]
+	var d := city._dir(0)
+	var at := {"you": pos}
+	if race != null:
+		for one in race.rivals:
+			if one.rival.visible and not one.out:
+				at[one.id] = one.rival.at.pos
+	var now := {}
+	for k: String in at:
+		now[k] = ((at[k] as Vector2) - line).dot(d)
+	var bang := false
+	var over := now.keys().filter(func(k: String) -> bool:
+		var was: float = line_was.get(k, now[k])
+		return was < 0.0 and now[k] >= 0.0 and now[k] - was < 60.0 and absf(((at[k] as Vector2) - line).cross(d)) < City.ROAD + 14.0)
+	over.sort_custom(func(a: String, b: String) -> bool: return now[a] > now[b])  # (the first over it first)
+	for k: String in over:
+		var beside := false
+		for other: String in line_t:
+			if other != k and clock - float(line_t[other]) < 1.0 and absf(float(now.get(other, INF)) - float(now[k])) < TOGETHER:
+				beside = true
+		line_t[k] = clock
+		bang = bang or not beside
+	line_was = now
+	if bang:
+		_pop_line()
 
 
 func _pop_line() -> void:
-	if state != "play" and state != "ready":
-		return
+	if (city.way[0] as Vector2).distance_to(cam.get_screen_center_position()) > 1500.0:
+		return  # (nobody there to see or hear it)
 	popped_t = clock
 	for st: Array in _stands():
-		var g: Vector2 = st[0]
-		var aim := _pop_aim(st[1])
-		var mouth := Vector3(g.x, g.y, POST) + aim * TUBE
-		var side := Vector3(-aim.y, aim.x, 0.0).normalized()
-		for k in 40:  # the paper: a cone of it, fast at first (no more: each bit costs the phone its drawing every frame)
-			var sp := rng.randf_range(300.0, 640.0)
-			var go := aim * sp + side * rng.randf_range(-0.4, 0.4) * sp + Vector3(0, 0, rng.randf_range(-0.2, 0.3) * sp)
-			line_paper.append([mouth, go, PARTY[rng.randi() % PARTY.size()], rng.randf() * TAU, rng.randf() * TAU, 0.0])
-		for k in 5:  # and the streamers, long and curling
-			var sp := rng.randf_range(280.0, 520.0)
-			var go := aim * sp + side * rng.randf_range(-0.35, 0.35) * sp + Vector3(0, 0, rng.randf_range(0.0, 0.25) * sp)
-			line_streamers.append([[mouth], go, PARTY[k % PARTY.size()], 0.0, rng.randf() * TAU])
-		_play_at("pop", g, -2.0, rng.randf_range(0.95, 1.08))
+		for q in 2:
+			var b := _barrel(st[0], st[1], q)
+			var aim: Vector3 = b[1]
+			var mouth: Vector3 = (b[0] as Vector3) + aim * TUBE
+			var side := Vector3(-aim.y, aim.x, 0.0).normalized()
+			for k in 16:  # the paper: a cone of it, fast at first (no more: each bit costs the phone its drawing every frame)
+				var sp := rng.randf_range(300.0, 640.0)
+				var go := aim * sp + side * rng.randf_range(-0.4, 0.4) * sp + Vector3(0, 0, rng.randf_range(-0.2, 0.3) * sp)
+				line_paper.append([mouth, go, PARTY[rng.randi() % PARTY.size()], rng.randf() * TAU, rng.randf() * TAU, 0.0])
+			for k in 2 + q:  # and the streamers, long and curling
+				var sp := rng.randf_range(280.0, 520.0)
+				var go := aim * sp + side * rng.randf_range(-0.35, 0.35) * sp + Vector3(0, 0, rng.randf_range(0.0, 0.25) * sp)
+				line_streamers.append([[mouth], go, PARTY[(k + q * 2) % PARTY.size()], 0.0, rng.randf() * TAU])
+		_play_at("pop", st[0], -2.0, rng.randf_range(0.95, 1.08))
+	for k in line_paper.size() - MOST_PAPER:  # (it fades, sooner than it would have)
+		line_paper[k][5] = maxf(line_paper[k][5], 4.6)
+	for k in line_streamers.size() - MOST_STREAMERS:
+		line_streamers[k][3] = maxf(line_streamers[k][3], 4.6)
 
 
 func _party_step(delta: float) -> void:
 	super._party_step(delta)
 	if city == null or city.way.is_empty() or poppers == null:
 		return
+	_line_step()
 	for k in range(line_paper.size() - 1, -1, -1):
 		var b: Array = line_paper[k]
 		b[5] += delta
@@ -660,105 +765,220 @@ func _party_step(delta: float) -> void:
 				trail.pop_front()
 		if s_[3] > 6.0:
 			line_streamers.remove_at(k)
-	var near := (city.way[0] as Vector2).distance_to(cam.get_screen_center_position()) < 1500.0
-	if near or not line_paper.is_empty():
-		poppers.queue_redraw()  # (stood up to the screen, which turns: redrawn while it is in sight)
+	popper_frame += 1
+	if (city.way[0] as Vector2).distance_to(cam.get_screen_center_position()) < 1500.0:
+		# (stood up to the screen, which turns: at rest, only drawn again when it has)
+		var since := clock - popped_t
+		if since < 0.9 or (since > 1.15 and since < 1.95) or absf(angle_difference(popper_turn, cam_rot)) > 0.012 or popper_turn == INF:
+			popper_turn = cam_rot
+			poppers.queue_redraw()
+	if not line_paper.is_empty() or not line_streamers.is_empty() or paper_was:
+		paper_was = not line_paper.is_empty() or not line_streamers.is_empty()  # (once more after the last of it, so it's wiped)
+		popper_air.queue_redraw()
+		if popper_frame % 5 == 0 or not paper_was:  # (what lies on the road only fades)
+			popper_low.queue_redraw()
+
+
+## Into the machines' one drawing: a flat shape (its corners go round it), in one colour or two (its first half, its second),
+func _bat(pts: PackedVector2Array, col: Color, col2 := Color.TRANSPARENT) -> void:
+	var o := bat_pts.size()
+	var n := pts.size()
+	bat_pts.append_array(pts)
+	for i in n:
+		bat_cols.append(col if col2.a == 0.0 or i < n / 2 else col2)
+	for i in range(1, n - 1):
+		bat_idx.append(o)
+		bat_idx.append(o + i)
+		bat_idx.append(o + i + 1)
+
+
+## a line,
+func _bat_line(a: Vector2, b: Vector2, col: Color, wide: float) -> void:
+	var w := (b - a).normalized().orthogonal() * wide * 0.5
+	_bat(PackedVector2Array([a + w, b + w, b - w, a - w]), col)
+
+
+func _bat_ring(pts: PackedVector2Array, col: Color, wide: float) -> void:
+	for i in pts.size():
+		_bat_line(pts[i - 1], pts[i], col, wide)
+
+
+## and a dot.
+func _bat_dot(at: Vector2, r: float, col: Color, sides := 8) -> void:
+	var pts := PackedVector2Array()
+	for i in sides:
+		pts.append(at + Vector2.from_angle(TAU * i / sides) * r)
+	_bat(pts, col)
+
+
+## One of the machine's flat-sided parts, stood on the page at `c`: `half` of it along `a` and across it, from z0 to z1.
+func _draw_box(c: Vector2, a: Vector2, half: Vector2, z0: float, z1: float, col: Color) -> void:
+	var b := a.orthogonal()
+	var down := Vector2(0.0, 1.0).rotated(cam_rot)
+	var light := Vector2(-0.6, -0.8).rotated(cam_rot)
+	var around := PackedVector2Array([c + a * half.x + b * half.y, c - a * half.x + b * half.y, c - a * half.x - b * half.y, c + a * half.x - b * half.y])
+	var outs := [b, -a, -b, a]
+	for k in 4:
+		var out: Vector2 = outs[k]
+		if out.dot(down) < 0.03:
+			continue  # (turned away)
+		var p := around[k]
+		var q := around[(k + 1) % 4]
+		_bat(PackedVector2Array([p - down * z1, q - down * z1, q - down * z0, p - down * z0]), col.darkened(0.28 - 0.22 * out.dot(light)))
+		_bat_line(q - down * z1, q - down * z0, PEN, 1.3)
+		_bat_line(p - down * z1, p - down * z0, PEN, 1.3)
+		_bat_line(p - down * z0, q - down * z0, PEN, 1.3)
+	var lid := Transform2D(0.0, -down * z1) * around
+	_bat(lid, col.lightened(0.16))
+	_bat_ring(lid, PEN, 1.3)
+
+
+## The box's switches, on its sides along the road (the one that is seen): a small screen, the red switch and two blue sockets.
+func _draw_switches(g: Vector2, way: Vector2, firing: bool) -> void:
+	var up := Vector2(0.0, -1.0).rotated(cam_rot)
+	for side: float in [-1.0, 1.0]:
+		var out := way.orthogonal() * side
+		if out.dot(up) > -0.25:
+			continue
+		var x := way * (1.0 if way.dot(Vector2.RIGHT.rotated(cam_rot)) > 0.0 else -1.0)  # (left to right as it is seen)
+		var o := g + out * BOX.y
+		_bat(PackedVector2Array([o - x * 6.5 + up * 18.5, o + x * 0.5 + up * 18.5, o + x * 0.5 + up * 12.5, o - x * 6.5 + up * 12.5]), Color(0.55, 0.85, 0.9))
+		_bat_line(o - x * 5.5 + up * 16.6, o - x * 1.5 + up * 16.6, Color(0.15, 0.35, 0.45), 1.0)
+		_bat_line(o - x * 5.5 + up * 14.6, o - x * 2.8 + up * 14.6, Color(0.15, 0.35, 0.45), 1.0)
+		_bat(PackedVector2Array([o + x * 3.0 + up * 18.5, o + x * 6.8 + up * 18.5, o + x * 6.8 + up * 12.5, o + x * 3.0 + up * 12.5]), Color(1.0, 0.5, 0.35) if firing else Color(0.86, 0.2, 0.18))
+		for u: float in [-4.2, 0.6]:
+			_bat_dot(o + x * u + up * 7.6, 2.2, Color(0.25, 0.5, 0.9))
+			_bat_dot(o + x * u + up * 7.6, 0.9, Color(0.08, 0.1, 0.2), 5)
+		_bat_dot(o + x * 5.0 + up * 7.6, 1.5, Color(1.0, 0.75, 0.2) if firing else Color(0.35, 0.85, 0.4), 6)  # (its light: ready, or going off)
+
+
+func _draw_barrel(g: Vector2, way: Vector2, k: int, since: float) -> void:
+	var one := _barrel(g, way, k)
+	var aim: Vector3 = one[1]
+	var b3: Vector3 = (one[0] as Vector3) - aim * _pop_kick()
+	var b := _pop_lift(b3)
+	var m := _pop_lift(b3 + aim * TUBE)
+	var ax := (m - b).normalized()
+	var pp := ax.orthogonal()
+	if pp.dot(Vector2(-0.6, -0.8).rotated(cam_rot)) < 0.0:
+		pp = -pp  # (the lit side: light from the top left of the screen)
+	var u := Vector3(-aim.y, aim.x, 0.0).normalized()
+	var u2 := _pop_lift(u)
+	var v2 := _pop_lift(aim.cross(u))
+	var round_ := PackedVector2Array()
+	for i in 12:
+		round_.append(u2 * cos(TAU * i / 12.0) + v2 * sin(TAU * i / 12.0))
+	var foot := Transform2D(0.0, Vector2(BORE, BORE), 0.0, b) * round_
+	_bat(foot, CASE.darkened(0.35))
+	_bat_ring(foot, PEN, 1.3)
+	var steel := Color(0.7, 0.72, 0.78)
+	var trim: Color = PARTY[k]  # (a coloured band round each, and steel ones)
+	var edge := pp * BORE
+	var core := edge * 0.25
+	for f: Array in [[0.0, 1.0, CASE], [0.55, 0.74, trim], [0.9, 1.0, steel], [0.2, 0.27, steel]]:
+		var p := b.lerp(m, f[0])
+		var q := b.lerp(m, f[1])
+		var col: Color = f[2]
+		var lit := col.lightened(0.36)
+		_bat(PackedVector2Array([p + edge, q + edge, q + core, p + core]), col.lightened(0.1), lit)
+		_bat(PackedVector2Array([p + core, q + core, q - edge, p - edge]), lit, col.darkened(0.4))
+	_bat_line(b + edge, m + edge, PEN, 1.4)
+	_bat_line(b - edge, m - edge, PEN, 1.4)
+	var mouth := Transform2D(0.0, Vector2(BORE, BORE), 0.0, m) * round_
+	_bat(mouth, steel)
+	_bat(Transform2D(0.0, Vector2(BORE, BORE) * 0.74, 0.0, m) * round_, Color(0.07, 0.07, 0.1))
+	var loaded := smoothstep(1.2, 1.8, since)
+	if loaded > 0.0:  # the paper in it, for the next one
+		for i in 6:
+			var col: Color = PARTY[i]
+			_bat_dot(m + (round_[i * 2] * BORE * 0.4 if i > 0 else Vector2.ZERO), 1.25, Color(col, loaded), 5)
+	_bat_ring(mouth, PEN, 1.4)
+	if since < 0.1:  # the flash,
+		var f := 1.0 - since / 0.1
+		_bat_dot(m + ax * 7.0, 15.0 * f, Color(1.0, 0.86, 0.45, 0.6), 14)
+		_bat_dot(m + ax * 6.0, 8.0 * f, Color(1.0, 0.98, 0.88, 0.95), 12)
+	if since < 0.8:  # and the smoke
+		var f := since / 0.8
+		for i in 3:
+			_bat_dot(m + ax * (8.0 + f * 24.0 + i * 7.0), 5.0 + f * (14.0 + i * 4.0), Color(0.86, 0.86, 0.84, 0.5 * (1.0 - f)), 16)
 
 
 func _draw_poppers(n: Node2D) -> void:
 	if city == null or city.way.is_empty():
 		return
-	var light := Vector2(-0.6, -0.8).rotated(cam_rot)  # (light from the top left of the screen)
+	bat_pts.clear()
+	bat_cols.clear()
+	bat_idx.clear()
+	var down := Vector2(0.0, 1.0).rotated(cam_rot)
+	var sh := Vector2(7.0, 5.0).rotated(cam_rot)
 	var since := clock - popped_t
-	var spent := since < FRESH
 	for st: Array in _stands():
 		var g: Vector2 = st[0]
 		var way: Vector2 = st[1]
-		var aim := _pop_aim(way)
-		var base3 := Vector3(g.x, g.y, POST) - aim * _pop_kick()
-		var mouth3 := base3 + aim * TUBE
-		var top := _pop_lift(Vector3(g.x, g.y, POST))
-		# shadows on the ground: the stake's, and the popper's
-		var sh := Vector2(9.0, 7.0)
-		n.draw_line(g, g + sh * 1.6, Color(0.3, 0.33, 0.5, 0.16), 6.0)
-		n.draw_line(Vector2(base3.x, base3.y) + sh * 2.2, Vector2(mouth3.x, mouth3.y) + sh * 2.2, Color(0.3, 0.33, 0.5, 0.14), 14.0)
-		# the stake
-		var up_ := (top - g).normalized()
-		var w_ := up_.orthogonal() * 3.2
-		var lit_w := 1.0 if w_.dot(light) > 0.0 else -1.0
-		n.draw_polygon(PackedVector2Array([g + w_, top + w_, top - w_, g - w_]), PackedColorArray([Color(0.78, 0.6, 0.4) if lit_w > 0 else Color(0.5, 0.36, 0.24), Color(0.78, 0.6, 0.4) if lit_w > 0 else Color(0.5, 0.36, 0.24), Color(0.5, 0.36, 0.24) if lit_w > 0 else Color(0.78, 0.6, 0.4), Color(0.5, 0.36, 0.24) if lit_w > 0 else Color(0.78, 0.6, 0.4)]))
-		n.draw_polyline(PackedVector2Array([g + w_, top + w_, top - w_, g - w_]), PEN, 1.3, true)
-		# the popper: a cone of printed card, narrow at the string end
-		var b := _pop_lift(base3)
-		var m := _pop_lift(mouth3)
-		var ax := (m - b).normalized()
-		var pp := ax.orthogonal()
-		if pp.dot(light) < 0.0:
-			pp = -pp  # (pp: the lit side)
-		var rb := 4.2
-		var rm := 10.0
-		var body := Color(0.97, 0.78, 0.22)
-		n.draw_polygon(PackedVector2Array([b + pp * rb, m + pp * rm, m - pp * rm, b - pp * rb]), PackedColorArray([body.lightened(0.3), body.lightened(0.3), body.darkened(0.35), body.darkened(0.35)]))
-		for f: float in [0.12, 0.42, 0.72]:  # its stripes, wound round it
-			var red := Color(0.84, 0.2, 0.2)
-			var a0 := b.lerp(m, f)
-			var a1 := b.lerp(m, f + 0.12)
-			var c0 := b.lerp(m, f + 0.16)
-			var c1 := b.lerp(m, f + 0.28)
-			var r0 := lerpf(rb, rm, f)
-			var r1 := lerpf(rb, rm, f + 0.2)
-			n.draw_polygon(PackedVector2Array([a0 + pp * r0, a1 + pp * r0, c1 - pp * r1, c0 - pp * r1]), PackedColorArray([red.lightened(0.25), red.lightened(0.25), red.darkened(0.3), red.darkened(0.3)]))
-		n.draw_polyline(PackedVector2Array([b + pp * rb, m + pp * rm, m - pp * rm, b - pp * rb, b + pp * rb]), PEN, 1.5, true)
-		n.draw_line(b.lerp(m, 0.15) + pp * (rb + 1.2), b.lerp(m, 0.85) + pp * (rm - 1.0), Color(1, 1, 1, 0.55), 1.4)  # (a shine along the lit side)
-		# its mouth: the foil cap, or (spent) open, with streamers hanging out
-		var mouth_pts := PackedVector2Array()
-		for i in 17:
-			var t := TAU * i / 16.0
-			mouth_pts.append(m + pp * cos(t) * rm + ax * sin(t) * rm * 0.5)
-		if not spent:
-			var foil := PackedColorArray()
-			for i in 17:
-				foil.append(Color(0.88, 0.9, 0.95).lerp(Color(0.62, 0.66, 0.74), 0.5 + 0.5 * sin(i * 2.3)))
-			n.draw_polygon(mouth_pts, foil)
-			for i in 4:  # (crinkled)
-				var q := m + pp * (i - 1.5) * 3.6
-				n.draw_line(q - ax * 2.5, q + ax * 2.5 + pp * 1.5, Color(1, 1, 1, 0.8), 1.0)
-		else:
-			n.draw_colored_polygon(mouth_pts, Color(0.35, 0.22, 0.14))
-			for k in 4:
-				var col: Color = PARTY[k]
-				col.a = 1.0 - smoothstep(FRESH - 0.6, FRESH, since)
-				var hang := PackedVector2Array()
-				var from_ := m + pp * (k - 1.5) * 4.0
-				for i in 6:  # (draped over the rim and hanging down to the ground)
-					hang.append(from_ + ax * (i * 2.0) + (g - top).normalized() * i * i * 0.9 + pp * sin(i * 1.4 + k) * 2.0)
-				n.draw_polyline(hang, col, 2.0)
-		n.draw_polyline(mouth_pts, PEN, 1.4, true)
-		# the string and its tab, at the narrow end (pulled back as it goes off)
-		var pull := 9.0 + (10.0 if since < 0.25 else 0.0)
-		var tab := b - ax * pull + (g - top).normalized() * 6.0
-		n.draw_line(b, tab, Color(0.96, 0.96, 0.96), 1.4)
-		n.draw_set_transform(tab, ax.angle())
-		n.draw_rect(Rect2(-3.5, -2.5, 7.0, 5.0), Color(0.86, 0.24, 0.22))
-		n.draw_set_transform(Vector2.ZERO)
-		if since < 0.7:  # the bang: a puff of smoke from the mouth
-			var f := since / 0.7
-			for k in 3:
-				var at_ := m + ax * (8.0 + f * 22.0 + k * 6.0) + (top - g).normalized() * f * 10.0
-				n.draw_circle(at_, 6.0 + f * (16.0 + k * 4.0), Color(0.86, 0.86, 0.84, 0.55 * (1.0 - f)))
+		var along := way.orthogonal()
+		# the shadows, and its cable away from the road
+		_bat(PackedVector2Array([g + sh + way * 24.0 + along * 9.0, g + sh - way * 24.0 + along * 9.0, g + sh - way * 24.0 - along * 9.0, g + sh + way * 24.0 - along * 9.0]), Color(0.3, 0.33, 0.5, 0.2))
+		for k in 2:
+			var foot := g + way * float(STANDS[k]) + sh
+			_bat_line(foot, foot + sh * 2.6 + way * cos(AIMS[k]) * TUBE, Color(0.3, 0.33, 0.5, 0.16), BORE * 2.0)
+		var last := g - way * 22.0
+		for i in range(1, 13):
+			var next := g - way * (22.0 + i * 3.6) + along * sin(i * 0.75) * 5.0
+			_bat_line(last, next, Color(0.12, 0.12, 0.16), 2.0)
+			last = next
+		_draw_box(g, way, Vector2(24.0, 9.0), 0.0, 2.5, CASE.lightened(0.1))
+		var first := 0 if way.dot(down) >= 0.0 else 1  # (the barrel further up the screen, the box, the other)
+		_draw_barrel(g, way, first, since)
+		_draw_box(g, way, Vector2(BOX.x, BOX.y), 2.5, BOX.z, CASE)
+		_draw_switches(g, way, since < 0.5)
+		_draw_barrel(g, way, 1 - first, since)
+	RenderingServer.canvas_item_add_triangle_array(n.get_canvas_item(), bat_idx, bat_pts, bat_cols)
+
+
+## The paper and the streamers: what is lying on the road, or what is in the air (over the cars).
+func _draw_paper_at(n: Node2D, air: bool) -> void:
 	for s_: Array in line_streamers:
+		var trail: Array = s_[0]
+		if ((trail[-1] as Vector3).z > 0.0) != air:
+			continue
 		var col: Color = s_[2]
 		col.a = 1.0 - smoothstep(4.6, 6.0, float(s_[3]))
 		var pts := PackedVector2Array()
-		for q: Vector3 in s_[0]:
+		for q: Vector3 in trail:
 			pts.append(_pop_lift(q))
 		if pts.size() >= 2:
 			n.draw_polyline(pts, col, 2.4, true)
-	for b2: Array in line_paper:
-		var a := 1.0 - smoothstep(4.6, 6.0, float(b2[5]))
-		var col: Color = b2[2]
-		col.a = a
-		var p: Vector3 = b2[0]
-		n.draw_set_transform(_pop_lift(p), b2[3], Vector2(maxf(0.2, absf(cos(float(b2[3]) * 0.7 + float(b2[4])))) if p.z > 0.0 else 1.0, 1.0))
-		n.draw_rect(Rect2(-5.0, -3.0, 10.0, 6.0), col)
-	n.draw_set_transform(Vector2.ZERO)
+	var corners := PackedVector2Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	corners.resize(line_paper.size() * 4)
+	cols.resize(line_paper.size() * 4)
+	var up := Vector2(0.0, -1.0).rotated(cam_rot)
+	var o := 0
+	for b: Array in line_paper:  # (all in one draw)
+		var p: Vector3 = b[0]
+		if (p.z > 0.0) != air:
+			continue
+		var age: float = b[5]
+		var col: Color = b[2]
+		if age > 4.6:
+			col.a = 1.0 - smoothstep(4.6, 6.0, age)
+		var turn: float = b[3]
+		var x := Vector2.from_angle(turn)
+		var y := x.orthogonal() * 3.0
+		x *= 5.0 * maxf(0.2, absf(cos(turn * 0.7 + float(b[4])))) if air else 5.0
+		var c := Vector2(p.x, p.y) + up * p.z
+		corners[o] = c - x - y
+		corners[o + 1] = c + x - y
+		corners[o + 2] = c + x + y
+		corners[o + 3] = c - x + y
+		cols[o] = col
+		cols[o + 1] = col
+		cols[o + 2] = col
+		cols[o + 3] = col
+		idx.append_array([o, o + 1, o + 2, o, o + 2, o + 3])
+		o += 4
+	if o > 0:
+		corners.resize(o)
+		cols.resize(o)
+		RenderingServer.canvas_item_add_triangle_array(n.get_canvas_item(), idx, corners, cols)

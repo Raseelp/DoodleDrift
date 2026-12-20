@@ -30,8 +30,9 @@ const HANDS := {
 	"shelby": {"soon": 0.42, "calm": 0.88, "still": 1.0, "laps": [66.8, 65.1]},
 }
 
-## How long a lap of each map is against the city's (timed with tools/racing_line.gd: much the same for every car).
-const ROUND := {"city": 1.0, "airport": 1.0, "mall": 1.14}
+## How long a lap of each map is against the city's (timed with tools/racing_line.gd: much the same for every car, but for the village with its snow and ice).
+const ROUND := {"city": 1.0, "airport": 1.0, "mall": 1.14,
+	"winter": {"datsun": 1.22, "pickup": 1.243, "evo": 1.209, "s14": 1.257, "r34": 1.206, "mustang": 1.232, "buggy": 1.297, "polestar": 1.266, "shelby": 1.281}}
 
 static var _ways := {}  # map -> the way round it, worked out once: {off, p, ang, kap, ds}
 
@@ -57,18 +58,27 @@ var n := 0
 var top_at := PackedFloat32Array()  # how fast it wants to be at each point
 var show := PackedFloat32Array()  # and how far out its tail is to be there
 var hands: Dictionary
+# the ground at each point, against a dry road (winter_land.gd GRIP): how hard it turns, how much further the tail comes round
+# (degrees), how soon that settles, how much a slide slows it, and its speed
+var g_turn := PackedFloat32Array()
+var g_out := PackedFloat32Array()
+var g_calm := PackedFloat32Array()
+var g_slow := PackedFloat32Array()
+var g_top := PackedFloat32Array()
 var ask := 0.0  # the angle it is asking for
 var off_by := 0.0  # px right of its way
 
 
 ## [a good lap, the best one] of `car` round `map`, s.
 static func laps(car: String, map: String) -> Array:
-	return (HANDS[car]["laps"] as Array).map(func(s: float) -> float: return s * float(ROUND[map]))
+	var as_long: float = ROUND[map][car] if ROUND[map] is Dictionary else ROUND[map]
+	return (HANDS[car]["laps"] as Array).map(func(s: float) -> float: return s * as_long)
 
 
 ## `car` as the game drives it: hd as drift.gd _quicken leaves it. `lap`: s it is to take for a lap (0: as little as it can).
-## False if there is no way round this map.
-func setup(handling: Dictionary, map: String, car: String, points: PackedVector2Array, lap_s := 0.0) -> bool:
+## `ground`: what the road is like at each point ([]: dry all the way). `carry`: how much quicker it is on a straight than in
+## a tight bend, for that same lap. False if there is no way round this map.
+func setup(handling: Dictionary, map: String, car: String, points: PackedVector2Array, lap_s := 0.0, ground := [], carry := CARRY) -> bool:
 	hd = handling
 	hands = HANDS[car]
 	if not _ways.has(map) or (_ways[map]["off"] as PackedFloat32Array).size() != points.size():
@@ -76,13 +86,25 @@ func setup(handling: Dictionary, map: String, car: String, points: PackedVector2
 			return false
 	way = _ways[map]
 	n = points.size()
+	if ground.is_empty():
+		for one: PackedFloat32Array in [g_turn, g_calm, g_slow, g_top]:
+			one.resize(n)
+			one.fill(1.0)
+		g_out.resize(n)
+		g_out.fill(0.0)
+	else:
+		g_turn = ground[0]
+		g_out = ground[1]
+		g_calm = ground[2]
+		g_slow = ground[3]
+		g_top = ground[4]
 	var least := _speeds(INF)
 	lap_s *= 1.008  # (it is that much quicker than worked out)
 	if lap_s > least:
 		var bend := float(hd["SPEED"]) / CARRY  # (the speed it keeps to in a tight bend, found by trying)
-		for q in 6:
-			bend *= _speeds(bend) / lap_s
-		_speeds(bend)
+		for q in 8:
+			bend *= _speeds(bend, carry) / lap_s
+		_speeds(bend, carry)
 	_angles()
 	return true
 
@@ -122,16 +144,16 @@ static func _read(map: String, points: PackedVector2Array) -> bool:
 
 ## How fast it wants to be all the way round: what a bend lets it hold, and no more than `most` there (a little more where it is
 ## straighter), slowing down in time for it, and as it can pull away out of it. Returns how long a lap that makes, s.
-func _speeds(most: float) -> float:
+func _speeds(most: float, carry := CARRY) -> float:
 	var kap: PackedFloat32Array = way["kap"]
 	var ds: PackedFloat32Array = way["ds"]
 	top_at.resize(n)
 	for q in n:
 		var k_ := maxf(absf(kap[q]), 0.00001)
-		top_at[q] = minf(hd["SPEED"], minf(BEND * float(hd["FLOW_TURN"]) / k_, most * lerpf(CARRY, 1.0, smoothstep(0.0, 0.005, k_))))
+		top_at[q] = minf(float(hd["SPEED"]) * g_top[q], minf(BEND * float(hd["FLOW_TURN"]) * g_turn[q] / k_, most * lerpf(carry, 1.0, smoothstep(0.0, 0.005, k_))))
 	for q in range(n * 2 - 1, -1, -1):
 		var next := top_at[(q + 1) % n]
-		top_at[q % n] = minf(top_at[q % n], sqrt(next * next + 2.0 * BRAKE * ds[q % n]))
+		top_at[q % n] = minf(top_at[q % n], sqrt(next * next + 2.0 * BRAKE * g_slow[q % n] * ds[q % n]))
 	var v := top_at[n - 1]
 	var sum := 0.0
 	for q in n * 2:
@@ -175,7 +197,7 @@ func _angles() -> void:
 			while start_ > q - 12 and top_at[posmod(start_ - 1, n)] > top_at[posmod(start_, n)] + 0.5 and flat[posmod(start_ - 3, n)] == 0.0:
 				start_ -= 1
 			for i in range(start_, end - 2):
-				flat[posmod(i, n)] = right * deep
+				flat[posmod(i, n)] = right * minf(DEEPEST, deep + deg_to_rad(g_out[posmod(i, n)]))
 		q = end
 	q = 0
 	while q < n:  # (two bends the same way, close together: one drift)
@@ -194,7 +216,7 @@ func _angles() -> void:
 		for e in range(-3, 4):
 			sum += flat[posmod(i + e, n)]
 		sum /= 7.0
-		var need := asin(clampf(top_at[i] * kap[i] / float(hd["FLOW_TURN"]), -0.9, 0.9))
+		var need := asin(clampf(top_at[i] * kap[i] / (float(hd["FLOW_TURN"]) * g_turn[i]), -0.9, 0.9))
 		show[i] = need if need * sum > 0.0 and absf(need) > absf(sum) else sum
 
 
@@ -318,7 +340,8 @@ func step(delta: float) -> void:
 	# thrown right off its way: it makes straight for it, a little further on
 	var astray := smoothstep(90.0, 160.0, absf(off_by - lane))
 	var home := clampf(3.0 * wrapf((home_to() - pos).angle() - vdir, -PI, PI), -3.0, 3.0)
-	var grip := float(hd["FLOW_TURN"]) * maxf(0.15, minf(1.0, speed / 150.0))
+	var turns := float(hd["FLOW_TURN"]) * g_turn[i]
+	var grip := turns * maxf(0.15, minf(1.0, speed / 150.0))
 	var most := sin(DEEPEST)
 	var want := asin(clampf(lerpf(speed * (bend + back), home, astray) / grip, -most, most)) * smoothstep(0.0, 90.0, speed)  # (what it needs)
 	var out := lerpf(show[posmod(j, n)], show[posmod(j + 1, n)], ahead - j) * smoothstep(60.0, 170.0, speed) * (1.0 - astray)  # (and what it likes)
@@ -335,13 +358,13 @@ func step(delta: float) -> void:
 	var b := wrapf(heading - vdir, -PI, PI)
 	var w: float = slide["w"]
 	var spring: float = hd["SPRING"]
-	var damp := maxf(hd["DAMP"], 2.0 * float(hands["still"]) * sqrt(spring))
+	var damp := maxf(hd["DAMP"], 2.0 * float(hands["still"]) * sqrt(spring)) * lerpf(1.0, g_calm[i], 0.5)
 	var m := maxi(1, ceili(delta * 120.0))
 	var dt := delta / m
 	for q in m:
 		w += ((ask - b) * spring - w * damp) * dt
 		b = clampf(b + w * dt, -1.25, 1.25)
-		var can := float(hd["FLOW_TURN"]) * sin(b)
+		var can := turns * sin(b)
 		vdir += clampf(turn, minf(0.0, can) - SLACK, maxf(0.0, can) + SLACK) * minf(1.0, speed / 150.0) * dt
 	slide["b"] = b
 	slide["w"] = w
@@ -353,7 +376,7 @@ func step(delta: float) -> void:
 	if speed < to:
 		speed = minf(speed + _pull(speed) * delta, to)
 	else:
-		speed = maxf(to, speed - BRAKE * delta)
+		speed = maxf(to, speed - BRAKE * g_slow[i] * delta)
 	pos += (Vector2.from_angle(vdir) * speed + shove) * delta
 	if shove != Vector2.ZERO:
 		shove *= exp(-delta * 7.0)

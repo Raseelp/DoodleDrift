@@ -73,6 +73,8 @@ var home_cam := Vector2(0, 70)
 var settings_cam := Vector2(370, 300)
 var panel_top := 0.0  # the "settings" heading, level with the gear
 var panel_x := 395.0  # its left edge: just past the right edge of the screen at home
+var forget := 0  # "forget my wins": 1 once tapped (it asks for a second tap), 2 once done
+var forget_at := 0  # when it was tapped, ms
 var picking := false  # the settings show the "jump to" list instead (a page of it at a time)
 var pick_page := 0
 const PICK_ROWS := 11  # places on one page of the list
@@ -981,6 +983,8 @@ func _panel_rect() -> Rect2:
 func _close() -> void:
 	Sfx.tap()
 	picking = false
+	forget = 0
+	panel.queue_redraw()
 	if rebuild:
 		reopen_from_settings = true
 		g.home_requested.emit()
@@ -990,7 +994,17 @@ func _close() -> void:
 
 func _use(h: Dictionary, wp: Vector2) -> void:
 	var key: String = h["key"]
+	if h["kind"] != "forget":
+		forget = 0
 	match h["kind"]:
+		"forget":
+			if forget == 1:
+				_forget_wins()
+			elif forget == 0:
+				Sfx.tap()
+				forget = 1
+				forget_at = Time.get_ticks_msec()
+				get_tree().create_timer(4.0).timeout.connect(_not_sure)
 		"toggle":
 			Sfx.tap()
 			if key in ["sound", "music", "vibration"]:
@@ -998,7 +1012,7 @@ func _use(h: Dictionary, wp: Vector2) -> void:
 				if key == "music":
 					g._radio()
 			else:
-				_set_dev(key, not bool(_cfg().get_value("dev", key, not key in ["all_cars", "all_maps"])))
+				_set_dev(key, not bool(_cfg().get_value("dev", key, key != "unlock_all")))
 		"cycle":
 			Sfx.tap()
 			if key == "jump":  # too many to step through: open the list
@@ -1025,6 +1039,28 @@ func _use(h: Dictionary, wp: Vector2) -> void:
 			Sfx.tap()
 			picking = false
 	panel.queue_redraw()
+
+
+## Not tapped a second time: it doesn't wait for ever.
+func _not_sure() -> void:
+	if forget == 1 and Time.get_ticks_msec() - forget_at > 3900:
+		forget = 0
+		panel.queue_redraw()
+
+
+## Dev: what has been won is won again from the start, to see it all open. The best times stay.
+func _forget_wins() -> void:
+	var cfg := _cfg()
+	HomeMenu.Ladder.forget(cfg)
+	cfg.save(_c("SAVE"))
+	forget = 2
+	g._play("rustle", -8.0)
+	garage.lose_new()
+	garage._saved()
+	if not garage.owns(garage.current()):
+		_set_dev("car", Vehicles.STARTER)
+	garage.refresh()
+	menu.fresh()
 
 
 func _game_on(key: String) -> bool:
@@ -1054,9 +1090,9 @@ func _set_dev(key: String, value: Variant, art_now := true) -> void:
 		_redraw_stats()  # the stats belong to the car
 	if key == "car" and garage:
 		garage.refresh()
-	if key == "all_cars" and not garage.owns(garage.current()):  # (locked again: back to the first car)
-		_set_dev("car", Vehicles.STARTER)
-	if key == "all_maps":
+	if key == "unlock_all":
+		if not garage.owns(garage.current()):  # (locked again: back to the first car)
+			_set_dev("car", Vehicles.STARTER)
 		menu.fresh()
 
 
@@ -2056,8 +2092,8 @@ func _panel(n: Node2D) -> void:
 		["toggle", "music", "music", _game_on("music")],
 		["toggle", "vibration", "vibration", _game_on("vibration")],
 		["cycle", "car", "car", "CARS", Vehicles.STARTER],
-		["toggle", "unlock all cars", "all_cars", bool(cfg.get_value("dev", "all_cars", false))],
-		["toggle", "open all maps and races", "all_maps", bool(cfg.get_value("dev", "all_maps", false))],
+		["toggle", "unlock everything", "unlock_all", bool(cfg.get_value("dev", "unlock_all", false))],
+		["forget", ["forget my wins", "tap again to forget", "wins forgotten"][forget], "", false],
 		["cycle", "paper", "paper", "PAPERS", "white"],
 		["cycle", "music track", "music", "MUSIC_CHOICES", "shuffle"],
 		["cycle", "depth (camera height)", "depth", "DEPTHS", "normal"],
@@ -2075,6 +2111,10 @@ func _panel(n: Node2D) -> void:
 				_stroke(n, [box.position, Vector2(box.end.x + 1, box.position.y), box.end, Vector2(box.position.x, box.end.y + 1), box.position + Vector2(1, -2)], 1.9, PENCIL, sd)
 				if r[3]:
 					_stroke(n, [box.position + Vector2(3, 12), box.position + Vector2(10, 21), box.position + Vector2(30, -6)], 2.6, PENCIL, sd + 1)
+				_write_left(n, font, r[1], Vector2(x0 + 40.0, y), 28, 0.0, sd + 2)
+			"forget":  # (a crossing out, where the others have their box)
+				_stroke(n, [Vector2(x0 + 2, y - 21), Vector2(x0 + 23, y - 1)], 2.4, RED, sd)
+				_stroke(n, [Vector2(x0 + 22, y - 22), Vector2(x0 + 1, y)], 2.4, RED, sd + 1)
 				_write_left(n, font, r[1], Vector2(x0 + 40.0, y), 28, 0.0, sd + 2)
 			"cycle":
 				var opts: Dictionary = _c(r[3])

@@ -42,7 +42,7 @@ Agreed with Raseel in the planning chat on 2026-12-19. Built so far: step 1 of s
 **Removed from the game:**
 - **Car prices:** cars are won in duels instead of bought.
 - **Confetti:** remove everything to do with it (clip rewards, the crash write-up, the garage buy button, saved confetti, any lines that mention it). Old saves lose it.
-- **Cars are locked again since 2026-12-19**: only the Kumo is yours at first, and each car is won in its duel. A dev switch unlocks them all.
+- **Cars are locked again since 2026-12-19**: only the Kumo is yours at first, and each car is won in its duel. A dev switch ("unlock everything") unlocks them all, with every map and race.
 
 **Every car is a rival driver:**
 - The driver's name is the car's name.
@@ -132,7 +132,7 @@ On each map, in order:
   3. per-driver styles (Doro's wide wild angles against Inazuma's tight shallow line): **the Doro's is built 2026-12-19**; the other eight wait until the races need them (Raseel: "just the Doro, then build the duel");
   4. the duel: first built with drift points (2026-12-19) and played by Raseel, then **turned into a race the same day**; waiting for Raseel;
   5. contact: the cars bump (**built 2026-12-19**: by their outlines and weights, nothing deducted, the rival drives round you); waiting for Raseel;
-  6. winning the car (**built 2026-12-19**: you start with the Kumo, beating the Doro wins it, the rest are locked until their duels exist; "unlock all cars" in the settings opens them for testing); retry is in; it opens with 3 medals.
+  6. winning the car (**built 2026-12-19**: you start with the Kumo, beating the Doro wins it, the rest are locked until their duels exist; "unlock everything" in the settings opens them, and every map and race, for testing); retry is in; it opens with 3 medals.
 
 ### Drift race (set aside: section 0)
 - 4 cars including you, 3 laps, most drift points wins.
@@ -146,6 +146,7 @@ On each map, in order:
 - **Built on the city 2026-12-19** (scripts/race.gd, which also runs the duel); waiting for Raseel. Opened by winning the duel.
 - **Built on the airport 2026-12-19:** duel against the Inazuma; elimination against the Inazuma, Kaze, Tsuki and Hagane (your own car is left out and the Hayate comes in). No traffic, and nobody crosses the road. Raseel: "its good".
 - **Built on the parking lot 2026-12-19:** duel against the Kaze S2; elimination against the Kaze, Tsuki, Hagane and Hayate (the Nishiki comes in for your own car). Nobody pulls out of a bay or crosses the road. Waiting for Raseel.
+- **Built in the winter village 2026-12-19:** duel against the Tsuki; elimination against the Tsuki, Hagane, Hayate and Nishiki (the Okami comes in for your own car). The rivals have the same snow, slush and ice as the player: they brake earlier, hang out further and throw it up. They count your laps as 2 s slower here. Round 1 now has all its races. Waiting for Raseel.
 
 ### The rival driver is shared
 The drift race, drift duel, elimination and Escape (open road) all use the same rival driver. That's why the duel is built first.

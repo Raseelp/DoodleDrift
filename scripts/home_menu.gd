@@ -7,6 +7,7 @@ extends RefCounted
 const DrawNode = preload("res://scripts/draw_node.gd")
 const Brush = preload("res://scripts/brush.gd")
 const Ladder = preload("res://scripts/ladder.gd")
+const PrizeTrail = preload("res://scripts/prize_trail.gd")
 const SHEET := Color(0.45, 0.45, 0.5, 0.95)  # the smaller writing
 const RED := Color(0.76, 0.2, 0.17, 0.95)
 const FLY := 1.35  # seconds from one part to the next
@@ -26,22 +27,24 @@ const MAPS := [
 		"story": ["I drew this while I waited for my plane.", "I had a blue pen, a red one and a yellow marker."], "kit": preload("res://art/menu/kit_airport.png")},
 	{"id": "mall", "name": "The parking lot", "short": "parking lot", "sub": "mall day, one lap", "pic": preload("res://art/menu/mall.png"), "modes": ["mall", "mall_duel", "mall_knockout"],
 		"story": ["I got a new box of paints for my birthday.", "I used all of it here."], "kit": preload("res://art/menu/kit_mall.png")},
-	{"id": "winter", "name": "The last week of winter", "short": "winter", "sub": "thaw day, one lap", "pic": preload("res://art/menu/winter.png"), "modes": ["winter"],
+	{"id": "winter", "name": "The last week of winter", "short": "winter", "sub": "thaw day, one lap", "pic": preload("res://art/menu/winter.png"), "modes": ["winter", "winter_duel", "winter_knockout"],
 		"story": ["I started this in the snow.", "By the time I finished, most of it was gone."], "kit": preload("res://art/menu/kit_winter.png")},
 	{"id": "open_road", "name": "The open road", "short": "open road", "sub": "the endless run", "pic": preload("res://art/menu/open_road.png"), "modes": ["endless"],
 		"story": ["This road never ends, and I tried to draw all of it.", "There was no time left to colour it."], "kit": preload("res://art/menu/kit_open_road.png")},
 ]
 const MODES := {
-	"city": {"name": "City lap", "lines": ["Once round the whole city,", "against the clock and your ghost."]},
+	"city": {"name": "Time attack", "lines": ["Once round the whole city,", "against the clock and your ghost."]},
 	"city_duel": {"name": "Duel", "lines": ["Two laps against the Doro.", "The first over the line wins."], "wins": "pickup"},
 	"city_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
 	"mall": {"name": "Time attack", "lines": ["Once round the whole parking lot,", "with other cars driving about."]},
 	"mall_duel": {"name": "Duel", "lines": ["Two laps against the Kaze S2.", "The first over the line wins."], "wins": "s14"},
 	"mall_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
-	"airport": {"name": "Airport lap", "lines": ["Once round the whole airport,", "while the planes come in to land."]},
+	"airport": {"name": "Time attack", "lines": ["Once round the whole airport,", "while the planes come in to land."]},
 	"airport_duel": {"name": "Duel", "lines": ["Two laps against the Inazuma.", "The first over the line wins."], "wins": "evo"},
 	"airport_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
-	"winter": {"name": "Village lap", "lines": ["Once round the whole village.", "The snow and the ice are slippery."]},
+	"winter": {"name": "Time attack", "lines": ["Once round the whole village.", "The snow and the ice are slippery."]},
+	"winter_duel": {"name": "Duel", "lines": ["Two laps against the Tsuki.", "The first over the line wins."], "wins": "r34"},
+	"winter_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
 	"endless": {"name": "Endless run", "lines": ["Drift as far as you can.", "The road never ends."]},
 }
 
@@ -49,6 +52,21 @@ static var map_i := 0  # what was chosen last, kept between visits to this page
 static var mode_i := 0
 static var last_map := 0  # the last one gone into (the one in the middle may be locked)
 static var seen := false  # the game has been opened: later visits start in the pit
+
+## What has just been won is shown opening, the first time its page is there: the lock rattles, springs open and falls off, and
+## what was under it comes into its colours. s, from when the page has settled:
+const WAIT := 0.5
+const SPRUNG := 0.45  # (the rattle before it)
+const DROPS := 0.72
+const INKS := [0.8, 1.7]
+const SHOWN := 1.8
+static var arrive := ""  # the part to open at, sent there by a win (city_map.gd see_it)
+var due: Array = []  # what is still to be shown (ladder.gd news)
+var show := {}  # {id, part, i, t, cfg}: what is being shown now
+var lock_node: Node2D  # the lock coming off
+var icon_node: Node2D  # and the little drawing in its place
+var cover: ColorRect  # the paper the last page ended under, drawn away
+var cover_t := 0.0
 
 var sp: Node  # start_page.gd
 var g: Node  # drift.gd
@@ -66,6 +84,8 @@ var notes: Array = []  # and one for its story, under it
 var ring_map: Node2D
 var modes_node: Node2D
 var ring_mode: Node2D
+var trail: PrizeTrail  # what comes off the tyres of the car a duel is for
+var prize: Node2D  # and the car, over the red ring: it moves
 var label: Node2D  # over the pit, in the corners of the screen: what was chosen, the way back, the sheet, the settings
 var solid := 1.0  # how far the maps and the modes (and the paper they are on) are there: not while the camera leans over the pit
 var ring := {"map": 1.0, "mode": 1.0}  # how far each red ring is drawn
@@ -114,8 +134,23 @@ func mode_id() -> String:
 	return MAPS[map_i]["modes"][mode_i]
 
 
+## The save: read once a frame at most, and once for the whole of a showing.
+func _cfg() -> ConfigFile:
+	return show["cfg"] if not show.is_empty() else sp.garage._cfg_now()
+
+
 func _open(id: String) -> bool:
-	return Ladder.is_open(sp._cfg(), id)
+	return Ladder.is_open(_cfg(), id)
+
+
+## Drawn with its lock on: it is locked, or its opening is still to be shown.
+func _shut(id: String) -> bool:
+	return not _open(id) or due.has(id) or show.get("id", "") == id
+
+
+## How far what is being shown has come into its colours (1: whatever isn't).
+func _inked(id: String) -> float:
+	return smoothstep(INKS[0], INKS[1], float(show["t"])) if show.get("id", "") == id else 1.0
 
 
 ## Nothing locked is ever what a hold in the pit would start: back to the map last gone into, and its first way to play.
@@ -130,6 +165,7 @@ func _only_open() -> void:
 
 ## Something may have opened, or been locked again (the dev switch).
 func fresh() -> void:
+	due = Ladder.due(sp._cfg(), "open")
 	for n: Node2D in [ring_map, modes_node, ring_mode] + cards:
 		n.queue_redraw()
 
@@ -146,9 +182,18 @@ func setup() -> void:
 		note.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		notes.append(note)
 	ring_map = _node(_draw_ring_map)
+	trail = PrizeTrail.new()  # (under the writing)
+	trail.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	g.world.add_child(trail)
 	modes_node = _node(_draw_modes)
 	ring_mode = _node(_draw_ring_mode)
-	for n: Node2D in [veil, maps_node, ring_map, modes_node, ring_mode] + cards + notes:
+	prize = _node(_draw_prize)
+	prize.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	icon_node = _node(func(n: Node2D) -> void: if show.get("part", "") == "modes": _icon(n, show["id"], Vector2.ZERO))
+	lock_node = _node(_draw_lock)
+	icon_node.hide()
+	lock_node.hide()
+	for n: Node2D in [veil, maps_node, ring_map, trail, modes_node, ring_mode, prize, icon_node, lock_node] + cards + notes:
 		n.z_index = 2  # (over the people by the road too: spectators.gd)
 	label = DrawNode.new()  # (on the screen itself: the pit is seen at a slant)
 	label.draw_fn = _draw_label
@@ -159,6 +204,13 @@ func setup() -> void:
 	whole = sp._layer(_draw_whole)  # (last: over everything on the sheet)
 	whole.z_index = 3
 	whole.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	due = Ladder.due(sp._cfg(), "open")
+	if arrive != "":
+		cover = ColorRect.new()
+		cover.color = Color(0.97, 0.965, 0.95)
+		cover.size = g.view
+		cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		g.hud.get_parent().add_child(cover)
 	_only_open()
 	slide = map_i
 	whole.modulate.a = 0.0  # (not seen, but drawn once now: its big letters took a slow frame the first time)
@@ -176,6 +228,11 @@ func _node(fn: Callable) -> Node2D:
 
 ## Where the page opens: the maps the first time, after that the pit, with what you last played.
 func first() -> String:
+	if arrive != "":
+		var to := arrive
+		arrive = ""
+		seen = true
+		return to
 	if seen:
 		return "home"
 	seen = true
@@ -192,7 +249,7 @@ func hide_label() -> void:
 ## The run is off: nothing here moves any more, and it is let go once it is out of sight.
 func gone() -> void:
 	g.depth.hills = 1.0
-	for n: Node2D in [veil, maps_node, ring_map, modes_node, ring_mode, whole, label] + cards:
+	for n: Node2D in [veil, maps_node, ring_map, trail, modes_node, ring_mode, prize, icon_node, lock_node, whole, label] + cards:
 		n.queue_free()
 	cards.clear()
 
@@ -200,6 +257,7 @@ func gone() -> void:
 # ---------------------------------------------------------------- moving
 
 func go(to: String) -> void:
+	_end_show()
 	if to in ["modes", "home", "all"]:
 		_only_open()
 	var pos: Vector2 = sp.settings_cam if to == "settings" else (sp.pit_cam if to == "home" else at[to])
@@ -235,6 +293,12 @@ func back() -> bool:
 
 
 func update(delta: float) -> void:
+	if cover != null:
+		cover_t += minf(delta, 0.05)
+		cover.color.a = 1.0 - smoothstep(0.05, 0.45, cover_t)
+		if cover_t >= 0.45:
+			cover.queue_free()
+			cover = null
 	if leave >= 0.0:
 		leave -= delta
 		if leave < 0.0:
@@ -249,6 +313,8 @@ func update(delta: float) -> void:
 	if down == Vector2.INF and absf(slide - map_i) > 0.0005:
 		slide = lerpf(slide, map_i, 1.0 - exp(-delta * 11.0))
 		_lay_cards()
+	_show_step(minf(delta, 0.05))
+	_trail_step(minf(delta, 0.05))
 	if fly.is_empty():
 		_see()
 		return
@@ -270,6 +336,130 @@ func update(delta: float) -> void:
 		sp.cam_zoom = fly["z1"]
 		turn = 0.0
 		fly = {}
+
+
+## The trail of the car this map's duel is for, while its page is on the screen.
+func _trail_step(delta: float) -> void:
+	var off: float = ((sp.unframe * (g.page_at as Vector2)) - (at["modes"] as Vector2)).length()
+	trail.visible = solid > 0.0 and off < half.y + g.view.y / g.page_z * 0.5
+	prize.visible = trail.visible
+	# heard only from its own page, quieter while it is locked
+	var near := (1.0 - smoothstep(half.y * 0.4, half.y * 1.3, off)) * (1.0 - wide) if trail.visible else 0.0
+	trail.sound(delta, near * lerpf(0.45, 1.0, clampf((trail.modulate.a - 0.6) / 0.4, 0.0, 1.0)))
+	if not trail.visible:
+		return
+	var was := trail.id
+	var ids: Array = MAPS[map_i]["modes"]
+	for i in ids.size():
+		if MODES[ids[i]].has("wins"):
+			trail.put(g, MODES[ids[i]]["wins"])
+			trail.transform = sp.frame * Transform2D(0.0, _prize_at(i))
+			trail.modulate.a = solid * lerpf(0.6, 1.0, 0.0 if _shut(ids[i]) and show.get("id", "") != ids[i] else _inked(ids[i]))
+			trail.step(delta)
+			prize.transform = trail.transform * trail.pose
+			prize.modulate.a = trail.modulate.a
+			if trail.id != was:
+				prize.queue_redraw()
+			return
+	trail.put(g, "")
+	prize.hide()
+
+
+## What has been won and not seen yet is shown as soon as its page is there and still.
+func _show_step(delta: float) -> void:
+	if show.is_empty():
+		if due.is_empty() or sp.mode not in ["maps", "modes"] or leave >= 0.0 or g.overlay != null or sp.garage.booting or cover != null:
+			return
+		var mine := due.filter(func(id: String) -> bool: return not id.contains("_") if sp.mode == "maps" else id.begins_with(map_id() + "_"))
+		if mine.is_empty():
+			return
+		var id: String = mine[-1]  # (the last of them: what came before it has been played)
+		due = due.filter(func(x: String) -> bool: return not mine.has(x))
+		var cfg: ConfigFile = sp._cfg()
+		cfg.set_value("news", "open", due)
+		cfg.save(sp._c("SAVE"))
+		sp.garage._saved()
+		var i: int = MAPS[map_i]["modes"].find(id)
+		if sp.mode == "maps":
+			for k in MAPS.size():
+				if MAPS[k]["id"] == id:
+					i = k
+		show = {"id": id, "part": sp.mode, "i": i, "t": -WAIT, "cfg": cfg}
+		down = Vector2.INF
+		if sp.mode == "maps":
+			_pick_map(i)  # (the paper slides there)
+			(cards[i] as Node2D).queue_redraw()  # (its lock is the one that comes off now)
+		modes_node.queue_redraw()
+		lock_node.queue_redraw()
+		icon_node.queue_redraw()
+	var was: float = show["t"]
+	var here := _lock_at()
+	if show["part"] == "maps" and absf(slide - map_i) > 0.01:
+		lock_node.transform = here
+		lock_node.modulate.a = (cards[show["i"]] as Node2D).modulate.a
+		lock_node.show()
+		return
+	var t := was + delta
+	show["t"] = t
+	if was < 0.0 and t >= 0.0:
+		g._play("rattle", -12.0, 1.5)
+	if was < SPRUNG and t >= SPRUNG:
+		g._play("clip", -3.0, 1.15, false)
+	if was < INKS[0] and t >= INKS[0]:
+		g._play("best", -7.0, 1.0, false)
+	if t >= SHOWN:
+		g._play("circle", -8.0, 1.0)
+		_end_show()
+		return
+	# the lock: it rattles harder and harder, springs up, hangs open for a moment, and falls
+	var shiver := sin(t * 55.0) * 5.0 * smoothstep(0.0, SPRUNG, t) * (1.0 - smoothstep(SPRUNG, SPRUNG + 0.08, t)) if t > 0.0 else 0.0
+	var f := maxf(0.0, t - DROPS)
+	lock_node.transform = here * Transform2D(shiver * 0.03 + f * 1.9, Vector2(shiver + f * 46.0, -130.0 * f + 900.0 * f * f))
+	lock_node.modulate.a = 1.0 - smoothstep(0.25, 0.6, f)
+	lock_node.show()
+	if t > SPRUNG and was < DROPS:
+		lock_node.queue_redraw()
+	if t > INKS[0]:
+		var u := _inked(show["id"])
+		if show["part"] == "modes":
+			var r := _mode_rect(show["i"])
+			var big := 1.0 + 0.35 * sin(PI * minf(1.0, u * 1.4)) * (1.0 - u) - 0.3 * (1.0 - u)
+			icon_node.transform = sp.frame * Transform2D(0.0, Vector2.ONE * big, 0.0, Vector2(r.position.x + 82.0, r.get_center().y - 8.0))
+			icon_node.modulate.a = smoothstep(0.0, 0.5, u)
+			icon_node.show()
+			modes_node.queue_redraw()
+		else:
+			(cards[show["i"]] as Node2D).queue_redraw()
+
+
+## Where the lock hangs: on its row, or over its map.
+func _lock_at() -> Transform2D:
+	if show["part"] == "maps":
+		return (cards[show["i"]] as Node2D).transform * Transform2D(0.0, Vector2(0.0, -20.0))
+	var r := _mode_rect(show["i"])
+	return sp.frame * Transform2D(0.0, Vector2(r.position.x + 82.0, r.get_center().y - 12.0))
+
+
+func _draw_lock(n: Node2D) -> void:
+	if not show.is_empty():
+		_lock(n, Vector2.ZERO, 2.1 if show["part"] == "maps" else 1.25, smoothstep(SPRUNG, SPRUNG + 0.12, float(show["t"])))
+
+
+## Shown to the end, or cut short (a tap, or going somewhere else): it is open, and the red pen goes round it.
+func _end_show() -> void:
+	if show.is_empty():
+		return
+	var part: String = show["part"]
+	if part == "modes":
+		mode_i = show["i"]
+	elif absf(slide - map_i) > 0.5:
+		slide = map_i + signf(slide - map_i) * 0.5
+	ring["map" if part == "maps" else "mode"] = 0.0
+	show = {}
+	lock_node.hide()
+	icon_node.hide()
+	for n: Node2D in [ring_map, modes_node, ring_mode, label] + cards:
+		n.queue_redraw()
 
 
 ## Whether the pit is anywhere near the screen (else its driver waits).
@@ -305,6 +495,9 @@ func hear() -> float:
 
 func press(wp: Vector2) -> bool:
 	if sp.mode == "fly" or leave >= 0.0:
+		return true
+	if not show.is_empty():  # (seen enough)
+		_end_show()
 		return true
 	down = wp
 	moved = 0.0
@@ -531,6 +724,12 @@ func _mode_rect(i: int) -> Rect2:
 	return Rect2(b.x - half.x + 30.0, _top("modes") + 300.0 + _spare() * 0.32 + i * ROW, half.x * 2.0 - 60.0, ROW - 20.0)
 
 
+## Where the car a duel is for stands: at the far end of its name's line, clear of the red ring.
+func _prize_at(i: int) -> Vector2:
+	var r := _mode_rect(i)
+	return Vector2(minf(r.position.x + 526.0, r.end.x - 120.0), r.position.y + 55.0)
+
+
 func _back_rect(part: String) -> Rect2:
 	var c: Vector2 = at[part]
 	return Rect2(c.x - half.x, _top(part) + 12.0, 200.0, 96.0)
@@ -540,7 +739,7 @@ func _back_rect(part: String) -> Rect2:
 
 ## The line in red under a map or a way to play: the best so far, or nothing.
 func _best_of(id: String) -> String:
-	var cfg: ConfigFile = sp._cfg()
+	var cfg: ConfigFile = _cfg()
 	match id:
 		"city", "mall", "airport", "winter":
 			var kept: String = Ladder.KEPT[id]
@@ -552,8 +751,13 @@ func _best_of(id: String) -> String:
 			if best > 0.0:
 				said.append("best %d:%05.2f in this car" % [int(best / 60.0), fmod(best, 60.0)])
 			return ", ".join(said)
-		"city_knockout", "airport_knockout", "mall_knockout":
+		"city_knockout", "airport_knockout", "mall_knockout", "winter_knockout":
 			return ["", "won", "came 2nd"][int(cfg.get_value("knockout", id.get_slice("_", 0), 0))]
+		"city_duel", "airport_duel", "mall_duel", "winter_duel":
+			var car: String = MODES[id]["wins"]
+			if not sp.garage.Vehicles.won(cfg, car):
+				return ""
+			return "won" if Ladder.due(cfg, "cars").has(car) else "won, the %s is yours" % g.CARS[car]["name"]  # (it is told in the pit first)
 		"open_road", "endless":
 			var s := int(cfg.get_value("best", "score", 0))
 			return "best %d" % s if s > 0 else ""
@@ -614,20 +818,53 @@ func _draw_note(n: Node2D, i: int) -> void:
 
 func _draw_card(n: Node2D, i: int) -> void:
 	var m: Dictionary = MAPS[i]
-	var open := _open(m["id"])
-	n.draw_texture_rect(m["pic"], Rect2(-Vector2.ONE * PIC * 0.6, Vector2.ONE * PIC * 1.2), false, Color(1, 1, 1, 1.0 if open else 0.3))
+	var id: String = m["id"]
+	var shut := _shut(id)
+	var u := 0.0 if shut else 1.0
+	if show.get("id", "") == id:
+		u = _inked(id)
+	n.draw_texture_rect(m["pic"], Rect2(-Vector2.ONE * PIC * 0.6, Vector2.ONE * PIC * 1.2), false, Color(1, 1, 1, 0.3 if u < 1.0 else 1.0))
+	if u > 0.0 and u < 1.0:
+		_wash_in(n, m["pic"], u)
 	var y := PIC * 0.5 + 42.0
 	sp._write(n, _font(), m["name"], Vector2(0, y), 46 if m["name"].length() < 20 else 36, -0.015, 920 + i * 5)
-	if not open:
-		_lock(n, Vector2(_rattle() if i == map_i else 0.0, -20.0), 2.1)
-		var wants := Ladder.wants(sp._cfg(), m["id"])
-		_words(n, wants[0], Vector2(0, y + 42.0), 27, SHEET, true)
-		_words(n, wants[2] if wants[2] != "" else wants[1], Vector2(0, y + 80.0), 27, RED if wants[2] != "" else SHEET, true)
+	if shut and u < 0.5:
+		if show.get("id", "") != id:  # (else it is the one coming off: _draw_lock)
+			_lock(n, Vector2(_rattle() if i == map_i else 0.0, -20.0), 2.1)
+		var a := 1.0 - smoothstep(0.0, 0.5, u)
+		var wants := Ladder.wants(_cfg(), id)
+		_words(n, wants[0], Vector2(0, y + 42.0), 27, Color(SHEET, SHEET.a * a), true)
+		_words(n, wants[2] if wants[2] != "" else wants[1], Vector2(0, y + 80.0), 27, Color(RED, RED.a * a) if wants[2] != "" else Color(SHEET, SHEET.a * a), true)
 		return
-	_words(n, m["sub"], Vector2(0, y + 42.0), 27, SHEET, true)
-	var best := _best_of(m["id"])
+	var a := smoothstep(0.5, 1.0, u)
+	_words(n, m["sub"], Vector2(0, y + 42.0), 27, Color(SHEET, SHEET.a * a), true)
+	var best := _best_of(id)
 	if best != "":
-		_words(n, best, Vector2(0, y + 80.0), 27, RED, true)
+		_words(n, best, Vector2(0, y + 80.0), 27, Color(RED, RED.a * a), true)
+
+
+## A picture's colours spreading over its pale self from the middle, as wet paint does: soft at the edge, and not quite round.
+func _wash_in(n: Node2D, tex: Texture2D, u: float) -> void:
+	var h := PIC * 0.6
+	var far := u * h * 2.0
+	var pts := PackedVector2Array([Vector2.ZERO])
+	var cols := PackedColorArray([Color(1, 1, 1, smoothstep(0.0, 0.1, u))])
+	var idx := PackedInt32Array()
+	const N := 72
+	for ring_ in 2:
+		for k in N:
+			var a := k * TAU / N
+			var r := far * (1.0 + 0.07 * sin(a * 3.0 + 0.6) + 0.05 * sin(a * 7.0)) - (110.0 if ring_ == 0 else 0.0)
+			var p := Vector2.from_angle(a) * maxf(r, 0.0)
+			pts.append(p.clamp(Vector2(-h, -h), Vector2(h, h)))
+			cols.append(Color(1, 1, 1, cols[0].a if ring_ == 0 else 0.0))
+	for k in N:
+		var q := (k + 1) % N
+		idx.append_array([0, 1 + k, 1 + q, 1 + k, 1 + N + k, 1 + N + q, 1 + k, 1 + N + q, 1 + q])
+	var uv := PackedVector2Array()
+	for p in pts:
+		uv.append((p / h + Vector2.ONE) * 0.5)
+	RenderingServer.canvas_item_add_triangle_array(n.get_canvas_item(), idx, pts, cols, uv, PackedInt32Array(), PackedFloat32Array(), tex.get_rid())
 
 
 ## A ring drawn round something in red ink, as far as `upto`.
@@ -645,13 +882,17 @@ func _rattle() -> float:
 	return sin(shake * 50.0) * 14.0 * shake / 0.4
 
 
-## A padlock, shut.
-func _lock(n: Node2D, c: Vector2, k: float) -> void:
+## A padlock, shut (or sprung `open`: its bow up and swung round on its right leg).
+func _lock(n: Node2D, c: Vector2, k: float, open := 0.0) -> void:
 	var bow := PackedVector2Array([c + Vector2(-17, 24) * k, c + Vector2(-17, 0) * k])  # (its ends, where the brush thins, go in behind the body)
 	for i in 15:
 		bow.append(c + (Vector2(0, -19) + Vector2.from_angle(PI + PI * i / 14.0) * 17.0) * k)
 	bow.append(c + Vector2(17, 0) * k)
 	bow.append(c + Vector2(17, 24) * k)
+	if open > 0.0:
+		var leg := c + Vector2(17, 10) * k
+		for i in bow.size():
+			bow[i] = leg + (bow[i] - leg).rotated(0.42 * open) + Vector2(0, -13.0 * k * open)
 	Brush.line(n, bow, 7.0 * k, sp.PENCIL)
 	var body := PackedVector2Array()
 	for q: Vector2 in [Vector2(-27, 1), Vector2(-25, -2), Vector2(25, -3), Vector2(28, 0), Vector2(27, 37), Vector2(24, 40), Vector2(-24, 41), Vector2(-27, 38)]:
@@ -665,7 +906,7 @@ func _lock(n: Node2D, c: Vector2, k: float) -> void:
 
 
 func _draw_ring_map(n: Node2D) -> void:
-	if not _open(map_id()):
+	if _shut(map_id()):
 		return
 	_ring(n, Vector2(0, 58.0), PIC * 0.63, PIC * 0.79, ring["map"])
 
@@ -686,23 +927,31 @@ func _draw_modes(n: Node2D) -> void:
 		var r := _mode_rect(i)
 		var d: Dictionary = MODES[ids[i]]
 		var spot := Vector2(r.position.x + 82.0, r.get_center().y - 8.0)
-		var wants: Array = [] if _open(ids[i]) else Ladder.wants(sp._cfg(), ids[i])
-		if wants.is_empty():
+		var showing: bool = show.get("id", "") == ids[i]
+		var u := _inked(ids[i])  # (being shown: what opens it fades out, then what it is fades in)
+		var wants: Array = Ladder.wants(_cfg(), ids[i]) if _shut(ids[i]) and (u < 0.5 or not showing) else []
+		var a := 1.0 - smoothstep(0.0, 0.5, u) if showing and u < 0.5 else smoothstep(0.5, 1.0, u)
+		if showing:
+			pass  # (_show_step)
+		elif wants.is_empty():
 			_icon(n, ids[i], spot)
 		else:
 			_lock(n, spot + Vector2(_rattle() if i == shaken else 0.0, -4.0), 1.25)
 		var tx := r.position.x + 172.0
 		sp._write_left(n, _font(), d["name"], Vector2(tx, r.position.y + 70.0), 50, -0.01, 950 + i * 6)
 		var lines: Array = d["lines"]
-		if d.has("wins") and not sp.garage.Vehicles.won(sp._cfg(), d["wins"]):
+		if d.has("wins") and not sp.garage.Vehicles.won(_cfg(), d["wins"]):
 			lines = [lines[0], "Win, and the %s is yours." % g.CARS[d["wins"]]["name"]]
 		if not wants.is_empty():
 			lines = wants.slice(0, 2)
 		for k in lines.size():
-			_words(n, lines[k], Vector2(tx, r.position.y + 112.0 + k * 32.0), 26, SHEET)
+			_words(n, lines[k], Vector2(tx, r.position.y + 112.0 + k * 32.0), 26, Color(SHEET, SHEET.a * a))
 		var best: String = _best_of(ids[i]) if wants.is_empty() else wants[2]
 		if best != "":
-			_words(n, best, Vector2(tx, r.position.y + 186.0), 26, RED)
+			_words(n, best, Vector2(tx, r.position.y + 186.0), 26, Color(RED, RED.a * a))
+		if d.has("wins"):
+			sp._write_left(n, _font(), "vs", Vector2(tx + 128.0, r.position.y + 69.0), 36, -0.03, 975)
+			_prize(n, _prize_at(i), u if showing else (1.0 if wants.is_empty() else 0.0))
 		if i < ids.size() - 1:
 			sp._stroke(n, sp._wave(Vector2(r.position.x + 14, r.end.y + 10), Vector2(r.end.x - 14, r.end.y + 7), 2.0, 1.5), 1.3, sp.SOFT, 980 + i)
 
@@ -712,38 +961,41 @@ func _draw_ring_mode(n: Node2D) -> void:
 	_ring(n, r.get_center(), r.size.x * 0.5 + 4.0, r.size.y * 0.5 + 8.0, ring["mode"])
 
 
+## Under the car a duel is for: a wash of paint like the little drawings, and its tyre marks (the car itself: _draw_prize). Paler
+## while the duel is locked (`open`: 0 to 1).
+func _prize(n: Node2D, c: Vector2, open: float) -> void:
+	var a := lerpf(0.6, 1.0, open)
+	var pool := PackedVector2Array()
+	for k in 40:  # (a puddle of paint, not a clean oval)
+		var t := k * TAU / 40.0
+		pool.append(c + Vector2(cos(t) * 88.0, sin(t) * 33.0).rotated(0.06) * (1.0 + 0.05 * sin(t * 3.0 + 1.0) + 0.04 * sin(t * 5.0)))
+	Brush.wash(n, pool, Color(0.95, 0.78, 0.36, 0.42 * a))
+	for e: float in [-12.0, 13.0]:  # (down from the left, as it came)
+		var mark := PackedVector2Array()
+		for k in 15:
+			var t := k / 14.0
+			mark.append(c + Vector2(lerpf(-102.0, -40.0, t), e - 10.0 * (1.0 - t) - 1.0))
+		Brush.line(n, mark, 4.0, Color(sp.PENCIL, 0.5 * a))
+
+
+func _draw_prize(n: Node2D) -> void:
+	if trail.id == "":
+		return
+	var car: Dictionary = g.CARS[trail.id]
+	var tex: Texture2D = sp.garage.sheets.get(trail.id)
+	if tex == null:
+		tex = load(String(car["sheet"]))
+	var px := float(car["px"])
+	var f := PrizeTrail.FRAME
+	var src := Rect2((f % 8) * px, (f / 8) * px, px, px)
+	var box := Vector2.ONE * px * PrizeTrail.LONG / float(car["painted"])
+	n.draw_texture_rect_region(tex, Rect2(box * -0.5 + Vector2(-5, 7), box), src, Color(0.1, 0.08, 0.05, 0.28))
+	n.draw_texture_rect_region(tex, Rect2(box * -0.5, box), src)
+
+
 func _icon(n: Node2D, id: String, c: Vector2) -> void:
 	match id:
-		"airport":  # a plane coming in over its runway
-			var strip := PackedVector2Array([c + Vector2(-54, 46), c + Vector2(-28, 22), c + Vector2(28, 22), c + Vector2(54, 46)])
-			Brush.wash(n, strip, Color(0.42, 0.55, 0.9, 0.55))
-			Brush.line(n, PackedVector2Array(Array(strip) + [strip[0], strip[1]]), 4.0, sp.PENCIL)
-			Brush.strokes(n, PackedVector2Array([c + Vector2(0, 26), c + Vector2(0, 31), c + Vector2(0, 37), c + Vector2(0, 43)]), 4.0, sp.PENCIL)
-			var hull := PackedVector2Array()
-			for q: Vector2 in [Vector2(0, -60), Vector2(7, -48), Vector2(8, -32), Vector2(50, -8), Vector2(50, 0), Vector2(8, -12), Vector2(5, 4), Vector2(20, 13), Vector2(20, 18), Vector2(0, 13)]:
-				hull.append(c + q)
-			for k in range(8, 0, -1):
-				hull.append(Vector2(2.0 * c.x - hull[k].x, hull[k].y))
-			Brush.wash(n, hull, Color(1.0, 0.83, 0.2, 0.55))
-			hull.append_array([hull[0], hull[1]])
-			Brush.line(n, hull, 4.0, sp.PENCIL)
-			Brush.strokes(n, PackedVector2Array([c + Vector2(0, 2), c + Vector2(0, 14)]), 5.0, RED)
-		"winter":  # a snowman, a little to one side
-			for b: Array in [[Vector2(0, 30), 25.0], [Vector2(4, -10), 18.0]]:
-				var ball := Brush.circle(c + b[0], b[1], 30)
-				Brush.wash(n, ball, Color(0.78, 0.87, 0.96, 0.6))
-				ball.append_array([ball[0], ball[1]])
-				Brush.line(n, ball, 4.0, sp.PENCIL)
-			var hat := PackedVector2Array([c + Vector2(-16, -27), c + Vector2(-7, -28), c + Vector2(-4, -52), c + Vector2(20, -49), c + Vector2(17, -25), c + Vector2(27, -24)])
-			Brush.wash(n, hat, Color(0.3, 0.3, 0.38, 0.6))
-			Brush.line(n, PackedVector2Array([hat[0], hat[5]]), 5.0, sp.PENCIL)
-			Brush.line(n, PackedVector2Array([hat[1], hat[2], hat[3], hat[4]]), 4.0, sp.PENCIL)
-			Brush.strokes(n, PackedVector2Array([c + Vector2(6, -9), c + Vector2(-13, -5)]), 5.0, Color(0.93, 0.5, 0.16))
-			Brush.strokes(n, PackedVector2Array([c + Vector2(-14, 5), c + Vector2(18, 7), c + Vector2(13, 8), c + Vector2(18, 30)]), 6.0, RED)
-			Brush.strokes(n, PackedVector2Array([c + Vector2(-23, 20), c + Vector2(-48, 4), c + Vector2(23, 22), c + Vector2(46, 2)]), 4.0, sp.PENCIL)
-			n.draw_circle(c + Vector2(-2, -15), 2.4, sp.PENCIL)
-			n.draw_circle(c + Vector2(9, -14), 2.4, sp.PENCIL)
-		"mall":  # a stopwatch
+		"city", "airport", "mall", "winter":  # a stopwatch
 			var rim := Brush.circle(c + Vector2(0, 6), 42.0, 40)
 			Brush.wash(n, rim, Color(0.95, 0.78, 0.36, 0.5))
 			rim.append_array([rim[0], rim[1]])
@@ -753,44 +1005,7 @@ func _icon(n: Node2D, id: String, c: Vector2) -> void:
 			for k in 12:
 				var d := Vector2.from_angle(k * TAU / 12.0)
 				n.draw_line(c + Vector2(0, 6) + d * 33.0, c + Vector2(0, 6) + d * 37.0, sp.PENCIL, 2.0, true)
-		"city":  # towers, and a road that bends round before them
-			for b: Array in [[-50.0, -24.0, 30.0, Color(0.9, 0.66, 0.54, 0.6)], [-19.0, -56.0, 26.0, Color(0.6, 0.76, 0.88, 0.7)], [12.0, -34.0, 34.0, Color(0.95, 0.78, 0.36, 0.6)]]:
-				var x0: float = b[0]
-				var x1: float = x0 + float(b[2])
-				var top_: float = b[1]
-				var wall := PackedVector2Array([c + Vector2(x0, 14), c + Vector2(x0, top_), c + Vector2(x1, top_), c + Vector2(x1, 14)])
-				Brush.wash(n, wall, b[3])
-				Brush.line(n, wall, 4.0, sp.PENCIL)
-				var panes := PackedVector2Array()
-				var y := top_ + 12.0
-				while y < 6.0:
-					for e: float in [0.28, 0.66]:
-						panes.append_array([c + Vector2(lerpf(x0, x1, e), y), c + Vector2(lerpf(x0, x1, e) + 4.0, y)])
-					y += 11.0
-				Brush.strokes(n, panes, 3.4, sp.PENCIL)
-			Brush.strokes(n, PackedVector2Array([c + Vector2(-6, -56), c + Vector2(-6, -70)]), 3.4, sp.PENCIL)
-			Brush.strokes(n, PackedVector2Array([c + Vector2(-6, -70), c + Vector2(5, -66), c + Vector2(5, -66), c + Vector2(-6, -62)]), 3.4, RED)
-			var rims: Array = [PackedVector2Array(), PackedVector2Array(), PackedVector2Array()]
-			for k in 31:  # (a hairpin, seen from above)
-				var t := k / 30.0
-				var way := Vector2(lerpf(-62.0, 34.0, minf(1.0, t * 2.5)), 26.0)
-				if t > 0.4:
-					var a := lerpf(-PI * 0.5, PI * 0.5, minf(1.0, (t - 0.4) / 0.3))
-					way = Vector2(34.0, 41.0) + Vector2(cos(a), sin(a)) * 15.0
-				if t > 0.7:
-					way = Vector2(lerpf(34.0, -62.0, (t - 0.7) / 0.3), 56.0)
-				var out := Vector2(0, -1) if t <= 0.4 else (Vector2(0, 1) if t >= 0.7 else (way - Vector2(34.0, 41.0)).normalized())
-				rims[0].append(c + way + out * 8.0)
-				rims[1].append(c + way - out * 8.0)
-				rims[2].append(c + way)
-			var road := (rims[0] as PackedVector2Array).duplicate()
-			var back := (rims[1] as PackedVector2Array).duplicate()
-			back.reverse()
-			road.append_array(back)
-			Brush.wash(n, road, Color(0.5, 0.52, 0.58, 0.45))
-			Brush.line(n, rims[0], 3.6, sp.PENCIL)
-			Brush.line(n, rims[1], 3.6, sp.PENCIL)
-		"city_duel", "airport_duel", "mall_duel":  # two cars sliding round one another, each on its own black marks
+		"city_duel", "airport_duel", "mall_duel", "winter_duel":  # two cars sliding round one another, each on its own black marks
 			for s: float in [1.0, -1.0]:
 				for e: float in [38.0, 49.0]:
 					var mark := PackedVector2Array()
@@ -813,7 +1028,7 @@ func _icon(n: Node2D, id: String, c: Vector2) -> void:
 					glass.append(at_ + f * q.x + r * q.y)
 				Brush.line(n, glass, 2.8, sp.PENCIL)
 				Brush.strokes(n, PackedVector2Array([at_ - f * 13.0 - r * 8.0, at_ - f * 13.0 + r * 8.0]), 2.8, sp.PENCIL)
-		"city_knockout", "airport_knockout", "mall_knockout":  # a row of five, the last one crossed out
+		"city_knockout", "airport_knockout", "mall_knockout", "winter_knockout":  # a row of five, the last one crossed out
 			for k in 5:
 				var x := c.x - 52.0 + k * 26.0
 				var y := c.y + 22.0 - k * 11.0

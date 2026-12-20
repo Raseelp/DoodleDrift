@@ -12,6 +12,9 @@ const FETCH := 4  # at once
 const CUTS := 4  # each picture is a net of this many squares a side (the slant bends it)
 const LAP_OVER := 0.5  # of a picture's pixels
 const CELL := 0.25  # m, a square of the grid
+## Dry road, wet, packed snow, slush, ice: how hard it turns, how much further its tail comes round (degrees), how soon the
+## swing settles, how much a drift slows it, and its speed, each against a dry road's.
+const GRIP := [[1.0, 0.0, 1.0, 1.0, 1.0], [0.96, 3.0, 0.94, 0.9, 1.0], [0.9, 8.0, 0.84, 0.72, 1.0], [0.92, 4.0, 0.92, 1.25, 0.9], [0.82, 13.0, 0.74, 0.5, 1.02]]
 
 var head := {}
 var from := 0  # where the pictures begin in the file
@@ -47,6 +50,22 @@ func _lay() -> void:
 		kinds.append(int(head["kind"][k]))
 		wides.append(float(head["wide"][k]) * 0.5 * px)
 	_find_bends()
+
+
+## What the ground does to a car all round the lap (GRIP), one list for each of its numbers: the grip is eased from
+## one ground to the next as it is for the player (_feel), at the speed the lap is mostly driven at.
+static func feel(kinds_: PackedInt32Array) -> Array:
+	var out := []
+	var n := kinds_.size()
+	for j in 5:
+		var list := PackedFloat32Array()
+		list.resize(n)
+		var v: float = GRIP[kinds_[n - 30]][j]
+		for k in range(n - 30, n * 2):
+			v = lerpf(v, GRIP[kinds_[k % n]][j], 0.2)
+			list[k % n] = v
+		out.append(list)
+	return out
 
 
 ## A place in metres (x to the right on the screen, y up it), so high, as a point of the page.

@@ -54,7 +54,7 @@ const LAMPS := {
 const STARTER := "datsun"
 const ORDER := ["datsun", "pickup", "evo", "s14", "r34", "mustang", "buggy", "polestar", "shelby"]
 ## Where each car is won, by beating it (a car that isn't here has no duel yet).
-const WON_IN := {"pickup": "the city", "evo": "the airport", "s14": "the parking lot"}
+const WON_IN := {"pickup": "the city", "evo": "the airport", "s14": "the parking lot", "r34": "the village"}
 const ABOUT := {  # (its strength, then its weakness: IDENTITY below)
 	"datsun": "big floaty angles,|but slow to settle",
 	"pickup": "swings its tail right out,|but runs wide",
@@ -76,9 +76,9 @@ static func spec_line(id: String) -> String:
 
 
 ## Whether a car is yours: the first one always is, the rest are won in duels. Saved in drift.cfg: [garage] won; the dev
-## switch that opens them all is [dev] all_cars.
+## switch that opens them all is [dev] unlock_all (the maps and races too: ladder.gd).
 static func owns(cfg: ConfigFile, id: String) -> bool:
-	return id == STARTER or bool(cfg.get_value("dev", "all_cars", false)) or won(cfg, id)
+	return id == STARTER or bool(cfg.get_value("dev", "unlock_all", false)) or won(cfg, id)
 
 
 static func won(cfg: ConfigFile, id: String) -> bool:

@@ -1,6 +1,7 @@
 extends Node2D
 ## Another car on a lap map, driven by itself (driver.gd): its picture, what its tyres leave, its own trail and its engine, heard
-## from where it is. It hangs in the map's world just under the player's car; the map moves it on (step), so it stops when the
+## from where it is. Its body hangs in the map's world just under the player's car, what it leaves on the road under all the cars
+## (low), what hangs in the air over them all (high); the map moves it on (step), so it stops when the
 ## game does.
 
 const Driver = preload("res://scripts/driver.gd")
@@ -11,10 +12,11 @@ const Siren = preload("res://scripts/siren.gd")
 const TRAILS := {"wind": preload("res://scripts/wind_fx.gd"), "smoke": preload("res://scripts/smoke_fx.gd"), "forge": preload("res://scripts/smoke_fx.gd"),
 	"leaves": preload("res://scripts/leaf_fx.gd"), "dust": preload("res://scripts/dust_fx.gd"), "wake": preload("res://scripts/wake_fx.gd"),
 	"tear": preload("res://scripts/tear_fx.gd"), "mud": preload("res://scripts/mud_fx.gd"), "slick": preload("res://scripts/slick_fx.gd")}
+const AIR := ["smoke", "forge", "dust"]  # the trails that hang in the air (the others lie on the road; leaves are soon down)
 const GROUP := 8  # finished marks drawn by one node
 const HEARD := 1100.0  # px: how far off its engine can be heard
 const EVEN := 0.025  # s: at a frame longer than this its effects are worked out every frame, not every other one
-const SEEN := 1500.0  # px: further off than this nothing of it is on the screen
+const SEEN := 1900.0  # px: further off than this nothing of it is on the screen (a tablet on its side sees 1675)
 
 var g: Node2D  # the map (drift.gd)
 var id := ""
@@ -28,6 +30,8 @@ var size := 0.0
 var trail: Node2D
 var haze: TyreFx
 var body: DrawNode
+var low: Node2D
+var high: Node2D
 # its tyre marks
 var ground: Node2D  # where they lie: with the player's, under both cars
 var wet: DrawNode  # the ones being drawn,
@@ -55,14 +59,14 @@ var heard := true  # (race.gd: of several, only the nearest ones)
 
 
 ## Put into `game`'s world as car `car_id`, on that map's way round. `lap`: s it is to take for a lap (0: as little as it can). `share`: how much
-## smoke it makes (less, with more cars about). False if there is no way round there (and nothing is made).
-func setup(game: Node2D, map: String, car_id: String, lap := 0.0, share := 1.0) -> bool:
+## smoke it makes (less, with more cars about). `carry`: driver.gd setup. False if there is no way round there (and nothing is made).
+func setup(game: Node2D, map: String, car_id: String, lap := 0.0, share := 1.0, carry := Driver.CARRY) -> bool:
 	g = game
 	id = car_id
 	var hd: Dictionary = Vehicles.handling(id).duplicate(true)
 	for k in ["SPEED", "STRONG_PULL", "ACCEL", "SCRUB", "FLOOR", "FLOW_TURN"]:  # (drift.gd _quicken)
 		hd[k] = float(hd[k]) * g.PACE
-	if not at.setup(hd, map, id, g.city.way, lap):
+	if not at.setup(hd, map, id, g.city.way, lap, g._road_feel(), carry):
 		return false
 	car = g.CARS[id]
 	title = String(car["name"])
@@ -81,22 +85,28 @@ func setup(game: Node2D, map: String, car_id: String, lap := 0.0, share := 1.0) 
 	ground.add_child(rips)
 	g.world.add_child(self)
 	g.world.move_child(self, g.top.get_index())
+	low = Node2D.new()
+	g.world.add_child(low)
+	g.world.move_child(low, g.fx.get_index())
+	high = Node2D.new()
+	g.world.add_child(high)
+	g.world.move_child(high, g.top.get_index() + 1)
 	haze = TyreFx.new()
 	haze.density = g.fx.density * share
 	haze.haze = g.HAZE.get(fx_name, 1.0)
-	add_child(haze)
+	low.add_child(haze)
 	if TRAILS.has(fx_name):
 		trail = TRAILS[fx_name].new()
 		trail.set("g", g)
 		trail.set("density", g.fx.density * share)
 		if fx_name == "forge":
 			trail.set("forge", true)
-		add_child(trail)
+		(high if fx_name in AIR else low).add_child(trail)
 	body = DrawNode.new()
 	body.draw_fn = _draw_car
 	body.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(body)
-	add_child(haze.over)
+	high.add_child(haze.over)
 	_voice_setup()
 	return true
 
@@ -115,6 +125,7 @@ func start(p: Vector2, way: float, behind := 17) -> void:
 	dry.clear()
 	gear = 1
 	rpm = g.IDLE_RPM
+	body.visible = true
 	body.queue_redraw()
 	wet.queue_redraw()
 	rips.queue_redraw()
@@ -124,6 +135,7 @@ func step(delta: float) -> void:
 	at.step(delta)
 	driven += at.speed * delta
 	var seen: bool = at.pos.distance_squared_to(g.pos) < SEEN * SEEN
+	body.visible = seen  # (not drawn again out there: its last picture mustn't stay standing on the road)
 	_marks(delta, seen)
 	if seen:
 		_trail(delta)
@@ -161,6 +173,9 @@ func _lift() -> void:
 ## What goes on though the car isn't moved on (smoke in the air). Worked out every other frame, and the rivals in turn, so that a
 ## pack of them costs little more than one car does; seldom when it is off the screen.
 func drift_on(delta: float) -> void:
+	for n: Node2D in [low, high]:  # (they come and go with the car)
+		n.visible = visible
+		n.modulate.a = modulate.a
 	frames += 1
 	waited += delta
 	var each := 1 if delta > EVEN else 2

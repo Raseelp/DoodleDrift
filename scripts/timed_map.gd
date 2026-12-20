@@ -17,6 +17,7 @@ const MEDALS := {
 }
 const MEDAL_NAMES := ["", "bronze", "silver", "gold"]
 const Ladder = preload("res://scripts/ladder.gd")
+const ROLL := 3.0  # s the car rolls to a stop after the lap that opened the duel
 const READY := 0.6  # a retry pulls away by itself after this long
 const FADE := 0.22
 const REC := 0.1
@@ -44,6 +45,8 @@ var res := {}  # the last event's result, shown for a while: {t, last, medal, fr
 var rec := PackedVector3Array()  # this run so far, every REC s: (x, y, heading)
 var ghost := PackedVector3Array()  # the best run like it, driven beside you
 var ghost_layer: Node2D
+var over_t := -1.0  # s since the lap that opened the duel (-1: it hasn't): the car rolls to a stop, and it is written up
+var roll_from := 0.0
 var save_as := ""  # the name its times and ghosts are kept under
 
 
@@ -192,6 +195,11 @@ func _move(delta: float) -> void:
 		while rec.size() * REC <= run_t:
 			rec.append(Vector3(pos.x, pos.y, heading))
 	_hits(was)
+	if over_t >= 0.0:
+		over_t += delta
+		speed = minf(speed, roll_from * (1.0 - smoothstep(0.0, ROLL, over_t)))
+		if over_t > 2.6 and overlay == null:
+			_write_up()
 
 
 # ---------------------------------------------------------------- times, medals and the ghost
@@ -239,15 +247,31 @@ func _finish(kind: String) -> void:
 		cfg.set_value("map_" + save_as, mine, medal)
 	if medal > had:
 		cfg.set_value("map_" + save_as, "medal_" + kind, medal)
+	var news := Ladder.news(cfg, before)
 	cfg.save(SAVE)
 	var next := "" if medal == 3 else "%.2f s from %s" % [final_t - float(tg[2 - medal]), MEDAL_NAMES[medal + 1]]
-	res = {"t": final_t, "last": last_best, "medal": medal, "from": next, "news": Ladder.news(cfg, before)}
+	res = {"t": final_t, "last": last_best, "medal": medal, "from": next, "news": news}
 	lap_done = clock
-	if last_best > 0.0 and final_t < last_best:
+	if last_best > 0.0 and final_t < last_best or res["news"] != "":
 		_celebrate()
+	if res["news"] != "":  # (no next lap: there is something to see)
+		over_t = 0.0
+		roll_from = speed
+		lap_on = false
 	_play("finish", -4.0, 1.0, false)
 	_play("stamp", -2.0, 0.9)
 	Game.vibrate(25)
+
+
+## The lap that opened the duel, on the page a race ends with.
+func _write_up() -> void:
+	var cfg := _load()
+	var note := PauseNote.new()
+	overlay = note
+	ui.add_child(note)
+	note.setup(self, false, "race", {"won": true, "title": MEDAL_NAMES[res["medal"]] + " medal", "by": "%d of %d medals" % [Ladder.MEDALS, Ladder.MEDALS],
+		"time": clock_text(res["t"]), "lap": clock_text(best_t), "opens": res["news"], "go": true})
+	pause_btn.visible = false
 
 
 func _draw_ghost(n: Node2D) -> void:
@@ -315,7 +339,7 @@ func _draw_hud(n: Node2D) -> void:
 ## from the poppers over it all (_celebrate).
 func _draw_result(n: Node2D, h: float) -> void:
 	var stay := 6.0 if res.get("news", "") != "" else 4.0
-	if clock - lap_done < stay:
+	if clock - lap_done < stay and not (over_t >= 0.0 and overlay != null):
 		var a := 1.0 - smoothstep(stay - 0.5, stay, clock - lap_done)
 		var lb_: float = res["last"]
 		var best_ := lb_ > 0.0 and float(res["t"]) < lb_

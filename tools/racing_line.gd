@@ -11,9 +11,11 @@ extends SceneTree
 ## deep: what a wild driver likes: px it finds a second of hanging right out (65 degrees and more) worth, none of it at 45.
 ## calm: what a change of hold costs, px (more: longer, steadier holds). game: writes the line as the rivals read it
 ## (driver.gd): the way from the start to the line's end, then one flying lap that closes on itself.
+## The winter village needs no things=: it knows what stands there, and its snow and ice, from its own file.
 ## flair: how much the drift points count against the time (0: only the time). room: how far from the road's middle it may go.
 
 const LANDS := {"city": ["city_land", "LAP", "START"], "airport": ["air_land", "FIELD", "BEGIN"], "mall": ["mall_land", "ROUTE", "LINE"]}  # a map's land, and what its lap is made from
+const YAW := 0.646  # the winter village's lap is painted beforehand (winter_land.gd), and lies this way on the page
 const FRAME := 1.0 / 60.0
 const HOLD := 6  # frames between one choice and the next
 const X := 0
@@ -46,23 +48,80 @@ var opt := {"map": "city", "car": "evo", "out": "", "laps": "2", "flair": "0", "
 func _init() -> void:
 	for a in OS.get_cmdline_user_args():
 		opt[a.get_slice("=", 0)] = a.get_slice("=", 1)
-	var of: Array = LANDS[opt["map"]]
-	var land: GDScript = load("res://scripts/%s.gd" % of[0])
-	way = land._route(land.get_script_constant_map()[of[1]], 14.0, land.get_script_constant_map()[of[2]])
+	if opt["map"] == "winter":
+		_village()
+	else:
+		var of: Array = LANDS[opt["map"]]
+		var land: GDScript = load("res://scripts/%s.gd" % of[0])
+		way = land._route(land.get_script_constant_map()[of[1]], 14.0, land.get_script_constant_map()[of[2]])
 	n = way.size()
 	h = load("res://scripts/vehicles.gd").handling(opt["car"]).duplicate(true)
 	var src := FileAccess.get_file_as_string("res://scripts/drift.gd")
 	var pace := float(src.get_slice("const PACE := ", 1).get_slice(" ", 0))
 	for k in ["SPEED", "STRONG_PULL", "ACCEL", "SCRUB", "FLOOR", "FLOW_TURN"]:  # (drift.gd _quicken)
 		h[k] = float(h[k]) * pace
-	_things()
+	if opt["map"] == "winter":
+		_village_things()
+	else:
+		_things()
 	var t0 := Time.get_ticks_msec()
 	_work()
 	print("LINE %s worked out in %.0f s" % [opt["car"], (Time.get_ticks_msec() - t0) / 1000.0])
 	quit()
 
 
+class Page extends Node:
+	const YAW := 0.646
+	var street: Node
+
+
+var village: RefCounted
+var facing := Transform2D()  # the village turned so that the lap sets off up the screen, as the bot has it (undone in what it writes)
+var feel: Array = []  # its ground (winter_land.gd feel); []: dry all the way
+
+
+func _village() -> void:
+	var page := Page.new()
+	village = load("res://scripts/winter_land.gd").new(page)
+	var lap: PackedVector2Array = village.way
+	facing = Transform2D(-PI * 0.5 - (lap[0] - lap[lap.size() - 17]).angle(), Vector2.ZERO)
+	way = facing * lap
+	feel = village.feel(village.kinds)
+
+
+## What is solid there (a map of how far it is to the nearest such thing), and the loose things by the road.
+func _village_things() -> void:
+	village._read_grid()
+	_outline()
+	var back := facing.affine_inverse()
+	for k in n:  # (only beside the road)
+		var c := Vector2i((way[k] / CELL).floor()) - grid.position
+		for y in range(c.y - 30, c.y + 31, 1):
+			for x in range(c.x - 30, c.x + 31, 1):
+				var i := y * grid.size.x + x
+				if taken[i] == 0:
+					taken[i] = 1 if village.room(back * ((Vector2(grid.position + Vector2i(x, y)) + Vector2(0.5, 0.5)) * CELL)) < spare else 2
+	for i in taken.size():
+		taken[i] = 1 if taken[i] == 1 else 0
+	for e: Array in village.head["loose"]:
+		var c := facing * (village.at(e[1], e[2]) as Vector2) / CELL - Vector2(grid.position)
+		var r := (7.0 + spare) / CELL
+		for y in range(int(c.y - r), int(c.y + r) + 2):
+			for x in range(int(c.x - r), int(c.x + r) + 2):
+				if Rect2i(Vector2i.ZERO, grid.size).has_point(Vector2i(x, y)) and Vector2(x + 0.5, y + 0.5).distance_to(c) < r:
+					taken[y * grid.size.x + x] = 1
+	(village.g as Node).free()
+
+
 func _things() -> void:
+	_outline()
+	if opt["things"] == "":
+		return
+	for t: Array in JSON.parse_string(FileAccess.get_file_as_string(opt["things"]))["things"]:
+		_take(PackedVector2Array(t.map(func(v: Array) -> Vector2: return Vector2(v[0], v[1]))))
+
+
+func _outline() -> void:
 	spare = float(opt["spare"])
 	var f := float(h["CAR_LEN"]) * 0.46
 	var s := float(h["CAR_R"]) * 0.82
@@ -76,22 +135,21 @@ func _things() -> void:
 	box = box.grow(300.0)
 	grid = Rect2i(Vector2i((box.position / CELL).floor()), Vector2i((box.size / CELL).ceil()))
 	taken.resize(grid.size.x * grid.size.y)
-	if opt["things"] == "":
-		return
-	for t: Array in JSON.parse_string(FileAccess.get_file_as_string(opt["things"]))["things"]:
-		var foot := PackedVector2Array(t.map(func(v: Array) -> Vector2: return Vector2(v[0], v[1])))
-		var b := Rect2(foot[0], Vector2.ZERO)
-		for q in foot:
-			b = b.expand(q)
-		b = b.grow(spare)
-		for y in range(maxi(0, int(b.position.y / CELL) - grid.position.y), mini(grid.size.y, int(b.end.y / CELL) + 1 - grid.position.y)):
-			for x in range(maxi(0, int(b.position.x / CELL) - grid.position.x), mini(grid.size.x, int(b.end.x / CELL) + 1 - grid.position.x)):
-				var p := (Vector2(grid.position + Vector2i(x, y)) + Vector2(0.5, 0.5)) * CELL
-				var in_ := Geometry2D.is_point_in_polygon(p, foot)
-				for k in (0 if in_ else foot.size()):
-					in_ = in_ or p.distance_to(Geometry2D.get_closest_point_to_segment(p, foot[k], foot[(k + 1) % foot.size()])) < spare
-				if in_:
-					taken[y * grid.size.x + x] = 1
+
+
+func _take(foot: PackedVector2Array) -> void:
+	var b := Rect2(foot[0], Vector2.ZERO)
+	for q in foot:
+		b = b.expand(q)
+	b = b.grow(spare)
+	for y in range(maxi(0, int(b.position.y / CELL) - grid.position.y), mini(grid.size.y, int(b.end.y / CELL) + 1 - grid.position.y)):
+		for x in range(maxi(0, int(b.position.x / CELL) - grid.position.x), mini(grid.size.x, int(b.end.x / CELL) + 1 - grid.position.x)):
+			var p := (Vector2(grid.position + Vector2i(x, y)) + Vector2(0.5, 0.5)) * CELL
+			var in_ := Geometry2D.is_point_in_polygon(p, foot)
+			for k in (0 if in_ else foot.size()):
+				in_ = in_ or p.distance_to(Geometry2D.get_closest_point_to_segment(p, foot[k], foot[(k + 1) % foot.size()])) < spare
+			if in_:
+				taken[y * grid.size.x + x] = 1
 
 
 ## Whether the car, as it is in `s`, touches anything.
@@ -118,6 +176,14 @@ func _drive(s: PackedFloat64Array, side: int, path = null) -> bool:
 	var scrub := float(h["SCRUB"]) * FRAME
 	var ease_ := 1.0 - exp(-FRAME * 0.45)
 	var dt := FRAME * 0.5
+	if not feel.is_empty():
+		var k := posmod(int(s[AT] / 14.0), n)
+		turn *= feel[0][k]
+		a0 += feel[1][k]
+		a1 += feel[1][k]
+		damp *= feel[2][k]
+		scrub *= feel[3][k]
+		top *= feel[4][k]
 	for f in HOLD:
 		var pace := smoothstep(0.0, 90.0, s[V])
 		for q in 2:
@@ -316,6 +382,8 @@ func _work() -> void:
 	var path: Array = []
 	for side in sides:
 		_drive(s, side, path)
+		var p := Vector2(s[X], s[Y])  # (where on the lap it is: what the ground is like there)
+		s[AT] = way[0].y - s[Y] if s[AT] < 0.0 else _find(p, s[AT]).x
 	var at := 0.0
 	var cross := PackedInt32Array()  # the frame it crosses the line, each time
 	var widest := 0.0
@@ -337,6 +405,14 @@ func _work() -> void:
 	for k in range(1, cross.size()):
 		times.append(snappedf((cross[k] - cross[k - 1]) * FRAME, 0.01))
 	print("LINE %s laps %s s, at most %.0f px from the middle, %d changes of hold, %.0f drift points, went back %d times" % [opt["car"], times, widest, turned, s[PTS], tries])
+	if village != null:  # (as the game has it)
+		var undo := facing.affine_inverse()
+		way = undo * way
+		for q: Array in path:
+			var p := undo * Vector2(q[0], q[1])
+			q[0] = p.x
+			q[1] = p.y
+			q[2] -= facing.get_rotation()
 	if opt["out"] != "":
 		var out := FileAccess.open(opt["out"], FileAccess.WRITE)
 		out.store_string(JSON.stringify({"car": opt["car"], "flair": flair, "laps": times, "cross": cross, "sides": sides, "hold": HOLD, "path": path}))
@@ -346,7 +422,7 @@ func _work() -> void:
 			var on := 0.0
 			for k in range(a, b, HOLD):
 				var q: Array = path[k]
-				var f := Vector3(0.0, q[0] - way[0].x, 0.0)
+				var f := Vector3(0.0, (facing * Vector2(q[0], q[1])).x - (facing * way[0]).x, 0.0)
 				if k >= cross[0]:
 					f = _find(Vector2(q[0], q[1]), on)
 					on = f.x

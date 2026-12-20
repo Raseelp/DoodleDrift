@@ -4,6 +4,7 @@ extends Node2D
 ## it. They swell, then shrink away, and the bank breaks up by itself. All from one picture (art/ink/smoke.png,
 ## made by tools/smoke_texture.py), so the whole bank is one draw.
 
+const Wash = preload("res://scripts/wash.gd")
 const INK := Color(0.15, 0.15, 0.19)
 const LIGHT := Color(0.99, 0.965, 0.91)
 const SHADE := Color(0.75, 0.765, 0.865)
@@ -27,6 +28,8 @@ var gone := 0.0  # how far it has slid since the last blob
 var count := 0
 var forge := false  # the black one
 var density := 1.0  # the graphics setting: half on Low
+var cars := []  # in a race: all of them (wash.gd),
+var mine := 0  # and which is its own
 var rng := RandomNumberGenerator.new()
 
 
@@ -63,6 +66,12 @@ func step(delta: float) -> void:
 	if blobs.is_empty():
 		return
 	var stop := exp(-delta * 2.0)
+	var near := []
+	if not cars.is_empty():
+		var box := Rect2(blobs[-1]["p"], Vector2.ZERO)
+		for k in range(0, blobs.size(), 5):
+			box = box.expand(blobs[k]["p"])
+		near = Wash.near(cars, mine, box)
 	var i := blobs.size() - 1
 	while i >= 0:
 		var b: Dictionary = blobs[i]
@@ -71,6 +80,13 @@ func step(delta: float) -> void:
 		else:
 			b["p"] += b["v"] * delta
 			b["v"] *= stop
+			for c: Wash.Car in near:
+				var way := c.part(b["p"], float(b["r"]) * 0.8)
+				if way != Vector2.ZERO:  # (a car comes through it)
+					var k := c.firm(delta)
+					b["p"] += way * k
+					b["v"] += (way * 3.0 + c.t * c.v * 0.15) * k
+					b["r"] *= 1.0 - 0.16 * k
 		i -= 1
 	queue_redraw()  # (once more after the last one goes, so it's wiped)
 
@@ -81,6 +97,7 @@ func _draw() -> void:
 	var n := blobs.size()
 	if n == 0:
 		return
+	var own: Wash.Car = cars[mine] if not cars.is_empty() else null  # (drawn over the cars then: none of it over its own)
 	var flat := Transform2D(-g.cam_rot, Vector2.ZERO)
 	var back := Transform2D(g.cam_rot, Vector2.ZERO) * Transform2D(Vector2(1.0, 0.0), Vector2(0.0, g.car_tall), Vector2.ZERO)
 	var pen := PackedVector2Array()
@@ -98,6 +115,8 @@ func _draw() -> void:
 		var at: Vector2 = flat * (b["p"] as Vector2)
 		at.y /= g.car_tall
 		var r := float(b["r"]) * (0.4 + 0.6 * ease(minf(1.0, t * 3.5), 0.4)) * (1.0 - smoothstep(0.5, 1.0, t))
+		if own != null:
+			r *= smoothstep(0.0, 15.0, own.gap(b["p"]))
 		var h := r / FULL
 		var hp := (r + PEN * minf(1.0, r * 0.4)) / FULL
 		var hl := h * 0.86

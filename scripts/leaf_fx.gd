@@ -3,6 +3,7 @@ extends Node2D
 ## turns over and over as it comes down, settles flat on the page, lies there a moment and fades. The leaves are one
 ## picture (art/ink/leaves.png, made by tools/leaf_texture.py) and they and their shadows are one draw.
 
+const Wash = preload("res://scripts/wash.gd")
 const COLS := [Color(0.82, 0.2, 0.19), Color(0.93, 0.4, 0.2), Color(0.97, 0.71, 0.27), Color(0.66, 0.13, 0.19)]
 const MIX := [0, 0, 0, 1, 1, 1, 2, 2, 3]  # how often each colour comes
 const SHADOW := Color(0.12, 0.1, 0.14, 0.26)
@@ -16,6 +17,8 @@ var idx := PackedInt32Array()  # (two triangles a quad: kept, and only ever made
 var now := 0.0
 var lacc := 0.0
 var density := 1.0  # the graphics setting: half on Low
+var cars := []  # in a race: all of them (wash.gd),
+var mine := 0  # and which is its own
 var rng := RandomNumberGenerator.new()
 
 
@@ -45,6 +48,12 @@ func step(delta: float) -> void:
 		return
 	var air := exp(-delta * 2.6)
 	var ground := exp(-delta * 9.0)
+	var near := []
+	if not cars.is_empty():
+		var box := Rect2(leaves[-1]["p"], Vector2.ZERO)
+		for k in range(0, leaves.size(), 6):
+			box = box.expand(leaves[k]["p"])
+		near = Wash.near(cars, mine, box)
 	var i := leaves.size() - 1
 	while i >= 0:
 		var l: Dictionary = leaves[i]
@@ -53,6 +62,15 @@ func step(delta: float) -> void:
 			i -= 1
 			continue
 		l["p"] += l["v"] * delta
+		for c: Wash.Car in near:
+			var way := c.part(l["p"], 4.0) if c.v > 60.0 else Vector2.ZERO
+			if way != Vector2.ZERO:  # (a car comes through: blown aside, and up off the road again)
+				var k := c.firm(delta)
+				l["p"] += way * k
+				l["v"] += (way * 5.0 + c.t * c.v * 0.2) * k
+				if l["down"]:
+					l["down"] = false
+					l["vh"] = rng.randf_range(0.12, 0.3) * c.v
 		if l["down"]:
 			l["v"] *= ground
 			l["flip"] = lerpf(0.0, l["flip"], ground)  # (lays itself flat)

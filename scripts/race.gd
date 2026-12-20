@@ -8,6 +8,7 @@ extends RefCounted
 const Rival = preload("res://scripts/rival.gd")
 const PauseNote = preload("res://scripts/pause_note.gd")
 const Roadside = preload("res://scripts/roadside.gd")
+const Wash = preload("res://scripts/wash.gd")
 const LAPS := 3  # an elimination,
 const DUEL_LAPS := 2  # and a duel
 const BESIDE := 38.0  # px either side of the road's middle on the grid
@@ -25,10 +26,14 @@ const FADE := 1.6  # s a car that is out takes to go
 const QUICKER := [2.0, 3.2, 4.5, 5.2]
 const EASY := 3.6  # the weakest one there is to be beaten: so much slower than a good lap of its own, s,
 const FIRST_OUT := 2.0  # or than one of yours, if that is slower still
-const WEAKEST := {"city": 1, "airport": 2, "mall": 3}  # who that is on each map (its place in Vehicles.ORDER): further on, stronger ones
+const WEAKEST := {"city": 1, "airport": 2, "mall": 3, "winter": 4}  # who that is on each map (its place in Vehicles.ORDER): further on, stronger ones
 const HELD := 0.65  # in a duel: from the best lap of yours (0) to a good one (1);
 const APART := 9.0  # s a lap its car is quicker than yours for it to hold back that far (less, if it is nearer)
 const WAITS := 0.04
+const PACE := 0.985  # in an elimination their laps take this much of that (Raseel: a bit harder),
+const DUEL_PACE := 0.975  # in a duel this much;
+const CARRY := 1.45  # most of it won on the straights (driver.gd CARRY)
+const HARDER := {"winter": 2.0}  # s a lap you lose to them on a map where the road is slippery
 const BLUE := Color(0.15, 0.25, 0.65, 0.95)  # the rivals' ink
 const Ladder = preload("res://scripts/ladder.gd")
 const THROUGH := Ladder.THROUGH  # an elimination: this place or better gets you through
@@ -70,6 +75,7 @@ var place := 1  # at the end
 var through := false  # and good enough
 var fell := 0  # the lap you went out on (0: you didn't)
 var opens := ""  # what it opened, in a line
+var leads := false  # and the menu has it to show
 var prize := false  # the rival's car is won with it, for the first time
 var beaten := false  # and whether it was won before this go
 var my_time := 0.0
@@ -78,6 +84,7 @@ var best_lap := INF
 var gap := 0.0  # at the end, s
 var noted := false
 var back_t := -1.0  # s since a corner was cut (-1: none): the car is put back where it left the road
+var air: Array[Wash.Car] = []  # yours, then the rivals': what hangs in the air makes way for them
 var touched := {}  # who touched whom, and when last
 var scraped := -9.0
 
@@ -93,17 +100,42 @@ func setup(map: Node2D, lines: String, cars: Array, knock_out: bool) -> bool:
 		var one := Racer.new()
 		one.id = id
 		one.rival = Rival.new()
-		if not one.rival.setup(g, lines, id, _lap_for(id), 1.0 if cars.size() == 1 else 0.6):
+		if not one.rival.setup(g, lines, id, _lap_for(id), 0.6 if knocks else 1.0, CARRY):
 			one.rival.free()
 			for had in rivals:
-				had.rival.queue_free()
+				for n: Node2D in [had.rival.ground, had.rival.low, had.rival.high, had.rival]:
+					n.queue_free()
 			rivals.clear()
 			return false
 		one.title = one.rival.title
 		one.light = 1.0 / float(one.rival.spec["mass"])
 		one.rival.turn = rivals.size()
 		rivals.append(one)
+	_share_air()
 	return true
+
+
+## Every trail knows all the cars; yours, if it hangs in the air, is drawn over them all (the rivals' are already: rival.gd).
+func _share_air() -> void:
+	for k in rivals.size() + 1:
+		air.append(Wash.Car.new())
+	for n: Node2D in [g.smoke, g.dust]:
+		g.world.move_child(n, g.top.get_index() + (0 if n.get_index() < g.top.get_index() else 1))
+	for n: Node2D in [g.fx, g.smoke, g.dust, g.leaves]:
+		n.set("cars", air)
+	for k in rivals.size():
+		for n: Node2D in [rivals[k].rival.haze, rivals[k].rival.trail]:
+			if n != null and "cars" in n:
+				n.set("cars", air)
+				n.set("mine", k + 1)
+
+
+## Where they are now.
+func _stir() -> void:
+	air[0].set_to(g.pos, g.heading, g.vdir, g.speed)
+	for k in rivals.size():
+		var at := rivals[k].rival.at
+		air[k + 1].set_to(at.pos if rivals[k].rival.visible else Vector2.INF, at.heading, at.vdir, at.speed)
 
 
 ## Who you meet in an elimination: the four cars from the weakest one on that map up, never your own.
@@ -117,18 +149,17 @@ static func field(order: Array, mine: String, map: String) -> Array:
 func _lap_for(id: String) -> float:
 	var order: Array = g.Vehicles.ORDER
 	var its: Array = Rival.Driver.laps(id, g._lines())
-	var my: Array = Rival.Driver.laps(you.id, g._lines())
+	var more: float = HARDER.get(g._lines(), 0.0)
+	var my: Array = Rival.Driver.laps(you.id, g._lines()).map(func(s: float) -> float: return s + more)
 	if not knocks:
-		if its[0] > my[1]:
-			return its[1]
-		return lerpf(its[1], lerpf(my[1], my[0], HELD), clampf((float(my[1]) - float(its[1])) / APART, 0.0, 1.0))
-	var first: float = Rival.Driver.laps(order[0], g._lines())[0]
+		return lerpf(its[1], lerpf(my[1], my[0], HELD), clampf((float(my[1]) - float(its[1])) / APART, 0.0, 1.0)) * DUEL_PACE
+	var first: float = Rival.Driver.laps(order[0], g._lines())[0] + more
 	var yours := first + (float(my[0]) - first) * 0.85  # (measured: you get less out of a strong car than they do)
 	var them := field(order, you.id, g._lines())
 	if id == them[0]:
-		return maxf(float(its[0]) + EASY, yours + FIRST_OUT)
+		return maxf(float(its[0]) + EASY, yours + FIRST_OUT) * PACE
 	var above := them.slice(1).filter(func(c: String) -> bool: return order.find(c) > order.find(you.id))
-	return maxf(its[1], yours - QUICKER[above.find(id)]) if above.has(id) else its[1]
+	return (maxf(its[1], yours - QUICKER[above.find(id)]) if above.has(id) else float(its[1])) * PACE
 
 
 ## Everyone on the grid (the map has put your car in the road's middle, where the last row is).
@@ -198,6 +229,7 @@ func stand(delta: float) -> void:
 
 ## The smoke in the air goes on, though nobody is moved on.
 func drift_on(delta: float) -> void:
+	_stir()
 	for one in rivals:
 		one.rival.drift_on(delta)
 
@@ -353,10 +385,12 @@ func mine_done() -> void:
 func _finish(first: bool) -> void:
 	won = first
 	opens = ""
+	leads = false
 	through = knocks and fell == 0 and place <= THROUGH
 	if through:
 		_keep_place()
 	prize = won and not knocks and _take_car()
+	leads = leads or prize
 	my_time = t
 	for one in rivals:
 		one.out_t -= t  # (the clock starts again)
@@ -464,10 +498,8 @@ func _kick(c: Variant, kick: Vector2, at: Vector2) -> float:
 func _off_walls(one: Racer, delta: float) -> void:
 	var r: Rival.Driver = one.rival.at
 	var box := _outline(r.pos, r.heading, r.hd)
-	for it: Dictionary in g.roadside._around(r.pos, 60.0):
-		if not it["solid"]:
-			continue
-		var way := Roadside.apart(box, it["foot"])
+	for it: Variant in g._solids(r.pos):
+		var way: Vector2 = g._pressed(box, it)
 		if way == Vector2.ZERO:
 			continue
 		var n := way.normalized()
@@ -510,7 +542,7 @@ func _put_back(delta: float) -> void:
 	var was := back_t
 	back_t += delta
 	if was < BACK and back_t >= BACK:
-		var k: int = g.at_i
+		var k: int = g.at_i % _round()  # (once it is over it counts on past the line: _roll_on)
 		g._end_marks()
 		g.pos = g.city.way[k]
 		g.prev_y = g.pos.y
@@ -549,6 +581,7 @@ func _take_car() -> bool:
 	mine_now.append(id)
 	cfg.set_value("garage", "won", mine_now)
 	opens = Ladder.news(cfg, before)
+	cfg.set_value("news", "cars", Ladder.due(cfg, "cars") + [id])  # (it comes to the pit the next time you are there: garage.gd)
 	cfg.save(g.SAVE)
 	return true
 
@@ -558,8 +591,12 @@ func _keep_place() -> void:
 	var cfg: ConfigFile = g._load()
 	if place < int(cfg.get_value("knockout", g._lines(), 9)):
 		var before := Ladder.opened(cfg)
+		var new_map := int(cfg.get_value("knockout", g._lines(), 9)) > THROUGH
 		cfg.set_value("knockout", g._lines(), place)
 		opens = Ladder.news(cfg, before)
+		leads = opens != ""
+		if new_map and g._lines() == Ladder.ORDER[-1]:
+			opens = "That was the last map."
 		cfg.save(g.SAVE)
 
 
@@ -578,7 +615,7 @@ func _write_up() -> void:
 	g.overlay = note
 	g.ui.add_child(note)
 	note.setup(g, false, "race", {"won": won or through, "title": title, "by": by, "again": "hold to race again" if knocks else "hold to duel again",
-		"time": g.clock_text(my_time), "lap": g.clock_text(best_lap) if best_lap < INF else "none", "name": rivals[0].title, "prize": rivals[0].id if prize else "", "opens": opens})
+		"time": g.clock_text(my_time), "lap": g.clock_text(best_lap) if best_lap < INF else "none", "opens": opens, "go": leads})
 	if prize:
 		g._play("stamp", -4.0)
 	g.pause_btn.visible = false
