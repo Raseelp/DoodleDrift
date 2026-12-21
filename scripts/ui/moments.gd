@@ -18,6 +18,7 @@ var cur := {}
 var t := 0.0
 var hits: Array = []  # [Rect2, Callable]
 var done_fn := Callable()  # (when the last one is gone)
+var try := false  # made-up ones (test switches): the save is not touched
 
 
 ## What is waiting in the save, in the order it is shown. `first` (a medal from the run) goes before it.
@@ -98,10 +99,12 @@ func _next() -> void:
 			done_fn.call()
 		queue_free()
 		return
-	cur = list.pop_front()
+	cur = (list.pop_front() as Dictionary).duplicate()
 	t = 0.0
 	var cfg: ConfigFile = g._load()
-	match cur["kind"]:
+	cur["mine"] = String(cfg.get_value("dev", "car", Vehicles.STARTER))  # (read once here, not every frame)
+	cur["owned"] = Vehicles.ORDER.filter(func(x: String) -> bool: return Vehicles.owns(cfg, x)).size()
+	match cur["kind"] if not try else "":
 		"duel":
 			cfg.set_value("news", "open", Ladder.due(cfg, "open").filter(func(x: String) -> bool: return x != cur["map"] + "_duel"))
 		"map":
@@ -111,7 +114,8 @@ func _next() -> void:
 			cfg.set_value("news", "open", Ladder.due(cfg, "open").filter(func(x: String) -> bool: return not x.ends_with("_knockout")))  # (told on the duel's page)
 		"all":
 			cfg.set_value("news", "all", true)
-	cfg.save(g.SAVE)
+	if not try:
+		cfg.save(g.SAVE)
 	match cur["kind"]:
 		"medal":
 			Sfx.ui("ui/medal", -4.0)
@@ -155,6 +159,9 @@ func _draw() -> void:
 	hits.clear()
 	if cur.is_empty():
 		return
+	draw_rect(Rect2(Vector2.ZERO, size), Lino.INK if cur["kind"] in ["duel", "car"] else Lino.PAPER)
+	var f := clampf((_bottom() - _top() - 154.0) / 1126.0, 0.6, 1.0)  # (a short screen: all of it smaller, above the buttons)
+	draw_set_transform(Vector2(size.x * (1.0 - f) / 2.0, _top() * (1.0 - f)), 0.0, Vector2(f, f))
 	match cur["kind"]:
 		"medal":
 			_medal()
@@ -182,6 +189,7 @@ func _u(a: float, d: float) -> float:
 
 ## The two buttons at the bottom: the big one into the thing, and "later".
 func _buttons(go: String, go_fn: Callable, col: Color, later := true) -> void:
+	draw_set_transform(Vector2.ZERO)
 	var a := _u(LEN[cur["kind"]] - 0.4, 0.35)
 	if a <= 0.0:
 		return
@@ -204,7 +212,7 @@ func _medal() -> void:
 	var n := int(cur.get("medal", 3))
 	var top := _top()
 	Lino.cap(self, String(cur.get("tag", "")), Vector2(v.x / 2, top + 70), 26, Lino.MUT, 0)
-	var a := Lino.pop(clampf(t / 0.5, 0.0, 1.0))
+	var a := Lino.pop(t, 0.3)
 	var c := Vector2(v.x / 2, top + 330)
 	if a > 0.0:
 		draw_set_transform(c, (1.0 - a) * 0.6, Vector2.ONE * a)
@@ -233,7 +241,7 @@ func _duel() -> void:
 	var v := size
 	var map: String = cur["map"]
 	var rival: String = Ladder.PRIZE.get(map, "pickup")
-	var mine: String = String(g._load().get_value("dev", "car", Vehicles.STARTER))
+	var mine: String = cur.get("mine", Vehicles.STARTER)
 	draw_rect(Rect2(Vector2.ZERO, v), Lino.INK)
 	var top := _top()
 	# the red steps, sweeping up from the bottom left
@@ -268,7 +276,7 @@ func _duel() -> void:
 		Lino.text(self, Lino.car_name(rival), Vector2(v.x - 40 + (1.0 - u2) * 400 - sh, top + 1010), 90, Lino.PAPER, 1)
 		Lino.cap(self, "two laps, " + _place(map), Vector2(44 + (1.0 - u2) * 400, top + 1000), 26, Lino.PAPER)
 	# the burst
-	var u3 := Lino.pop(clampf((t - 1.3) / 0.3, 0.0, 1.0))
+	var u3 := Lino.pop(t - 1.3, 0.2) if t > 1.3 else 0.0
 	if u3 > 0.0:
 		var c := Vector2(v.x / 2 + sh, top + 560)
 		var star := PackedVector2Array()
@@ -295,7 +303,7 @@ func _car() -> void:
 	var top := _top()
 	if map != "":
 		Lino.cap(self, "won in the %s duel" % _place(map).trim_prefix("the "), Vector2(v.x / 2, top + 64), 26, Lino.PALE, 0)
-	var nu := Lino.pop(clampf((t - 1.2) / 0.3, 0.0, 1.0))
+	var nu := Lino.pop(t - 1.2, 0.2) if t > 1.2 else 0.0
 	if nu > 0.0:
 		var name := Lino.car_name(id)
 		var z := Lino.fit(name, 150, v.x - 100)
@@ -337,13 +345,12 @@ func _car() -> void:
 			draw_circle(c, 7, Lino.INK)
 			Lino.cap(self, names[i], c + Vector2(0, 96), 24, Lino.PALE, 0)
 	if t > 2.3:
-		var cfg: ConfigFile = g._load()
-		var mine := Vehicles.ORDER.filter(func(x: String) -> bool: return Vehicles.owns(cfg, x)).size()
-		Lino.text(self, "%d of %d cars" % [mine, Vehicles.ORDER.size()], Vector2(v.x / 2, band.end.y + 280), 46, Lino.GOLD, 0)
+		Lino.text(self, "%d of %d cars" % [int(cur.get("owned", 1)), Vehicles.ORDER.size()], Vector2(v.x / 2, band.end.y + 280), 46, Lino.GOLD, 0)
 	_buttons("drive", func():
-		var cfg: ConfigFile = g._load()
-		cfg.set_value("dev", "car", id)
-		cfg.save(g.SAVE)
+		if not try:
+			var cfg: ConfigFile = g._load()
+			cfg.set_value("dev", "car", id)
+			cfg.save(g.SAVE)
 		HomeMenu.arrive = "pit"
 		_leave(func(): g._home()), Lino.RED)
 
@@ -386,7 +393,7 @@ func _all() -> void:
 	var v := size
 	draw_rect(Rect2(Vector2.ZERO, v), Lino.PAPER)
 	var top := _top()
-	var a := Lino.pop(clampf(t / 0.4, 0.0, 1.0))
+	var a := Lino.pop(t, 0.3)
 	var hr := Rect2(24, top + 60, v.x - 48, 250)
 	if a > 0.0:
 		draw_set_transform(hr.get_center(), -0.03 * (1.0 - a), Vector2.ONE * a)

@@ -26,7 +26,8 @@ In the order to work through them. Updated 2026-12-20. The plan behind the modes
 ## Before release
 
 - **Turn off "continue" in the checkpoint rush** (`WITH["continue"]` in scripts/rush.gd): it is only for Raseel to try the game out.
-- **Set the real date on the "coming soon" map pages** of the new UI design: "15 January" in the drawings is only a placeholder (Raseel, 2026-12-20). No "a new map every week": a hopeful line without a promise ("more maps are on the way"), and a date shown only once there is one.
+- **Set the real date on the "coming soon" map page**: `SOON_DATE` in scripts/ui/front.gd (empty now: the page says "more maps are on the way"). "15 January" in the drawings is only a placeholder (Raseel, 2026-12-20).
+- **Turn off the test switches row** in the settings: `TESTS` in scripts/ui/front.gd. No "a new map every week": a hopeful line without a promise ("more maps are on the way"), and a date shown only once there is one.
 - **Film the home page again** if cars or maps have changed since the film was made (docs/redesign-plan.md, part 7).
 
 10. Hide the dev options (unlock everything, forget my wins and the rest) and tidy the settings.
@@ -38,4 +39,5 @@ In the order to work through them. Updated 2026-12-20. The plan behind the modes
 
 ## Decided
 
+- With the redesign on (`Front.ON`), a won car no longer drives into the pit: it is shown as a moment (scripts/ui/moments.gd).
 - Two cars won before the pit is visited: only the last one drives in, the other is already parked (2026-12-20).

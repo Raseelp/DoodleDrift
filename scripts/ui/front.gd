@@ -32,7 +32,7 @@ const SLOWER := {"datsun": 1.24, "pickup": 1.24}
 const LOCK_GREY := Color("4a4750")
 const SHUT := Color("e4ded2")
 
-## The moments, to try from "jump to" (made-up wins: nothing is saved but the "all" one being seen).
+## The moments, to try from "jump to" (made-up wins: the save is not touched).
 const TRY := {
 	"medal": {"name": "a gold medal", "m": {"kind": "medal", "medal": 3, "time": "1:39.54", "gap": "−9.74", "count": 3, "tag": "time attack, the city"}},
 	"duel": {"name": "the duel opens", "m": {"kind": "duel", "map": "city"}},
@@ -69,7 +69,9 @@ var film: VideoStreamPlayer
 var tear := 99.0  # s since the road began to tear open (-1: not yet; C1 is still on)
 var intro: Control
 var slow_t := 0.0  # the film's first seconds on the home page, for the frame-time check
-var slow_n := 0  # the car page: which of Vehicles.ORDER
+var slow_n := 0
+var band_keep := PackedVector2Array()
+var band_for := Vector2.ZERO  # the car page: which of Vehicles.ORDER
 
 
 func setup(game: Node) -> void:
@@ -135,6 +137,8 @@ func open(p: String) -> void:
 		under = page
 	page = p
 	t = 0.0
+	if p == "tests":
+		forget = 0
 	scroll = 0.0
 	cfg = g._load()
 	visible = true
@@ -146,6 +150,14 @@ func open(p: String) -> void:
 
 ## The back button (drift.gd _back). False: nothing here took it.
 func back() -> bool:
+	if intro != null:
+		end_intro(true)
+		return true
+	if _has_moment():
+		for c in get_children():
+			if c is Moments and not c.is_queued_for_deletion():
+				c._next()  # (a moment over the page: on to the next, as "later")
+				return true
 	match page:
 		"pit":
 			if sp.mode != "home":
@@ -186,10 +198,10 @@ func _process(delta: float) -> void:
 		if was < 0.05 and tear >= 0.05:
 			Sfx.ui("ui/stamp_2", -4.0)
 	if film != null:
-		var want := page == "home"
+		var want := page == "home" and not _has_moment()
 		if film.paused == want:
 			film.paused = not want  # (it runs only while it is seen)
-		if want and tear >= TEAR and slow_t < 4.0:  # the first seconds it is seen: too slow on this phone, the still instead
+		if want and tear >= TEAR and slow_t < 4.0:  # (only while it is seen)  # the first seconds it is seen: too slow on this phone, the still instead
 			slow_t += delta
 			slow_n += 1
 			if slow_t >= 4.0 and slow_t / slow_n > 1.0 / 40.0:
@@ -209,7 +221,8 @@ func _process(delta: float) -> void:
 		if draw_map.done:
 			_drawn(draw_map.id)
 			draw_map = null
-	queue_redraw()
+	if page in ["home", "maps", "car", "pit", "quit"] or t < 1.0 or slide != 0.0 or shake > 0.0:
+		queue_redraw()  # (the still pages are drawn again only when touched: _gui_input)
 
 
 # ---------------------------------------------------------------- touch
@@ -223,6 +236,7 @@ func _gui_input(e: InputEvent) -> void:
 		return
 	if (e is InputEventScreenTouch or e is InputEventScreenDrag) and e.index != 0:
 		return
+	queue_redraw()
 	if e is InputEventScreenTouch:
 		at = e.position
 		var on: bool = e.pressed
@@ -249,6 +263,7 @@ func _gui_input(e: InputEvent) -> void:
 					f.call()
 		accept_event()
 	elif e is InputEventScreenDrag:
+		queue_redraw()
 		if page == "pit" or not down:
 			return
 		at = e.position
@@ -260,9 +275,16 @@ func _gui_input(e: InputEvent) -> void:
 		accept_event()
 
 
+func _has_moment() -> bool:
+	for c in get_children():
+		if c is Moments and not c.is_queued_for_deletion():
+			return true
+	return false
+
+
 ## Whether a touch here is the game's (a hold on the pit), not the pages'.
 func lets_through(at: Vector2) -> bool:
-	return page == "pit" and not _hit(at).is_valid()
+	return page == "pit" and (modulate.a < 0.5 or not _hit(at).is_valid())  # (pieces still fading in: the pit's)
 
 
 func _hit(at: Vector2) -> Callable:
@@ -652,8 +674,18 @@ func _home(v: Vector2) -> void:
 	draw_rect(Rect2(Vector2.ZERO, v), Lino.INK)
 	var k := v.y / 1600.0
 	var tu := Lino.out3(clampf(tear / TEAR, 0.0, 1.0)) if tear >= 0.0 else 0.0
-	var band := _road_band(k, tu) if tu > 0.0 else PackedVector2Array()
-	if band.size() >= 6 and not Geometry2D.triangulate_polygon(band).is_empty():  # (its first sliver may not be a shape yet)
+	var band := PackedVector2Array()
+	var ok := false
+	if tu >= 1.0 and band_for == v:  # (the finished road, kept: not worked out again every frame)
+		band = band_keep
+		ok = true
+	elif tu > 0.0:
+		band = _road_band(k, tu)
+		ok = band.size() >= 6 and not Geometry2D.triangulate_polygon(band).is_empty()  # (its first sliver may not be a shape yet)
+		if ok and tu >= 1.0:
+			band_keep = band
+			band_for = v
+	if ok:
 		var pic: Texture2D = film.get_video_texture() if film != null and film.is_playing() else _pic("res://art/ui/home_still.webp")
 		var uvs := PackedVector2Array()
 		for p in band:
@@ -671,11 +703,12 @@ func _home(v: Vector2) -> void:
 				draw_set_transform(a2, (a2 - a1).angle() + PI / 2.0, Vector2.ONE * cs)
 				draw_texture(car, -car.get_size() / 2.0)
 				draw_set_transform(Vector2.ZERO)
-	var na := Lino.pop(clampf((tear - 0.05) / 0.3, 0.0, 1.0)) if tear >= 0.0 else 0.0
+	var na := Lino.pop(tear - 0.05, 0.25) if tear > 0.05 else 0.0
 	if na > 0.0:
-		var z1 := Lino.fit("Doodle", 400, 440)
-		var z2 := Lino.fit("Drift", 400, 440)
-		draw_set_transform(Vector2(215, 486 * k + 40), deg_to_rad(-5.0), Vector2.ONE * na)
+		var nk := minf(1.0, k / 0.92)  # (a shorter screen: the road is shorter, so is the name inside it)
+		var z1 := Lino.fit("Doodle", 400, 440) * nk
+		var z2 := Lino.fit("Drift", 400, 440) * nk
+		draw_set_transform(Vector2(215, 486 * k + 40 * nk), deg_to_rad(-5.0), Vector2.ONE * na)
 		Lino.text(self, "Doodle", Vector2(0, z1 * 0.8), z1, Lino.PAPER)
 		Lino.text(self, "Drift", Vector2(0, z1 * 0.8 + z2 * 0.83), z2, Lino.PAPER)
 		draw_set_transform(Vector2.ZERO)
@@ -773,7 +806,7 @@ func _map_page(k: int, x: float, here: bool) -> void:
 		return
 	var locked := not _open(id)
 	if locked:
-		_locked(k, x, pr, y, b)
+		_locked(k, x, pr, y, b, here)
 		return
 	if here and draw_map != null and draw_map.id == id:
 		draw_map.draw(self, pr)
@@ -922,7 +955,7 @@ func _drive() -> void:
 
 
 ## A map still shut: its faded picture with a lock, what opens it, and a button to the map that does.
-func _locked(k: int, x: float, pr: Rect2, y: float, b: float) -> void:
+func _locked(k: int, x: float, pr: Rect2, y: float, b: float, here: bool) -> void:
 	var p: Dictionary = PAGES[k]
 	var id: String = p["id"]
 	var v := size
@@ -951,16 +984,17 @@ func _locked(k: int, x: float, pr: Rect2, y: float, b: float) -> void:
 	var dr := Rect2(x + 24, b - 150, v.x - 48, 150)
 	var go := "go to " + _place_name(prev)
 	Lino.button(self, dr, go, {"c": Lino.RED, "z": 76, "s": 121})
-	hits.append([dr, func():
-		_tap()
-		var to_i := 0
-		for i in PAGES.size():
-			if PAGES[i]["id"] == prev:
-				to_i = i
-		slide = (map_i - to_i) * -size.x
-		map_i = to_i
-		_sync()
-		_start_drawing()])
+	if here:
+		hits.append([dr, func():
+			_tap()
+			var to_i := 0
+			for i in PAGES.size():
+				if PAGES[i]["id"] == prev:
+					to_i = i
+			slide = (map_i - to_i) * -size.x
+			map_i = to_i
+			_sync()
+			_start_drawing()])
 
 
 ## The page after the last map: more is coming.
@@ -1023,7 +1057,7 @@ func _sheet(v: Vector2) -> void:
 	Lino.cuts(self, 28, y + 112, v.x - 56, 22, all, float(total), Lino.GOLD, Lino.PALE)
 	y += 160.0
 	var cw := (v.x - 56 - 20) / 2.0
-	var ph := minf(cw, (v.y - y - 470.0) / 2.0 - 70.0)
+	var ph := minf(cw, (_bottom() - y - 470.0) / 2.0 - 70.0)
 	for i in 4:
 		var id: String = Ladder.ORDER[i]
 		var r := Rect2(28 + (i % 2) * (cw + 20), y + (i / 2) * (ph + 90), cw, ph)
@@ -1084,7 +1118,7 @@ func _settings(v: Vector2) -> void:
 			"music_pick":
 				_cycle_row(r, "music", "MUSIC_CHOICES", "shuffle")
 			"paper":
-				var papers: Dictionary = sp._c("PAPERS")
+				var papers: Dictionary = _cc("PAPERS")
 				var cur := String(cfg.get_value("dev", "paper", "white"))
 				var ids := papers.keys()
 				for i in ids.size():
@@ -1095,7 +1129,7 @@ func _settings(v: Vector2) -> void:
 					var pid: String = ids[i]
 					hits.append([sw, func(): _tap(); _put("paper", pid)])
 			"depth":
-				var depths: Dictionary = sp._c("DEPTHS")
+				var depths: Dictionary = _cc("DEPTHS")
 				var cur := String(cfg.get_value("dev", "depth", "normal"))
 				var ids := depths.keys()
 				var at := ids.find(cur)
@@ -1135,7 +1169,7 @@ func _arrow(c: Vector2, col: Color) -> void:
 
 
 func _cycle_row(r: Rect2, key: String, opts_name: String, def: String, ink := false) -> void:
-	var opts: Dictionary = sp._c(opts_name)
+	var opts: Dictionary = _cc(opts_name)
 	var ids := opts.keys()
 	if key == "car":
 		ids = ids.filter(func(id: String) -> bool: return sp.garage.owns(id))
@@ -1147,6 +1181,13 @@ func _cycle_row(r: Rect2, key: String, opts_name: String, def: String, ink := fa
 		_tap()
 		var at := ids.find(cur)
 		_put(key, ids[(at + 1) % ids.size()])])
+
+
+var _consts := {}
+func _cc(name: String) -> Variant:  # (drift.gd's constants, looked up once)
+	if not _consts.has(name):
+		_consts[name] = sp._c(name)
+	return _consts[name]
 
 
 func _put(key: String, value: Variant) -> void:
@@ -1185,7 +1226,7 @@ func _tests(v: Vector2) -> void:
 					elif forget == 0:
 						_tap()
 						forget = 1
-						get_tree().create_timer(4.0).timeout.connect(func(): if forget == 1: forget = 0; queue_redraw())
+						get_tree().create_timer(4.0).timeout.connect(func(): if is_instance_valid(self) and forget == 1: forget = 0; queue_redraw())
 					cfg = g._load()
 					queue_redraw()])
 			2:
@@ -1202,7 +1243,7 @@ func _tests(v: Vector2) -> void:
 func _jump(v: Vector2) -> void:
 	draw_rect(Rect2(Vector2.ZERO, v), Lino.INK)
 	_bar("jump to", func(): back(), true, false)
-	var all: Dictionary = sp._c("JUMPS").duplicate()
+	var all: Dictionary = _cc("JUMPS").duplicate()
 	for k: String in TRY:  # (the moments, played straight over this page: moments.gd)
 		all["mo_" + k] = {"name": TRY[k]["name"]}
 	var ids := all.keys()
@@ -1223,6 +1264,7 @@ func _jump(v: Vector2) -> void:
 				var m := Moments.new()
 				m.g = g
 				m.list = [TRY[id.trim_prefix("mo_")]["m"]]
+				m.try = true
 				add_child(m)
 				m._next()
 				return
