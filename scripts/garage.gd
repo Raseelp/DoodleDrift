@@ -56,6 +56,8 @@ func setup(start_page: Node) -> void:
 
 ## A car won since you were last here isn't in its spot yet: it is up the road, and comes in once the pit is there to be seen.
 func _expect() -> void:
+	if Front.ON:  # (the redesign shows a won car as its own moment instead, and keeps the news for it: front.gd)
+		return
 	var cars: Array = (_cfg_now().get_value("news", "cars", []) as Array)
 	if cars.is_empty():
 		return
@@ -276,6 +278,9 @@ func spot_on_page(k: int) -> Vector2:
 func tap_home(wp: Vector2) -> bool:
 	for k in parked.size():
 		if wp.distance_to(spot_on_page(k)) < 46.0 and not (parking.has("new") and k == int(parking["k"])):
+			if g.front != null:  # (the redesign's car page instead of the close look: front.gd)
+				g.front.show_car(parked[k])
+				return true
 			_open(parked[k])
 			return true
 	return false

@@ -1795,6 +1795,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			touches.clear()  # (two fingers on the paper: pinching, not holding a side)
 			fingers.erase(event.index)
 			return
+	if page and front != null and (event is InputEventScreenDrag or event.is_pressed()) and not front.lets_through(event.position):
+		return  # (on one of the pages, or a button over the pit: front.gd has it, it is not a hold)
 	if event is InputEventScreenTouch:
 		if event.pressed:
 			fingers[event.index] = event.position.x

@@ -51,6 +51,7 @@ var jump_page := 0
 var shake := 0.0
 var shake_row := -1
 var draw_map: MapDraw  # the map drawing itself on its first visit
+var car_i := 0  # the car page: which of Vehicles.ORDER
 
 
 func setup(game: Node) -> void:
@@ -95,6 +96,9 @@ func back() -> bool:
 			open("home")
 		"maps":
 			open("home")
+		"car":
+			_tap()
+			open("pit")
 		"sheet":
 			open("maps")
 		"settings":
@@ -113,6 +117,15 @@ func back() -> bool:
 func _process(delta: float) -> void:
 	size = get_viewport_rect().size
 	t += delta
+	if g.state != "home":  # the car is off: the pit's pieces fade, and this goes
+		modulate.a = move_toward(modulate.a, 0.0, delta * 4.0)
+		if modulate.a <= 0.0:
+			get_parent().queue_free()
+		return
+	if page == "pit":
+		modulate.a = move_toward(modulate.a, 1.0 if sp.mode == "home" else 0.0, delta * 5.0)
+	else:
+		modulate.a = 1.0
 	if not down:
 		slide = move_toward(slide, 0.0, maxf(abs(slide) * delta * 9.0, delta * 400.0))
 	shake = maxf(0.0, shake - delta)
@@ -121,19 +134,23 @@ func _process(delta: float) -> void:
 		if draw_map.done:
 			_drawn(draw_map.id)
 			draw_map = null
-	if page != "pit" or t < 1.0:
-		queue_redraw()
+	queue_redraw()
 
 
 # ---------------------------------------------------------------- touch
 
 func _gui_input(e: InputEvent) -> void:
+	if g.state != "home" or modulate.a < 0.5:
+		return
 	var at := Vector2.ZERO
-	if e is InputEventScreenTouch or e is InputEventMouseButton:
+	if e is InputEventMouseButton or e is InputEventMouseMotion:
+		accept_event()  # (a touch comes as a mouse click as well: only the touch is used, or each tap would count twice)
+		return
+	if (e is InputEventScreenTouch or e is InputEventScreenDrag) and e.index != 0:
+		return
+	if e is InputEventScreenTouch:
 		at = e.position
 		var on: bool = e.pressed
-		if e is InputEventMouseButton and e.button_index != MOUSE_BUTTON_LEFT:
-			return
 		if page == "pit":
 			if on and _hit(at).is_valid():
 				_hit(at).call()
@@ -149,23 +166,28 @@ func _gui_input(e: InputEvent) -> void:
 		elif down:
 			down = false
 			var moved := at.distance_to(press)
-			if page == "maps" and absf(drag_dx) > 90.0:
+			if page in ["maps", "car"] and absf(drag_dx) > 90.0:
 				_swipe(-1 if drag_dx > 0.0 else 1)
 			elif moved < 30.0:
 				var f := _hit(at)
 				if f.is_valid():
 					f.call()
 		accept_event()
-	elif e is InputEventScreenDrag or e is InputEventMouseMotion:
+	elif e is InputEventScreenDrag:
 		if page == "pit" or not down:
 			return
 		at = e.position
-		if page == "maps" and absf(at.x - press.x) > absf(at.y - press.y):
+		if page in ["maps", "car"] and absf(at.x - press.x) > absf(at.y - press.y):
 			drag_dx = at.x - press.x
 			slide = drag_dx
 		elif page == "credits":
 			scroll = maxf(0.0, scroll - e.relative.y)
 		accept_event()
+
+
+## Whether a touch here is the game's (a hold on the pit), not the pages'.
+func lets_through(at: Vector2) -> bool:
+	return page == "pit" and not _hit(at).is_valid()
 
 
 func _hit(at: Vector2) -> Callable:
@@ -176,6 +198,13 @@ func _hit(at: Vector2) -> Callable:
 
 
 func _swipe(d: int) -> void:
+	if page == "car":
+		var c := clampi(car_i + d, 0, Vehicles.ORDER.size() - 1)
+		if c != car_i:
+			Sfx.ui("ui/tap", -14.0, 1.2)
+			slide += d * size.x
+			car_i = c
+		return
 	var k := clampi(map_i + d, 0, PAGES.size() - 1)
 	if k == map_i:
 		return
@@ -284,6 +313,8 @@ func _draw() -> void:
 			_maps(v)
 		"sheet":
 			_sheet(v)
+		"car":
+			_cars(v)
 		"settings":
 			_settings(v)
 		"tests":
@@ -332,13 +363,210 @@ func _bar(title: String, back_to: Callable, ink := false, right := true) -> void
 		hits.append([Rect2(size.x - 104, y - 10, 104, 96), func(): _tap(); open("settings")])
 
 
-## Over the pit: only a way back to the pages.
+## Over the pit (the garage): what is chosen with a way back, the gear, the hold to start, and the car's card. Holding
+## anywhere still starts the run (drift.gd home_hold): the button only shows it filling.
 func _pit_bar() -> void:
+	if modulate.a <= 0.0:
+		return  # (the close look of a car, or a swap, has its own)
+	var v := size
 	var y := _top() + 20.0
-	var r := Rect2(16, y, 96, 84)
+	var mode: String = sp.menu.mode_id()
+	var map: String = sp.menu.map_id()
+	var kind := "time" if mode == map else ("free" if mode == "endless" else ("rush" if mode == "rush" else mode.get_slice("_", 1)))
+	var name: String = {"time": "time attack", "duel": "duel", "knockout": "elimination", "free": "free run", "rush": "checkpoint rush"}[kind]
+	var place := ""
+	for p: Dictionary in PAGES:
+		if p["id"] == map:
+			place = p["name"]
+	var w := maxf(Lino.width(name, 46), Lino.small().get_string_size(place, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x) + 110.0
+	var r := Rect2(16, y, minf(w, v.x - 140), 118)
 	Lino.block(self, r, Lino.INK, 81, {"n": 2})
-	Lino.icon(self, "back", r.get_center(), 1.0, Lino.PAPER)
-	hits.append([r, func(): _tap(); open("home")])
+	Lino.icon(self, "back", r.position + Vector2(40, 59), 0.9, Lino.PAPER)
+	Lino.text(self, name, r.position + Vector2(80, 56), Lino.fit(name, 46, r.size.x - 96), Lino.PAPER)
+	Lino.cap(self, place, r.position + Vector2(82, 94), 26, Lino.PALE)
+	hits.append([r, func(): _tap(); open("maps")])
+	var gr := Rect2(v.x - 104, y, 88, 88)
+	Lino.icon(self, "gear", gr.get_center(), 1.0, Lino.INK)
+	hits.append([gr, func(): _tap(); open("settings")])
+	# the car's card
+	var b := _bottom()
+	var card := Rect2(16, b - 16 - 200, v.x - 32, 200)
+	Lino.block(self, card, Lino.INK, 82, {"n": 2})
+	var car: String = sp.garage.driven()  # (read fresh: a swap saves the new car after this page opened)
+	var pic := Lino.car_pic(car)
+	if pic != null:
+		var ph := 112.0
+		draw_texture_rect(pic, Rect2(card.position + Vector2(14, 18), Vector2(ph * pic.get_width() / pic.get_height(), ph)), false)
+	Lino.text(self, Lino.car_name(car), card.position + Vector2(20, 180), Lino.fit(Lino.car_name(car), 50, 200), Lino.PAPER)
+	var h: Dictionary = Vehicles.handling(car)
+	var rows := [["top speed", float(h["SPEED"]) / 400.0], ["pull", float(h["ACCEL"]) / 200.0], ["grip", float(h["GRIP"]) / 10.0],
+		["drift", float(h["FLOW_ANGLE"][1]) / 70.0]]
+	var sx := card.position.x + 222.0
+	var gw := 118.0
+	var bw := card.end.x - gw - 22.0 - (sx + 112.0)
+	for i in rows.size():
+		var ry := card.position.y + 44.0 + i * 42.0
+		Lino.cap(self, rows[i][0], Vector2(sx, ry + 8), 24, Lino.PALE)
+		Lino.cuts(self, sx + 112.0, ry - 12, bw, 20, 8, clampf(rows[i][1], 0.0, 1.0) * 8.0, Lino.PAPER, Lino.DIM)
+	var gar := Rect2(card.end.x - gw - 14, card.position.y + 16, gw, card.size.y - 32)
+	Lino.block(self, gar, Lino.PAPER, 83, {"n": 0})
+	Lino.icon(self, "car", gar.get_center() + Vector2(0, -18), 1.2, Lino.INK)
+	Lino.cap(self, "garage", gar.get_center() + Vector2(0, 52), 26, Lino.INK, 0)
+	hits.append([card, func(): pass])  # (not a place to hold; first, so the garage button over it wins)
+	hits.append([gar, func(): show_car(car)])
+	# hold to start
+	var hr := Rect2(16, card.position.y - 16 - 132, v.x - 32, 132)
+	var fill := clampf(float(g.home_hold) / float(g.HOLD_TO_START), 0.0, 1.0)
+	Lino.button(self, hr, "hold to start", {"c": Lino.RED, "hold": true, "fill": fill, "z": 76, "s": 84})
+	# what the sides do, taking turns with how to start
+	var say := "hold anywhere to start" if fmod(t, 8.0) < 4.0 else "left side drifts left, right side right"
+	var tw := Lino.small().get_string_size(say, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x + 32.0
+	var tg := Rect2((v.x - tw) / 2.0, hr.position.y - 16 - 50, tw, 50)
+	Lino.block(self, tg, Lino.INK, 85, {"n": 0})
+	Lino.cap(self, say, tg.get_center() + Vector2(0, 9), 26, Lino.PAPER, 0)
+
+
+# ---------------------------------------------------------------- the cars
+
+## The car page, on one car (from the pit: its garage button, or a parked car tapped).
+func show_car(id: String) -> void:
+	_tap()
+	car_i = maxi(0, Vehicles.ORDER.find(id))
+	open("car")
+
+
+func _cars(v: Vector2) -> void:
+	draw_rect(Rect2(Vector2.ZERO, v), Lino.PAPER)
+	var ids: Array = Vehicles.ORDER
+	var y := _top() + 20.0
+	Lino.icon(self, "back", Vector2(44, y + 38), 1.0, Lino.INK)
+	hits.append([Rect2(0, y - 10, 110, 96), func(): back()])
+	var mine := 0
+	var n := ids.size()
+	var rw := v.x - 110.0 - 150.0
+	for i in n:
+		var own := Vehicles.owns(cfg, ids[i])
+		mine += 1 if own else 0
+		var cw := rw / n
+		var r := Rect2(100.0 + i * cw + 3.0, y + 26.0, cw - 6.0, 24.0)
+		if i == car_i:
+			r = r.grow(5.0)
+		draw_rect(r, Lino.GOLD if own else Lino.INK)
+	Lino.cap(self, "%d of %d" % [mine, n], Vector2(v.x - 28, y + 50), 26, Lino.MUT, 1)
+	for d in [-1, 0, 1]:
+		var k: int = car_i + d
+		if k < 0 or k >= n:
+			continue
+		var x: float = slide + d * v.x
+		if absf(x) >= v.x:
+			continue
+		_car_page(ids[k], x, d == 0)
+
+
+func _car_page(id: String, x: float, here: bool) -> void:
+	var v := size
+	var own := Vehicles.owns(cfg, id)
+	var mine := _car()
+	var y := _top() + 104.0
+	var nr := Rect2(x + 24, y, v.x - 48, 170)
+	Lino.block(self, nr, Lino.INK, 300 + Vehicles.ORDER.find(id))
+	var name := Lino.car_name(id)
+	Lino.text(self, name, nr.position + Vector2(22, 138), Lino.fit(name, 150, nr.size.x - 44), Lino.PAPER)
+	# the car, standing on its shadow
+	var b := _bottom()
+	var room := (b - 24 - 150 - 24 - 60 - 4 * 64 - 30 - 110) - (nr.end.y + 20)
+	var ph := clampf(room, 160.0, 400.0)
+	var pic := Lino.car_pic(id, "" if own else "ink")
+	var top := nr.end.y + 20.0
+	var sh := Rect2(x + 70, top + ph - 26, v.x - 140, 30)
+	draw_colored_polygon(PackedVector2Array([sh.position + Vector2(30, 0), Vector2(sh.end.x, sh.position.y), sh.end - Vector2(30, 0), Vector2(sh.position.x, sh.end.y)]), Lino.INK)
+	if pic != null:
+		var pw := minf(v.x - 60, ph * pic.get_width() / pic.get_height())
+		var phh := pw * pic.get_height() / pic.get_width()
+		draw_texture_rect(pic, Rect2(x + (v.x - pw) / 2, top + ph - phh - 8, pw, phh), false)
+	var ay := top + ph - 10
+	if here:
+		if car_i > 0:
+			draw_polyline(PackedVector2Array([Vector2(36, ay - 18), Vector2(20, ay), Vector2(36, ay + 18)]), Lino.INK, 5.0)
+			hits.append([Rect2(0, ay - 50, 70, 100), func(): _swipe(-1)])
+		if car_i < Vehicles.ORDER.size() - 1:
+			draw_polyline(PackedVector2Array([Vector2(v.x - 36, ay - 18), Vector2(v.x - 20, ay), Vector2(v.x - 36, ay + 18)]), Lino.INK, 5.0)
+			hits.append([Rect2(v.x - 70, ay - 50, 70, 100), func(): _swipe(1)])
+	# the numbers
+	y = top + ph + 30.0
+	var sp_: Dictionary = Vehicles.SPECS.get(id, Vehicles.SPECS[Vehicles.STARTER])
+	var wheels: String = {"rwd": "rear", "awd": "all four", "awd_r": "all four", "fwd": "front"}.get(sp_["drive"], "")
+	var cols := [["%d hp" % int(sp_["hp"]), "power"], ["%s kg" % Vehicles.thousands(int(sp_["mass"])), "weight"],
+		[wheels, "driven wheels"], ["%.1f s" % float(sp_["t100"]), "0 to 100"]]
+	var cw := (v.x - 48) / 4.0
+	for i in 4:
+		var cx := x + 24 + i * cw
+		Lino.text(self, cols[i][0], Vector2(cx, y + 34), Lino.fit(cols[i][0], 36, cw - 10), Lino.INK)
+		Lino.cap(self, cols[i][1], Vector2(cx, y + 60), 22, Lino.MUT)
+	draw_rect(Rect2(x + 24, y + 74, v.x - 48, 4), Lino.INK)
+	y += 104.0
+	var h: Dictionary = Vehicles.handling(id)
+	var hm: Dictionary = Vehicles.handling(mine)
+	var rows := [["top speed", float(h["SPEED"]), float(hm["SPEED"]), 400.0], ["pull", float(h["ACCEL"]), float(hm["ACCEL"]), 200.0],
+		["grip", float(h["GRIP"]), float(hm["GRIP"]), 10.0], ["drift", float(h["FLOW_ANGLE"][1]), float(hm["FLOW_ANGLE"][1]), 70.0]]
+	for i in rows.size():
+		var ry := y + i * 60.0
+		Lino.cap(self, rows[i][0], Vector2(x + 24, ry + 30), 26, Lino.INK)
+		Lino.cuts(self, x + 170, ry + 8, v.x - 170 - 24 - 110, 26, 14, clampf(rows[i][1] / rows[i][3], 0.0, 1.0) * 14.0, Lino.INK, Lino.PALE)
+		if id != mine:
+			var pc := roundi((rows[i][1] / maxf(rows[i][2], 0.001) - 1.0) * 100.0)
+			Lino.text(self, ("+%d%%" if pc >= 0 else "−%d%%") % absi(pc), Vector2(x + v.x - 24, ry + 32), 34, Lino.INK if pc >= 0 else Lino.RED, 1)
+	y += rows.size() * 60.0
+	if id != mine:
+		Lino.cap(self, "against your " + Lino.car_name(mine), Vector2(x + v.x - 24, y + 14), 22, Lino.MUT, 1)
+	# what you can do with it
+	var br := Rect2(x + 24, b - 24 - 150, v.x - 48, 150)
+	if own:
+		Lino.button(self, br, "drive", {"c": Lino.RED, "hold": true, "z": 110, "s": 310})
+		if here:
+			hits.append([br, func(): _choose(id)])
+		return
+	var map := ""
+	for m: String in Ladder.PRIZE:
+		if Ladder.PRIZE[m] == id:
+			map = m
+	if map == "":
+		Lino.block(self, br, Lino.PAPER, 311, {"line": Lino.INK, "lw": 5, "n": 0})
+		Lino.text(self, "no race yet", br.get_center() + Vector2(0, 24), 70, Lino.LOCKED, 0)
+		return
+	var go := Callable()
+	if here:
+		go = func():
+			_tap()
+			for i in PAGES.size():
+				if PAGES[i]["id"] == map:
+					map_i = i
+			mode_of[map] = 1 if _open(map + "_duel") else 0
+			_sync()
+			open("maps")
+	if _open(map):
+		var s := "win it in " + _place_name(map)
+		Lino.block(self, br, Lino.PAPER, 312, {"line": Lino.INK, "lw": 5, "n": 0})
+		Lino.text(self, s, Vector2(br.position.x + 26, br.get_center().y + 18), Lino.fit(s, 54, br.size.x - 110), Lino.INK)
+		_arrow(Vector2(br.end.x - 50, br.get_center().y), Lino.INK)
+	else:
+		br = br.grow_individual(0, 0, 0, -40)
+		var s: String = _cap1(_place_name(map))
+		Lino.block(self, br, Lino.INK, 313, {"n": 2})
+		Lino.text(self, s, Vector2(br.position.x + 26, br.get_center().y + 20), Lino.fit(s, 60, br.size.x - 110), Lino.PAPER)
+		_arrow(Vector2(br.end.x - 50, br.get_center().y), Lino.PAPER)
+		Lino.cap(self, "win the duel there", Vector2(x + v.x / 2, br.end.y + 32), 24, Lino.MUT, 0)
+	if here:
+		hits.append([br, go])
+
+
+## Drive this car: back to the pit, where it takes over from the one doing tricks (garage.gd's swap).
+func _choose(id: String) -> void:
+	Sfx.ui("ui/start", -8.0)
+	Game.vibrate(15)
+	open("pit")
+	if id != sp.garage.current():
+		sp.garage._drive_this(id)
 
 
 # ---------------------------------------------------------------- home

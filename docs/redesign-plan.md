@@ -255,3 +255,25 @@ phone stutters, part 7's frame-time check falls back to the still picture.
 - Back on home asks "leave?" with "stay" and "quit".
 - Bug found while testing: pictures loaded only for the drawing were freed before the screen was painted and showed white.
   They are kept in a cache now (`front.gd _pic`).
+
+**Part 5, the pit and the cars** (`front.gd` pages "pit" and "car"; small switches in `home_menu.gd`, `start_page.gd`, `garage.gd`).
+- The pit (the garage) gets the design's pieces over it: an ink label with the way to play and the map (tap: back to the
+  map page), the gear, a red "hold to start" that fills while held, and an ink card with the car, its four stats and a
+  "garage" button. A small ink tag above the button takes turns between "hold anywhere to start" and which side drifts
+  which way (the design's P2 note).
+- Holding anywhere on the bare pit still starts the run. A touch on any page or button is the page's, not a hold:
+  `front.gd lets_through`, checked in drift.gd `_unhandled_input`.
+- The old pit pieces are off while `Front.ON`: the corner scraps and their icons, the pencil hint, the paper stats sheet,
+  the map sheet the camera used to start on, and the cover after a win.
+- The close look at a car is now the design's car page instead of the 3D showroom (its code is still there and comes back
+  with `ON` false). Swipe or the arrows go through all 9: owned in colour, the rest as black shapes; the real specs,
+  the stats with how they compare to your car, and one button: "drive" (back to the pit, where it takes over with the
+  old swap), "win it in <map>" (that map, with the duel picked), the map's name when it is still shut ("win the duel
+  there"), or "no race yet". The design's dark spotlight version (marked "chg") was not used; the paper one is the one
+  drawn for most cars.
+  Why: the 3D showroom is a different look from everything else in the redesign; the car pictures already exist.
+- A car won since the last visit no longer drives into its spot (`garage.gd _expect`); part 6 shows it as a moment, so the
+  news of it is left for that.
+- Bugs found while testing: one tap came in twice (as a touch and as a mouse click), so a button could press the next
+  page's button too; only touches are used now. The whole car card sat over the garage button and swallowed its taps.
+  The card read the save before a swap wrote the new car; it reads the car being driven now.

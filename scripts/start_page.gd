@@ -334,6 +334,7 @@ func setup(game: Node) -> void:
 	stats_shown.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	stats_shown.material = g.depth.premul_mat
 	g.world.add_child(stats_shown)
+	stats_shown.visible = not Front.ON  # (the new pit shows the car on its card: front.gd)
 	g.world.move_child(stats_shown, shown.get_index() + 1)
 	_bake_art()
 	_bake_stats()
@@ -351,6 +352,7 @@ func setup(game: Node) -> void:
 	shade = _layer(_draw_shade)
 	g.world.move_child(shade, shade_at.get_index() + 1)
 	hint = _layer(_draw_hint)
+	hint.visible = not Front.ON  # (the new pit has its own: front.gd)
 	g.world.move_child(hint, shade.get_index() + 1)
 	panel = _layer(_panel)
 	panel.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED  # for the rubbed-out patch of paper behind it

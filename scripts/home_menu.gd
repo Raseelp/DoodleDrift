@@ -206,7 +206,8 @@ func setup() -> void:
 	whole.z_index = 3
 	whole.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 	due = Ladder.due(sp._cfg(), "open")
-	if arrive != "":
+	label.visible = not Front.ON
+	if arrive != "" and not Front.ON:
 		cover = ColorRect.new()
 		cover.color = Color(0.97, 0.965, 0.95)
 		cover.size = g.view
@@ -229,6 +230,9 @@ func _node(fn: Callable) -> Node2D:
 
 ## Where the page opens: the maps the first time, after that the pit, with what you last played.
 func first() -> String:
+	if Front.ON:  # (the new pages are in front: the camera stays on the pit, and they read arrive themselves)
+		seen = true
+		return "home"
 	if arrive != "":
 		var to := arrive
 		arrive = ""
@@ -483,7 +487,7 @@ func _see() -> void:
 		n.visible = solid > 0.0
 	var want := smoothstep(0.75, 1.0, g.page_lean) if sp.mode in ["home", "fly", "swap"] else 0.0
 	label.modulate.a = move_toward(label.modulate.a, want, 4.8 * g.get_process_delta_time())  # (over about 0.2 s, at any frame rate)
-	label.visible = label.modulate.a > 0.0
+	label.visible = label.modulate.a > 0.0 and not Front.ON
 	_lay_cards()
 
 
