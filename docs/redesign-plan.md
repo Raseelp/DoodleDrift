@@ -295,3 +295,15 @@ phone stutters, part 7's frame-time check falls back to the still picture.
   driving, and the drawings' versions (a card cut in two, paint splashes over the road) would cover the road for 1-2 s
   mid-race; worth trying with Raseel on the phone first.
 - Numbers of cars and maps are counted from the game, never written in.
+
+**Part 7, C1 and the home film** (`scripts/ui/intro.gd`; `front.gd` switches `INTRO`, `FILM`, `TEAR`).
+- When the app starts: on ink, "Doodle Drift" fills from the left with the film, the camera goes in through the "l" until
+  the film is the whole screen, the ink closes, and the car tears the road open on the home page with the film in it;
+  the name lands, then the buttons. After that, coming home shows the finished home page (no C1).
+- A touch skips it once the letters are full.
+- "Fills with the loading": by the time this page exists the game has loaded, so the fill instead runs on the frames as
+  they come, never more than 1/30 s a frame: the slow first second (shaders, the pit) holds it back instead of skipping it.
+- The film is the trailer Raseel picked (`preview/trailer/home-trailer-14MB.ogv`, copied to `art/ui/home_film.ogv`,
+  14 MB of the app). It plays only while the home page is seen. If the home page runs slower than 40 frames a second
+  over its first 4 s with the film, the film stops and the still picture is used until the app is closed (a weak phone).
+- Missed moments (part 6) wait until C1 is over.

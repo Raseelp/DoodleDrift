@@ -6,7 +6,10 @@ extends Control
 
 const ON := true
 const TESTS := true  # the test switches row in the settings; false for the shop version
-const SOON_DATE := ""  # the next map's date on the coming-soon page, e.g. "15 January" ("" : no date line yet)
+const SOON_DATE := ""
+const FILM := true  # the film in the home page's road (false: the still picture)
+const INTRO := true  # C1 when the app starts (false: straight to the home page)
+const TEAR := 1.6  # s the car takes to tear the road open  # the next map's date on the coming-soon page, e.g. "15 January" ("" : no date line yet)
 const Credits = preload("res://scripts/ui/credits.gd")
 const Ladder = preload("res://scripts/ladder.gd")
 const Vehicles = preload("res://scripts/vehicles.gd")
@@ -41,6 +44,7 @@ const TRY := {
 static var map_i := 0
 static var mode_of := {}  # map id -> the row chosen on it
 static var came := false  # the app has shown its home page once
+static var film_off := false  # the film was too slow on this phone: the still picture from now on
 
 var g: Node  # drift.gd
 var sp: Node  # start_page.gd
@@ -60,7 +64,12 @@ var jump_page := 0
 var shake := 0.0
 var shake_row := -1
 var draw_map: MapDraw  # the map drawing itself on its first visit
-var car_i := 0  # the car page: which of Vehicles.ORDER
+var car_i := 0
+var film: VideoStreamPlayer
+var tear := 99.0  # s since the road began to tear open (-1: not yet; C1 is still on)
+var intro: Control
+var slow_t := 0.0  # the film's first seconds on the home page, for the frame-time check
+var slow_n := 0  # the car page: which of Vehicles.ORDER
 
 
 func setup(game: Node) -> void:
@@ -70,6 +79,15 @@ func setup(game: Node) -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	cfg = g._load()
+	if FILM and ResourceLoader.exists("res://art/ui/home_film.ogv") and not film_off:
+		film = VideoStreamPlayer.new()
+		film.stream = load("res://art/ui/home_film.ogv")
+		film.loop = true
+		film.volume_db = -80.0
+		film.position = Vector2(-4000, 0)  # (its picture is drawn in the road: home)
+		film.size = Vector2(8, 8)
+		add_child(film)
+		film.play()
 	map_i = clampi(HomeMenu.map_i, 0, PAGES.size() - 1)
 	var arrive: String = HomeMenu.arrive
 	HomeMenu.arrive = ""
@@ -87,9 +105,29 @@ func setup(game: Node) -> void:
 	elif came:
 		open("home")
 	else:
+		var first := not came
 		came = true
 		open("home")
+		if first and INTRO:
+			tear = -1.0
+			intro = preload("res://scripts/ui/intro.gd").new()
+			add_child(intro)
+			intro.setup(self, film.get_video_texture() if film != null else _pic("res://art/ui/home_still.webp"))
+			return  # (moments wait for the end of it: end_intro)
 	Moments.play(self, g)  # (anything won and not shown yet: the game was closed on it)
+
+
+## C1 is over (or was skipped with a touch): the road tears open, or is open at once.
+func end_intro(skipped: bool) -> void:
+	if intro == null:
+		return
+	intro.queue_free()
+	intro = null
+	tear = TEAR if skipped else 0.0
+	if not skipped:
+		Sfx.ui("rip_a", -4.0)
+		Sfx.ui("screech", -10.0, 1.1)
+	Moments.play(self, g)
 
 
 func open(p: String) -> void:
@@ -142,6 +180,23 @@ func _process(delta: float) -> void:
 		if modulate.a <= 0.0:
 			get_parent().queue_free()
 		return
+	if tear >= 0.0 and tear < TEAR + 1.0:
+		var was := tear
+		tear += delta
+		if was < 0.05 and tear >= 0.05:
+			Sfx.ui("ui/stamp_2", -4.0)
+	if film != null:
+		var want := page == "home"
+		if film.paused == want:
+			film.paused = not want  # (it runs only while it is seen)
+		if want and tear >= TEAR and slow_t < 4.0:  # the first seconds it is seen: too slow on this phone, the still instead
+			slow_t += delta
+			slow_n += 1
+			if slow_t >= 4.0 and slow_t / slow_n > 1.0 / 40.0:
+				film.stop()
+				film.queue_free()
+				film = null
+				film_off = true
 	if page == "pit":
 		modulate.a = move_toward(modulate.a, 1.0 if sp.mode == "home" else 0.0, delta * 5.0)
 	else:
@@ -596,23 +651,38 @@ func _choose(id: String) -> void:
 func _home(v: Vector2) -> void:
 	draw_rect(Rect2(Vector2.ZERO, v), Lino.INK)
 	var k := v.y / 1600.0
-	var band := _road_band(k)
-	var still: Texture2D = _pic("res://art/ui/home_still.webp")
-	var uvs := PackedVector2Array()
-	for p in band:
-		uvs.append(Vector2(p.x / v.x, p.y / v.y))
-	draw_colored_polygon(band, Color.WHITE, uvs, still)
-	var edge := band.duplicate()
-	edge.append(band[0])
-	draw_polyline(edge, Lino.PAPER, 8.0)
-	draw_set_transform(Vector2(200, 486 * k + 40), deg_to_rad(-5.0), Vector2.ONE)
-	var z1 := Lino.fit("Doodle", 400, 480)
-	var z2 := Lino.fit("Drift", 400, 480)
-	Lino.text(self, "Doodle", Vector2(0, z1 * 0.8), z1, Lino.PAPER)
-	Lino.text(self, "Drift", Vector2(0, z1 * 0.8 + z2 * 0.83), z2, Lino.PAPER)
-	draw_set_transform(Vector2.ZERO)
+	var tu := Lino.out3(clampf(tear / TEAR, 0.0, 1.0)) if tear >= 0.0 else 0.0
+	var band := _road_band(k, tu) if tu > 0.0 else PackedVector2Array()
+	if band.size() >= 6 and not Geometry2D.triangulate_polygon(band).is_empty():  # (its first sliver may not be a shape yet)
+		var pic: Texture2D = film.get_video_texture() if film != null and film.is_playing() else _pic("res://art/ui/home_still.webp")
+		var uvs := PackedVector2Array()
+		for p in band:
+			uvs.append(Vector2(p.x / v.x, p.y / v.y))
+		draw_colored_polygon(band, Color.WHITE, uvs, pic)
+		var edge := band.duplicate()
+		edge.append(band[0])
+		draw_polyline(edge, Lino.PAPER, 8.0)
+		if tu < 1.0:  # (the car tearing it, at its end)
+			var a2 := _road_mid(k, tu)
+			var a1 := _road_mid(k, maxf(0.0, tu - 0.02))
+			var car := Lino.top_pic(_car())
+			if car != null:
+				var cs := 150.0 * k / car.get_height()
+				draw_set_transform(a2, (a2 - a1).angle() + PI / 2.0, Vector2.ONE * cs)
+				draw_texture(car, -car.get_size() / 2.0)
+				draw_set_transform(Vector2.ZERO)
+	var na := Lino.pop(clampf((tear - 0.05) / 0.3, 0.0, 1.0)) if tear >= 0.0 else 0.0
+	if na > 0.0:
+		var z1 := Lino.fit("Doodle", 400, 440)
+		var z2 := Lino.fit("Drift", 400, 440)
+		draw_set_transform(Vector2(215, 486 * k + 40), deg_to_rad(-5.0), Vector2.ONE * na)
+		Lino.text(self, "Doodle", Vector2(0, z1 * 0.8), z1, Lino.PAPER)
+		Lino.text(self, "Drift", Vector2(0, z1 * 0.8 + z2 * 0.83), z2, Lino.PAPER)
+		draw_set_transform(Vector2.ZERO)
+	if tear < TEAR:
+		return
 	var b := _bottom()
-	var a := Lino.out3(clampf(t / 0.45, 0.0, 1.0))
+	var a := Lino.out3(clampf(minf(t, tear - TEAR) / 0.45, 0.0, 1.0))
 	var off := (1.0 - a) * 300.0
 	var play := Rect2(34, b - 34 - 130 - 16 - 170 + off, v.x - 68, 170)
 	Lino.button(self, play, "maps", {"c": Lino.RED, "z": 120, "s": 91})
@@ -631,25 +701,33 @@ func _home(v: Vector2) -> void:
 
 
 ## The road through the home page (the design's road 3, 96 wide), as one band of points, top edge out and bottom edge back.
-func _road_band(k: float) -> PackedVector2Array:
-	var c1 := [Vector2(820, 120), Vector2(420, 40), Vector2(40, 110), Vector2(50, 530)]
-	var c2 := [Vector2(50, 530), Vector2(60, 960), Vector2(420, 1010), Vector2(880, 950)]
+func _road_band(k: float, upto := 1.0) -> PackedVector2Array:
 	var mid := PackedVector2Array()
 	for i in 49:
 		var u := i / 48.0
-		var c: Array = c1 if u < 0.5 else c2
-		var s := u * 2.0 if u < 0.5 else u * 2.0 - 1.0
-		mid.append(_bez(c, s) * Vector2(size.x / 720.0, k))
+		if u > upto:
+			mid.append(_road_mid(k, upto))
+			break
+		mid.append(_road_mid(k, u))
 	var a := PackedVector2Array()
 	var b := PackedVector2Array()
 	var r := Lino.Rnd.new(9)
 	for i in mid.size():
 		var d := (mid[mini(i + 1, mid.size() - 1)] - mid[maxi(i - 1, 0)]).normalized()
 		var n := Vector2(-d.y, d.x)
-		a.append(mid[i] + n * (96.0 * k + r.f() * 22.0 * k))
-		b.append(mid[i] - n * (96.0 * k + r.f() * 22.0 * k))
+		a.append(mid[i] + n * (86.0 * k + r.f() * 20.0 * k))
+		b.append(mid[i] - n * (86.0 * k + r.f() * 20.0 * k))
 	b.reverse()
 	return a + b
+
+
+## A point along the middle of that road, u 0-1.
+func _road_mid(k: float, u: float) -> Vector2:
+	var c1 := [Vector2(820, 120), Vector2(420, 40), Vector2(40, 110), Vector2(50, 530)]
+	var c2 := [Vector2(50, 530), Vector2(60, 960), Vector2(420, 1010), Vector2(880, 950)]
+	var c: Array = c1 if u < 0.5 else c2
+	var s := u * 2.0 if u < 0.5 else u * 2.0 - 1.0
+	return _bez(c, s) * Vector2(size.x / 720.0, k)
 
 
 static func _bez(c: Array, s: float) -> Vector2:
