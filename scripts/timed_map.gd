@@ -251,6 +251,7 @@ func _finish(kind: String) -> void:
 	fanfare = "medal" if medal > had else ("best" if last_best > 0.0 and final_t < last_best else "")
 	fanfare_t = clock + 0.75  # (after the bell and the stamp)
 	fanfare_gold = medal == 3
+	medal_up = medal > had
 	var before := Ladder.opened(cfg)
 	var mine := "medal_%s_%s" % [kind, car_id]
 	var up := medal > int(cfg.get_value("map_" + save_as, mine, 0))
@@ -277,6 +278,9 @@ func _finish(kind: String) -> void:
 	Game.vibrate(25)
 
 
+var medal_up := false  # the last lap won a better medal on this map than it had
+
+
 ## The lap that opened the duel, on the page a race ends with (end_page.gd).
 func _write_up() -> void:
 	var cfg := _load()
@@ -295,7 +299,11 @@ func _write_up() -> void:
 	var note := PauseNote.new()
 	overlay = note
 	ui.add_child(note)
-	note.setup(self, false, "race", {"page": d, "go": true})
+	var mo: Array = []
+	if medal_up and int(res["medal"]) > 0:  # (the medal first, as its own moment: moments.gd)
+		mo.append({"kind": "medal", "medal": int(res["medal"]), "time": Lino.clock(res["t"]), "count": got,
+			"gap": Lino.signed(float(res["t"]) - last) if last > 0.0 and float(res["t"]) < last else "", "tag": "time attack, " + where.to_lower()})
+	note.setup(self, false, "race", {"page": d, "go": true, "moments": mo})
 	pause_btn.visible = false
 
 

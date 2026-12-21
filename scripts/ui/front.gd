@@ -29,6 +29,15 @@ const SLOWER := {"datsun": 1.24, "pickup": 1.24}
 const LOCK_GREY := Color("4a4750")
 const SHUT := Color("e4ded2")
 
+## The moments, to try from "jump to" (made-up wins: nothing is saved but the "all" one being seen).
+const TRY := {
+	"medal": {"name": "a gold medal", "m": {"kind": "medal", "medal": 3, "time": "1:39.54", "gap": "−9.74", "count": 3, "tag": "time attack, the city"}},
+	"duel": {"name": "the duel opens", "m": {"kind": "duel", "map": "city"}},
+	"car": {"name": "a car is yours", "m": {"kind": "car", "id": "pickup"}},
+	"map": {"name": "a map opens", "m": {"kind": "map", "map": "airport"}},
+	"all": {"name": "everything unlocked", "m": {"kind": "all"}},
+}
+
 static var map_i := 0
 static var mode_of := {}  # map id -> the row chosen on it
 static var came := false  # the app has shown its home page once
@@ -62,14 +71,25 @@ func setup(game: Node) -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	cfg = g._load()
 	map_i = clampi(HomeMenu.map_i, 0, PAGES.size() - 1)
-	if HomeMenu.arrive != "":  # after a win: straight to the map that has something new
-		HomeMenu.arrive = ""
+	var arrive: String = HomeMenu.arrive
+	HomeMenu.arrive = ""
+	if arrive == "pit":  # (a car just won, to drive)
+		came = true
+		open("pit")
+	elif arrive != "":  # after a win: straight to the map that has something new, on the newest way to play it
+		came = true
+		var modes: Array = PAGES[map_i]["modes"]
+		for i in modes.size():
+			if _open(modes[i]):
+				mode_of[PAGES[map_i]["id"]] = i
+		_sync()
 		open("maps")
 	elif came:
 		open("home")
 	else:
 		came = true
 		open("home")
+	Moments.play(self, g)  # (anything won and not shown yet: the game was closed on it)
 
 
 func open(p: String) -> void:
@@ -1104,7 +1124,9 @@ func _tests(v: Vector2) -> void:
 func _jump(v: Vector2) -> void:
 	draw_rect(Rect2(Vector2.ZERO, v), Lino.INK)
 	_bar("jump to", func(): back(), true, false)
-	var all: Dictionary = sp._c("JUMPS")
+	var all: Dictionary = sp._c("JUMPS").duplicate()
+	for k: String in TRY:  # (the moments, played straight over this page: moments.gd)
+		all["mo_" + k] = {"name": TRY[k]["name"]}
 	var ids := all.keys()
 	var per := 5
 	var pages := ceili(float(ids.size()) / per)
@@ -1119,6 +1141,13 @@ func _jump(v: Vector2) -> void:
 		_arrow(Vector2(r.end.x - 44, r.get_center().y), Lino.INK)
 		hits.append([r, func():
 			_tap()
+			if id.begins_with("mo_"):
+				var m := Moments.new()
+				m.g = g
+				m.list = [TRY[id.trim_prefix("mo_")]["m"]]
+				add_child(m)
+				m._next()
+				return
 			sp._set_dev("jump", id)
 			g.home_requested.emit()])  # (the page is laid again for it)
 		y += 118.0

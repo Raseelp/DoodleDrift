@@ -277,3 +277,21 @@ phone stutters, part 7's frame-time check falls back to the still picture.
 - Bugs found while testing: one tap came in twice (as a touch and as a mouse click), so a button could press the next
   page's button too; only touches are used now. The whole car card sat over the garage button and swallowed its taps.
   The card read the save before a swap wrote the new car; it reads the car being driven now.
+
+**Part 6, the big moments** (`scripts/ui/moments.gd`, switch `Moments.ON`).
+- Full-page moments: a medal, the duel opens, a car is yours, a map opens, everything unlocked. Each draws itself in
+  (about 2-3 s); a touch finishes it, a touch after that goes on; its button goes into what was won ("race" starts the
+  duel, "drive" puts the won car in the pit ready to drive, "go" opens the new map's page, where it draws itself),
+  "later" goes on. If one win opens two things they come one after the other.
+- They play over the end page of the run that won them (`pause_note.gd _freeze`). Anything missed because the game was
+  closed plays over the home page the next time: what is still to show is kept in the save (the ladder's [news] lists,
+  plus [news] all) and crossed off as each starts.
+- The medal moment only comes with a lap that opened something (a lap that opens nothing keeps its result on the road,
+  as in the drawings E1-E5), and before the duel-opens one.
+- The elimination opening after a duel win has no moment of its own: the duel's end page already shows it in its row.
+- Test switches, jump to, last page: each moment with a made-up win (only "everything unlocked" marks itself seen).
+- Left as in part 2/3, not the animated drawings: past your best (the gold "new best" on the driving screen), a rival is
+  out (the "X is out" block), the rush duel and race of six (the red tags on the rush screen). Why: they happen while
+  driving, and the drawings' versions (a card cut in two, paint splashes over the road) would cover the road for 1-2 s
+  mid-race; worth trying with Raseel on the phone first.
+- Numbers of cars and maps are counted from the game, never written in.

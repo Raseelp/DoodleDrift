@@ -33,6 +33,7 @@ var base_zoom := Vector2.ONE
 var note := Vector2(340, 370)  # the note's size on screen
 var note_at := Vector2.ZERO  # its top-left
 var held := 0.0
+var told := false  # the moments have been shown over this page
 var fingers := {}  # finger index -> screen x, for handing the hold on to the steering
 var words: Array = []  # [Rect2, Callable]: the words you can tap
 static var _shader: Shader
@@ -125,6 +126,9 @@ func _process(_delta: float) -> void:
 
 
 func _freeze() -> void:
+	if kind != "pause" and not told:
+		told = true
+		Moments.play(self, g, info.get("moments", []))  # (what the run won, over the page: moments.gd)
 	phase = "frozen"
 	t = 0.0
 	held = 0.0
