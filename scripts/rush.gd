@@ -378,7 +378,7 @@ func _sky(delta: float) -> void:
 	var pale := smoothstep(0.35, 0.75, night.dark)
 	gauge.pale = pale
 	gauge.hour = night.tint
-	pause_btn.modulate = Color.WHITE.lerp(Color(5.0, 5.0, 5.0), pale)
+	pause_btn.modulate = Color.WHITE  # (redesign: the pause block is ink, day and night)
 
 
 ## The rain, the crickets after dark out of town, or the place's own (drift.gd).
@@ -393,6 +393,12 @@ func _ambience_here() -> String:
 
 func plan_place() -> String:
 	return street.district_at(_progress_len())
+
+
+## The pause's three numbers: stations reached, the petrol left (red when it is low), and how far the next one is.
+func pause_stats() -> Array:
+	var next := Lino.thousands(maxi(0, roundi(gauge.far / 10.0)) * 10) + " m" if gauge.far < INF else "—"
+	return [["stations", str(passed)], ["petrol", "%d%%" % roundi(clampf(fuel, 0.0, 1.0) * 100.0), Lino.RED if fuel < LOW else Lino.INK], ["next", next]]
 
 
 func metres() -> int:

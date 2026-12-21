@@ -286,6 +286,8 @@ var drift_amt := 0.0  # 0 gripping .. 1 full drift, eased in and out
 var spin := 0.0
 var crash_t := 0.0
 var prev_best := 0  # best score before this run
+var hud_best := -1
+var hud_style := "free"  # "lap": the maps against the clock draw their own top (timed_map._lap_hud)  # the best total, read once when the screen is first drawn (redesign: the bar to your best)
 var car_tex: Texture2D
 var car_px := 192
 var car_scale := 1.0
@@ -1922,7 +1924,7 @@ func _move(delta: float) -> void:
 	var was := on_road
 	on_road = in_lot or _off_line(wh[0], i) < half or _off_line(wh[1], i) < half
 	if was and not on_road:
-		_word("LINE", pos, Color(0.35, 0.35, 0.4))
+		_word("line", pos, Lino.INK)
 		_bank_chain()  # a broken chain still counts
 	# Off the line the paper drags: the car eases down (never stops) so it can be steered back, and picks up
 	# again gently once it's back between the lines.
@@ -2726,7 +2728,7 @@ func _score(delta: float) -> void:
 				mult += 1
 				mult_t = clock
 				best_combo = maxi(best_combo, mult)
-				_word("x%d" % mult, pos + Vector2(0, -40), Color(0.85, 0.35, 0.15))
+				_word("×%d" % mult, pos + Vector2(0, -40), Lino.INK)
 				_play("combo", -4.0, pow(2.0, (mult - 2) / 6.0), false)  # a whole tone higher with each combo step
 		chain_grace = CHAIN_GRACE
 		swap_wait = false
@@ -2770,8 +2772,8 @@ func _clips() -> void:
 	for ev in inks.clip_check(nose, tails, body, lens[progress_i], drifting):
 		var perfect := int(ev["grade"]) == 2
 		var pts := 300 if perfect else 150  # before the combo, like everything in the chain
-		var col := Color(0.75, 0.16, 0.15) if perfect else Color(0.15, 0.25, 0.65)
-		_word("PERFECT" if perfect else "CLIP", Vector2(ev["p"]) + Vector2(0, -36), col)
+		var col := Lino.RED if perfect else Lino.INK
+		_word(("perfect +%d" if perfect else "clip +%d") % pts, Vector2(ev["p"]) + Vector2(0, -36), col)
 		_play("clip", -3.0, 1.3 if perfect else 1.0, false)
 		if chain_on:
 			chain_pts += pts
@@ -3213,25 +3215,21 @@ func _draw_top(n: Node2D) -> void:
 		n.draw_set_transform(pos + car_off, cam_rot, Vector2(1.0, car_tall))
 		Siren.lamps(n, clock, rel, hd["CAR_LEN"] * sz.x / (car_px * car_scale), SHEET_TILT_COS, car_fade)
 	n.draw_set_transform(Vector2.ZERO)
-	var font: Font = Game.title_font
-	for w in words:
+	for w in words:  # the little tags over the car (×2, clip): upright on screen whichever way the camera has turned
 		var age := clock - float(w["t"])
 		var a := minf(1.0, age * 8.0) * (1.0 - smoothstep(1.0, 1.5, age))
-		var tw := font.get_string_size(w["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
-		n.draw_set_transform(w["p"], cam_rot, Vector2(1.0, car_tall))  # upright on screen whichever way the camera has turned
-		n.draw_string(font, Vector2(-tw * 0.5, -30.0 * age), w["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(w["col"], a))
+		n.draw_set_transform(w["p"] + Vector2(0, -20.0 * age).rotated(cam_rot), cam_rot, Vector2(0.62, 0.62 * car_tall) * Lino.pop(age, 0.15, 0.3))
+		Lino.word(n, w["text"], Vector2(0, 112), w["col"], 42.0, a)
 	n.draw_set_transform(Vector2.ZERO)
 
 
 func _draw_hud(n: Node2D) -> void:
 	if state in ["home", "intro"]:
 		return
-	var font: Font = ui_font()
-	var ink := Color(0.15, 0.15, 0.19, 0.92)
-	var red := Color(0.75, 0.16, 0.15, 0.9)
-	var x0 := 30.0
-	var top_y := _top() + 58.0
-	var live := Vector2(view.x * 0.5, _top() + 150.0)  # the chain being driven: top centre, a little down, where a glance reaches
+	if hud_best < 0:
+		hud_best = int(_load().get_value("best", "score", 0))
+	var t0 := _top()
+	var live := Vector2(view.x * 0.5, t0 + 166.0)  # the chain being driven: top centre, where a glance reaches
 	# stamps that have flown up are counted into the total
 	var keep: Array = []
 	var counted_in := 0
@@ -3242,24 +3240,33 @@ func _draw_hud(n: Node2D) -> void:
 			keep.append(st)
 	stamps = keep
 	var total := int(score - _stamped(stamps))
-	if counted_in > 0:  # just counted in: the old total is what it was before these stamps
+	if counted_in > 0:
 		merged_from = total - counted_in
 		merged_t = clock
 		total_t = clock
 		if state == "play":
 			_play("coin", -4.0, 1.15)  # counted in
-	# the total: small and quiet in the corner; when a stamp lands the old number is crossed out
-	var age := clock - merged_t
-	if age < 1.0:
-		var old := str(merged_from)
-		var ow := font.get_string_size(old, HORIZONTAL_ALIGNMENT_LEFT, -1, 37).x
-		var fade := 1.0 - smoothstep(0.6, 1.0, age)
-		_text(n, font, old, Vector2(x0, top_y), 37, Color(ink, ink.a * fade))
-		n.draw_line(Vector2(x0 - 3, top_y - 12), Vector2(x0 + ow + 3, top_y - 19), Color(ink, 0.8 * fade), 2.4, true)
-		_text_pulse(n, font, str(total), Vector2(x0 + (ow + 18) * fade, top_y), 37, ink, clock - total_t, 0.0)
-	else:
-		_text_pulse(n, font, str(total), Vector2(x0, top_y), 37, Color(ink, 0.8), clock - total_t, 0.0)
-	# the chain being driven, top centre: points, the grace running out, the combo and its meter in red
+	if hud_style == "lap":
+		_draw_lesson(n)
+		return
+	# the total, top left: its row of cuts runs towards your best; past it the block turns gold
+	var past := hud_best > 0 and total >= hud_best
+	var tr := Rect2(24, t0 + 24, 204, 122 if hud_best > 0 else 84)
+	var k := Lino.pop(clock - total_t, 0.22, 0.12)
+	n.draw_set_transform(tr.position + Vector2(0, 0) + tr.size * (1.0 - k) * 0.5, 0.0, Vector2(k, k))
+	tr.position = Vector2.ZERO
+	Lino.block(n, tr, Lino.GOLD if past else Lino.INK, 2)
+	var tc := Lino.INK if past else Lino.PAPER
+	var ts := Lino.thousands(total)
+	Lino.text(n, ts, Vector2(18, 55), Lino.fit(ts, 54, 172), tc)
+	if hud_best > 0:
+		Lino.cuts(n, 18, 68, 168, 12, 10, 10.0 * clampf(float(total) / hud_best, 0.0, 1.0), tc, Color("b98a1c") if past else Lino.DIM)
+		if past:
+			Lino.text(n, "new best", Vector2(19, 109), 25, tc)
+		else:
+			Lino.cap(n, "best " + Lino.thousands(hud_best), Vector2(19, 108), 23, Lino.PALE)
+	n.draw_set_transform(Vector2.ZERO)
+	# the chain being driven, top centre: its points, the combo, and the combo's row of cuts
 	if chain_on and chain_pts >= 1.0:
 		var flying := 0
 		var still: Array = []
@@ -3270,41 +3277,85 @@ func _draw_hud(n: Node2D) -> void:
 			else:
 				live_t = clock  # landed: the chain number pops
 		flights = still
-		var txt := "+%d" % int(chain_pts - flying)
-		var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 54).x
-		_text_pulse(n, font, txt, live + Vector2(-tw * 0.5, 0), 54, ink, clock - live_t, tw * 0.5)
+		var txt := "+" + Lino.thousands(int(chain_pts - flying))
+		var mx := mult >= 9
+		var q := "MAX" if mx else "×%d" % mult
+		var w := maxf(292.0, Lino.width(txt, 100) + Lino.width(q, 52) + 70.0)
+		var kk := Lino.pop(clock - live_t, 0.2, 0.1)
+		n.draw_set_transform(live + Vector2(0, 74) * (1.0 - kk), 0.0, Vector2(kk, kk))
+		var f := 1.0 if mx else clampf(side_pts / SWITCH_PTS, 0.0, 1.0)
+		Lino.block(n, Rect2(-w / 2, 0, w, 148), Lino.RED if mx else Lino.INK, 3)
+		Lino.text(n, txt, Vector2(-w / 2 + 22, 92), 100)
+		var mk := Lino.pop(clock - mult_t, 0.25, 0.35)
+		n.draw_set_transform(live + Vector2(0, 74) * (1.0 - kk) + Vector2(w / 2 - 22, 92 - 18) * kk, 0.0, Vector2(kk * mk, kk * mk))
+		Lino.text(n, q, Vector2(0, 18), 52, Lino.PAPER if mx else (Color("ff8a6e") if f >= 1.0 else Lino.PAPER), 1)
+		n.draw_set_transform(live + Vector2(0, 74) * (1.0 - kk), 0.0, Vector2(kk, kk))
+		Lino.cuts(n, -w / 2 + 22, 108, w - 44, 24, 9, 9.0 if mx else mult + f * 0.98, Lino.PAPER, Lino.DEEP_RED if mx else Lino.DIM)
+		var g := clampf(chain_grace / (SWAP_GRACE if swap_wait else CHAIN_GRACE), 0.0, 1.0)  # the time left to keep the chain
+		n.draw_line(Vector2(-w / 2 + 22, 140), Vector2(-w / 2 + 22 + (w - 44) * g, 140), Color(Lino.PAPER, 0.55), 3.0)
+		n.draw_set_transform(Vector2.ZERO)
 		for fl in flights:  # clip points arcing up from the cone or box to the chain
 			var u := clampf((clock - float(fl["t"])) / FLIGHT, 0.0, 1.0)
 			var e := u * u * (3.0 - 2.0 * u)
 			var from: Vector2 = fl["from"]
-			var to := live + Vector2(0, -18)
+			var to := live + Vector2(0, 40)
 			var mid := from.lerp(to, 0.5) + Vector2((to.x - from.x) * 0.15 + 60.0, -40.0)
 			var at := from.lerp(mid, e).lerp(mid.lerp(to, e), e)
-			var ft := "+%d" % int(fl["pts"])
-			var sz := int(lerpf(40.0, 28.0, e))
-			var fw := font.get_string_size(ft, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
-			_text(n, font, ft, at - Vector2(fw * 0.5, 0), sz, Color(fl["col"], 1.0 - 0.3 * e))
-		var g := clampf(chain_grace / (SWAP_GRACE if swap_wait else CHAIN_GRACE), 0.0, 1.0)  # a pencil line that shrinks as the grace runs out
-		n.draw_line(live + Vector2(-90.0 * g, 16), live + Vector2(90.0 * g, 18), Color(ink, 0.7), 3.0, true)
-		# the combo below it, with its own meter: a red line growing from the middle as this side's drift
-		# earns its way to the next step; full = ready, the switch to the other side cashes it
-		var mt := "MAX" if mult >= 9 else "x%d" % mult
-		var my := live + Vector2(0, 62)
-		var mw := font.get_string_size(mt, HORIZONTAL_ALIGNMENT_LEFT, -1, 40).x
-		_text_pulse(n, font, mt, my + Vector2(-mw * 0.5, 0), 40, red if mult > 1 else Color(red, 0.55), clock - mult_t, mw * 0.5)
-		var f := 1.0 if mult >= 9 else clampf(side_pts / SWITCH_PTS, 0.0, 1.0)
-		if f > 0.0:
-			var ready := f >= 1.0
-			var half := 70.0 * f * (1.0 + (0.08 * sin(clock * 14.0) if ready and mult < 9 else 0.0))
-			n.draw_line(my + Vector2(-half, 14), my + Vector2(half, 16), Color(red, 0.95 if ready else 0.6), 4.0 if ready else 3.0, true)
-	# the stamps: thumped down where the chain was, then flown up into the total
-	for k in stamps.size():
-		var st: Dictionary = stamps[k]
+			Lino.text_edged(n, "+%d" % int(fl["pts"]), at, lerpf(44.0, 30.0, e), Lino.GOLD, Lino.INK, 8, 0)
+	_draw_lesson(n)
+	# the banked drift: slammed down where the chain was, then flown up into the total
+	for i in stamps.size():
+		var st: Dictionary = stamps[i]
 		var sa := clock - float(st["t"])
 		var fly := smoothstep(STAMP_HOLD, STAMP_HOLD + 0.45, sa)
-		var thump := 1.0 + 0.45 * (1.0 - smoothstep(0.0, 0.12, sa))
-		var at := (live + Vector2(k * 22.0, -20.0 + k * 10.0)).lerp(Vector2(x0 + 60.0, top_y - 14.0), fly)
-		_stamp(n, font, st, at, thump * (1.0 - 0.45 * fly), 1.0 - smoothstep(0.75, 1.0, fly))
+		var p := int(st["pts"])
+		var big := p >= 1000
+		var bt := "+" + Lino.thousands(p)
+		var z := 164.0 if big else 104.0
+		var bw := Lino.width(bt, z) + (84.0 if big else 64.0)
+		var bh := 250.0 if big else 138.0
+		var home := Vector2(view.x * 0.5 + i * 22.0, t0 + (262.0 if big else 236.0) + i * 12.0)
+		var at := home.lerp(Vector2(150, t0 + 85), fly)
+		var sk := (0.78 if big else 0.92) * Lino.pop(sa, 0.14, 0.4) * lerpf(1.0, 0.25, fly)
+		var a := 1.0 - smoothstep(0.7, 1.0, fly)
+		n.draw_set_transform(at, 0.0, Vector2(sk, sk))
+		if big:
+			Lino.block(n, Rect2(-bw / 2 + 12, -bh / 2 + 14, bw, bh), Color(Lino.INK, a), 6)
+		Lino.block(n, Rect2(-bw / 2, -bh / 2, bw, bh), Color(Lino.RED if big else Lino.INK, a), 5)
+		Lino.text(n, bt, Vector2(0, 28.0 if big else 36.0), z, Color(Lino.PAPER, a), 0)
+		if big:
+			Lino.text(n, "×%d" % int(st.get("combo", 1)), Vector2(0, 94), 56, Color(Lino.PAPER, a), 0)
+		n.draw_set_transform(Vector2.ZERO)
+
+
+## The lesson at the bottom: a block with a small picture and a few words (redesign; inks.LESSON_ON_SCREEN).
+func _draw_lesson(n: Node2D) -> void:
+	if inks == null or inks.guide.is_empty() or not inks.LESSON_ON_SCREEN or inks.guide_a <= 0.01:
+		return
+	var kind := String(inks.guide.get("kind", ""))
+	var t := String(inks.LESSON.get(kind, ""))
+	if t == "":
+		return
+	var a: float = inks.guide_a
+	var w := Lino.width(t, 40) + 170.0
+	var y := view.y - 270.0 - _low_safe()
+	var x := view.x * 0.5 - w * 0.5
+	Lino.block(n, Rect2(x, y, w, 104), Color(Lino.INK, a), 8)
+	var c := Vector2(x + 68, y + 52)
+	if kind == "red":
+		n.draw_polyline(PackedVector2Array([c + Vector2(-26, 30), c + Vector2(-23, 0), c + Vector2(-30, -32)]), Color(Lino.PAPER, a), 4.0, true)
+		n.draw_polyline(PackedVector2Array([c + Vector2(14, 32), c + Vector2(19, 0), c + Vector2(10, -32)]), Color(Lino.SOFT_RED, a), 9.0, true)
+	else:
+		n.draw_colored_polygon(PackedVector2Array([c + Vector2(22, 26), c + Vector2(10, -22), c + Vector2(4, -22), c + Vector2(-8, 26)]), Color(Lino.GOLD, a))
+		n.draw_rect(Rect2(c + Vector2(-14, 22), Vector2(42, 8)), Color(Lino.GOLD, a))
+	n.draw_set_transform(c + Vector2(-8 if kind == "red" else -24, 2), deg_to_rad(10 if kind == "red" else -12))
+	Lino.icon(n, "car", Vector2.ZERO, 0.95, Color(Lino.PAPER, a))
+	n.draw_set_transform(Vector2.ZERO)
+	Lino.text(n, t, Vector2(x + 126, y + 66), 40, Color(Lino.PAPER, a))
+
+
+func _low_safe() -> float:
+	return Lino.safe_bottom(self)
 
 
 func _stamped(list: Array) -> float:
@@ -3467,16 +3518,7 @@ class PauseSign extends Button:
 		size = Vector2(84, 84)
 
 	func _draw() -> void:
-		var c := size * 0.5
-		var ink := Color(0.15, 0.15, 0.19, 0.85)
-		var ring := PackedVector2Array()
-		for i in 31:
-			var a := 0.6 + TAU * 1.08 * i / 30.0
-			var r := 26.0 * (1.0 + 0.05 * i / 30.0) + sin(i * 2.7) * 0.6
-			ring.append(c + Vector2(cos(a), sin(a)) * r)
-		draw_polyline(ring, ink, 2.6, true)
-		draw_polyline(PackedVector2Array([c + Vector2(-7, -11), c + Vector2(-7.6, 0), c + Vector2(-7.2, 11)]), ink, 4.2, true)
-		draw_polyline(PackedVector2Array([c + Vector2(7, -11), c + Vector2(7.5, 0), c + Vector2(7.1, 11.5)]), ink, 4.2, true)
+		Lino.pause_button(self, Vector2(size.x - 10, 10))
 
 
 func pause_done(note: Node) -> void:

@@ -587,23 +587,38 @@ func _own_hud(n: Node2D) -> void:
 		race.draw(n)
 		return
 	var y := _top() + 70.0
-	if watching:
-		_mid(n, "You are watching the " + rival.title, y - 24, 30, PEN)
-		_mid(n, "lap %d, %s" % [int(seen_lap[0]) + 1, clock_text(clock - float(seen_lap[1])) if state == "play" else "0.00"] + ("   the last one took " + clock_text(seen_lap[2]) if float(seen_lap[2]) > 0.0 else ""), y + 8, 24, Color(PEN, 0.7))
+	if watching:  # (a test switch: a rival drives the lap alone)
+		var tt := Lino.clock(clock - float(seen_lap[1])) if state == "play" else Lino.clock(0.0)
+		Lino.block(n, Rect2(24, y - 46, 420, 124), Lino.INK, 2)
+		Lino.cap(n, "watching the " + rival.title, Vector2(44, y - 12), 26, Lino.PALE)
+		Lino.text(n, tt, Vector2(44, y + 58), 62)
+		Lino.text(n, "lap %d" % (int(seen_lap[0]) + 1), Vector2(424, y + 58), 40, Lino.GOLD, 1)
+		if float(seen_lap[2]) > 0.0:
+			Lino.block(n, Rect2(24, y + 88, 300, 56), Lino.PAPER, 3, {"line": Lino.INK})
+			Lino.text(n, "last " + Lino.clock(seen_lap[2]), Vector2(44, y + 128), 34, Lino.INK)
 		if state == "ready" and first and city.todo.is_empty():
-			_mid(n, "hold to start", view.y * 0.3, 60, PEN)
+			Lino.button(n, Rect2(view.x / 2 - 264, view.y - Lino.safe_bottom(n) - 310, 528, 150), "hold to start", {"c": Lino.RED, "hold": true})
 		return
-	if lap_on:
-		_mid(n, clock_text(run_t) + ("  +%d" % cones_hit if cones_hit > 0 else ""), y - 24, 44, RED_INK if cones_hit > 0 else PEN)
-		_mid(n, ("%d%% of the lap" if _laps() == 1 else "lap " + str(lap_no) + " of " + str(_laps()) + ", %d%%") % int(100.0 * shown / city.way.size()), y + 6, 24, Color(PEN, 0.7))
-		if lost > 0.5 and state == "play":
-			_mid(n, "Go back to the road", view.y * 0.38, 40, Color(PEN, smoothstep(0.5, 0.7, lost)))
+	if lap_on or state == "ready":
+		_lap_hud(n)
+	if lap_on and lost > 0.5 and state == "play":
+		_warn(n, "back to the road", smoothstep(0.5, 0.7, lost))
 	if clock - cut_at < 2.6:
 		var a := smoothstep(0.0, 0.15, clock - cut_at) * (1.0 - smoothstep(2.1, 2.6, clock - cut_at))
-		_mid(n, "Corner cut, +%d s" % cut_n, view.y * 0.38, 40, Color(RED_INK, a))
+		_warn(n, "corner cut", a, "+%d s" % cut_n)
 	if state == "ready" and first and city.todo.is_empty():
-		_mid(n, "hold to go", view.y * 0.3, 60, PEN)
-		_mid(n, _hint(), view.y * 0.3 + 52, 28, Color(PEN, 0.8))
+		_start_card(n)
+
+
+func pause_stats() -> Array:
+	if race != null:
+		return race.pause_stats()
+	return super.pause_stats()
+
+
+func _lap_frac() -> float:
+	var n := float(city.way.size())
+	return clampf(((lap_no - 1) + shown / n) / _laps(), 0.0, 1.0) if n > 0 else 0.0
 
 
 ## A layer of its own over the buildings (the maps draw what flies on it). The red arrow that pointed along the lap was

@@ -41,6 +41,12 @@ var car_id := ""
 var fanfare := ""  # "medal" or "best", played a moment after the finish (_process)
 var fanfare_t := 0.0
 var fanfare_gold := false
+var my_medal := 0  # the best medal this car has here (redesign: the clock block aims at the next one)
+var gap_on := false  # a lap to compare with (the ghost of your best)
+var gap_shown := 0.0  # seconds behind (+) or ahead (-) of it, where you are now
+var gap_t := 0.0
+## Redesign: the screen poppers made way for the paper chips round the time (the confetti machines at the line stay).
+const SCREEN_POPPERS := false
 var res := {}  # the last event's result, shown for a while: {t, last, medal, from}
 var rec := PackedVector3Array()  # this run so far, every REC s: (x, y, heading)
 var ghost := PackedVector3Array()  # the best run like it, driven beside you
@@ -169,6 +175,7 @@ func _process(delta: float) -> void:
 				hold_lock = true  # (the hold that starts it doesn't steer)
 	super._process(delta)
 	_party_step(delta)
+	_gap_step(delta)
 	var want := 0.0
 	if state == "ready":
 		want = 1.0 - smoothstep(0.0, FADE, ready_t)
@@ -212,7 +219,10 @@ func _ghost_file(kind: String) -> String:
 func _begin(kind: String) -> void:
 	rec = PackedVector3Array()
 	ghost = PackedVector3Array()
-	best_t = float(_load().get_value("map_" + save_as, "%s_%s" % [kind, car_id], 0.0))
+	var cf := _load()
+	best_t = float(cf.get_value("map_" + save_as, "%s_%s" % [kind, car_id], 0.0))
+	my_medal = int(cf.get_value("map_" + save_as, "medal_%s_%s" % [kind, car_id], 0))
+	gap_on = false
 	if best_t > 0.0 and FileAccess.file_exists(_ghost_file(kind)):
 		var f := FileAccess.open(_ghost_file(kind), FileAccess.READ)
 		var got = f.get_var() if f != null else null
@@ -243,14 +253,18 @@ func _finish(kind: String) -> void:
 	fanfare_gold = medal == 3
 	var before := Ladder.opened(cfg)
 	var mine := "medal_%s_%s" % [kind, car_id]
-	if medal > int(cfg.get_value("map_" + save_as, mine, 0)):
+	var up := medal > int(cfg.get_value("map_" + save_as, mine, 0))
+	if up:
+		my_medal = medal
 		cfg.set_value("map_" + save_as, mine, medal)
 	if medal > had:
 		cfg.set_value("map_" + save_as, "medal_" + kind, medal)
 	var news := Ladder.news(cfg, before)
 	cfg.save(SAVE)
 	var next := "" if medal == 3 else "%.2f s from %s" % [final_t - float(tg[2 - medal]), MEDAL_NAMES[medal + 1]]
-	res = {"t": final_t, "last": last_best, "medal": medal, "from": next, "news": news}
+	res = {"t": final_t, "last": last_best, "medal": medal, "from": next, "news": news, "up": up,
+		"near": "" if medal == 3 else "%.1f s to %s" % [final_t - float(tg[2 - medal]), MEDAL_NAMES[medal + 1]]}
+	gap_on = false
 	lap_done = clock
 	if last_best > 0.0 and final_t < last_best or res["news"] != "":
 		_celebrate()
@@ -263,15 +277,35 @@ func _finish(kind: String) -> void:
 	Game.vibrate(25)
 
 
-## The lap that opened the duel, on the page a race ends with.
+## The lap that opened the duel, on the page a race ends with (end_page.gd).
 func _write_up() -> void:
 	var cfg := _load()
+	var map := _map_key()
+	var where: String = {"city": "The city", "airport": "The airport", "mall": "The parking lot", "winter": "The winter village"}.get(map, "")
+	var tg := _targets("run")
+	var d := {"tag": where, "title": Lino.clock(res["t"]), "medal": int(res["medal"]), "next": "duel"}
+	var last: float = res["last"]
+	if last > 0.0 and float(res["t"]) < last:
+		d["strip"] = ["new best", Lino.signed(float(res["t"]) - last), Lino.GOLD]
+	else:
+		d["strip"] = [MEDAL_NAMES[res["medal"]] + " medal", "", Lino.GOLD]
+	d["stats"] = [["before", Lino.clock(last) if last > 0.0 else "—"], ["gold", Lino.clock(float(tg[0]), 1)], ["best lap", Lino.clock(best_t) if best_t > 0.0 else "—"]]
+	var got := mini(Ladder.medals(cfg, map), Ladder.MEDALS)
+	d["row"] = {"n": Ladder.MEDALS, "u": float(got), "col": Lino.GOLD, "cap": "%d of %d medals" % [got, Ladder.MEDALS]}
 	var note := PauseNote.new()
 	overlay = note
 	ui.add_child(note)
-	note.setup(self, false, "race", {"won": true, "title": MEDAL_NAMES[res["medal"]] + " medal", "by": "%d of %d medals" % [Ladder.MEDALS, Ladder.MEDALS],
-		"time": clock_text(res["t"]), "lap": clock_text(best_t), "opens": res["news"], "go": true})
+	note.setup(self, false, "race", {"page": d, "go": true})
 	pause_btn.visible = false
+
+
+## The pause's three numbers: the lap's clock, how much of it is done, and the next medal's time.
+func pause_stats() -> Array:
+	if not lap_on:
+		return []
+	var tg := _targets("run")
+	var nxt := mini(my_medal + 1, 3)
+	return [["lap", Lino.clock(run_t + cones_hit * CONE_SECS)], ["done", "%d%%" % roundi(_lap_frac() * 100.0)], [MEDAL_NAMES[nxt], Lino.clock(float(tg[3 - nxt]), 1)]]
 
 
 func _draw_ghost(n: Node2D) -> void:
@@ -330,42 +364,185 @@ func _mid(n: Node2D, s: String, y: float, size: int, col: Color) -> void:
 func _draw_hud(n: Node2D) -> void:
 	if fade_rect == null:
 		return
-	super._draw_hud(n)  # the points, the combo and the stamps, as in the endless run
+	hud_style = "lap"
+	super._draw_hud(n)  # (the stamps counted in, the lesson)
 	_own_hud(n)
-	_draw_result(n, view.y * 0.24)
+	_draw_result(n, _top() + 306.0)
+
+
+func _laps() -> int:
+	return 1
+
+
+## Which map this is, as the unlocking order names it ("city"), from where it keeps its times.
+func _map_key() -> String:
+	for k in Ladder.KEPT:
+		if Ladder.KEPT[k] == "map_" + save_as:
+			return k
+	return ""
+
+
+## How far round the event: 0 at the line, 1 at the end of the last lap.
+func _lap_frac() -> float:
+	return 0.0
+
+
+## Where you are against your best lap: the time the ghost was nearest here, a few times a second.
+func _gap_step(delta: float) -> void:
+	if not lap_on or state != "play" or ghost.size() < 3 or run_t < 2.0:
+		return
+	gap_t -= delta
+	if gap_t > 0.0:
+		return
+	gap_t = 0.25
+	var j0 := int(run_t / REC)
+	var bi := -1
+	var bd := INF
+	for j in range(maxi(0, j0 - 80), mini(ghost.size(), j0 + 80)):
+		var d := Vector2(ghost[j].x, ghost[j].y).distance_squared_to(pos)
+		if d < bd:
+			bd = d
+			bi = j
+	if bi < 0 or bd > 260.0 * 260.0:
+		return
+	var g := run_t + cones_hit * CONE_SECS - bi * REC
+	gap_shown = g if not gap_on else lerpf(gap_shown, g, 0.6)
+	gap_on = true
+
+
+## The clock block at the top left: the time, your best, the medal you are after and its time, the lap's row of cuts;
+## below it the gap to your best lap and the drift being driven.
+func _lap_hud(n: Node2D) -> void:
+	var t0 := _top()
+	var tg := _targets("run")
+	var nxt := mini(my_medal + 1, 3)
+	var goal := float(tg[3 - nxt])
+	Lino.block(n, Rect2(24, t0 + 24, 504, 148), Lino.INK, 2)
+	var ct := Lino.clock(run_t + cones_hit * CONE_SECS)
+	Lino.text(n, ct, Vector2(42, t0 + 121), Lino.fit(ct, 104, 340))
+	if best_t > 0.0:
+		Lino.cap(n, "best", Vector2(508, t0 + 54), 22, Lino.PALE, 1)
+		Lino.text(n, Lino.clock(best_t), Vector2(508, t0 + 86), 30, Lino.PAPER, 1)
+		Lino.medal(n, nxt, Vector2(508 - Lino.width(Lino.clock(goal, 1), 34) - 24, t0 + 109), 15, Lino.INK)
+	else:
+		Lino.medal(n, nxt, Vector2(486, t0 + 62), 21, Lino.INK)
+	Lino.text(n, Lino.clock(goal, 1), Vector2(508, t0 + 121), 34, Lino.GOLD, 1)
+	Lino.cuts(n, 42, t0 + 138, 468, 18, 16, _lap_frac() * 16.0)
+	var x := 24.0
+	if gap_on and lap_on:
+		var gs := Lino.signed(gap_shown)
+		var w := Lino.width(gs, 50) + 36
+		var ahead := gap_shown < 0.0
+		Lino.block(n, Rect2(x, t0 + 184, w, 68), Lino.PAPER if ahead else Lino.RED, 3, {"line": Lino.INK, "n": 2} if ahead else {"n": 2})
+		Lino.text(n, gs, Vector2(x + w / 2, t0 + 235), 50, Lino.INK if ahead else Lino.PAPER, 0)
+		x += w + 12
+	if chain_on and chain_pts >= 1.0 and lap_on:
+		var pt := "+" + Lino.thousands(int(chain_pts))
+		var w2 := Lino.width(pt, 50) + 102
+		Lino.block(n, Rect2(x, t0 + 184, w2, 68), Lino.INK, 6, {"n": 3})
+		Lino.text(n, pt, Vector2(x + 18, t0 + 235), 50)
+		Lino.text(n, "×%d" % mult, Vector2(x + w2 - 16, t0 + 233), 36, Lino.PALE, 1)
+
+
+## The card before the first lap: the three medal times for this car, the one you have, your best, and while the duel is
+## still to open, the gold strip that says what gold opens and for which car. The hold-to-start button under it.
+func _start_card(n: Node2D) -> void:
+	var vb := view.y - Lino.safe_bottom(self)
+	var cfg := _load()
+	var map := _map_key()
+	var prize := String(Ladder.PRIZE.get(map, ""))
+	var duel_shut := prize != "" and not Ladder.is_open(cfg, map + "_duel")
+	var h := 374.0 if duel_shut else 300.0
+	var y := vb - 336.0 - h
+	var x0 := view.x / 2 - 328
+	Lino.block(n, Rect2(x0, y, 656, h), Lino.INK, 7)
+	Lino.cap(n, "one lap" if _laps() == 1 else "%d laps" % _laps(), Vector2(x0 + 24, y + 40), 24, Lino.PALE)
+	if best_t > 0.0:
+		Lino.text(n, Lino.clock(best_t), Vector2(x0 + 632, y + 44), 34, Lino.PAPER, 1)
+		Lino.cap(n, "your best", Vector2(x0 + 620 - Lino.width(Lino.clock(best_t), 34), y + 40), 24, Lino.PALE, 1)
+	var tg := _targets("run")
+	var xs := [x0 + 76, x0 + 214, x0 + 360]
+	for k in 3:
+		var m := k + 1  # bronze, silver, gold
+		var r := 40.0 if m == 3 else 30.0
+		var c := Vector2(xs[k], y + 152)
+		Lino.ribbon(n, c, r)
+		Lino.medal(n, m, c, r, Lino.INK)
+		var t := Lino.clock(float(tg[3 - m]), 1)
+		Lino.text(n, t, Vector2(c.x, y + 238), 48.0 if m == 3 else 34.0, Lino.GOLD if m == 3 else Lino.PAPER, 0)
+		if my_medal == m:
+			Lino.block(n, Rect2(c.x - 40, y + 252, 80, 32), Lino.GOLD, 11, {"n": 0})
+			Lino.text(n, "yours", Vector2(c.x, y + 277), 24, Lino.INK, 0)
+		else:
+			Lino.cap(n, Lino.MEDAL_NAME[m], Vector2(c.x, y + 276), 22, Lino.PALE, 0)
+	if duel_shut:
+		var bx := Rect2(x0 + 488, y + 76, 140, 210)
+		for i in 4:  # the dashed arrow to the duel
+			n.draw_line(Vector2(x0 + 418 + i * 16, y + 152), Vector2(x0 + 428 + i * 16, y + 152), Lino.GOLD, 5.0)
+		n.draw_colored_polygon(PackedVector2Array([Vector2(x0 + 482, y + 152), Vector2(x0 + 468, y + 142), Vector2(x0 + 468, y + 162)]), Lino.GOLD)
+		Lino.block(n, bx, Lino.GOLD, 12, {"n": 0})
+		var pic := Lino.car_pic(prize, "ink")
+		if pic != null:
+			n.draw_texture_rect(pic, Rect2(bx.position + Vector2(4, 34), Vector2(132, 132 * 400.0 / 650.0)), false)
+		Lino.icon(n, "lock", bx.position + Vector2(70, 124), 1.1, Lino.INK)
+		Lino.text(n, "duel", Vector2(bx.position.x + 70, bx.end.y - 18), 40, Lino.INK, 0)
+		var st := "gold opens the duel for the " + Lino.car_name(prize)
+		Lino.block(n, Rect2(x0 + 14, y + h - 60, 628, 46), Lino.GOLD, 13, {"n": 0})
+		Lino.text(n, st, Vector2(view.x / 2, y + h - 26), Lino.fit(st, 30, 600), Lino.INK, 0)
+	Lino.button(n, Rect2(view.x / 2 - 264, vb - 310, 528, 150), "hold to start", {"c": Lino.RED, "hold": true})
+
+
+## A warning in red across the middle ("corner cut", "back to the road"), with a small line under it.
+func _warn(n: Node2D, t: String, a: float, sub := "") -> void:
+	var y := _top() + 356.0
+	var w := Lino.width(t, 60) + 60
+	Lino.block(n, Rect2(view.x / 2 - w / 2, y, w, 104), Color(Lino.RED, a), 5)
+	Lino.text(n, t, Vector2(view.x / 2, y + 73), 60, Color(Lino.PAPER, a), 0)
+	if sub != "":
+		Lino.block(n, Rect2(view.x / 2 - 80, y + 112, 160, 66), Color(Lino.INK, a), 4, {"n": 2})
+		Lino.text(n, sub, Vector2(view.x / 2, y + 160), 46, Color(Lino.PAPER, a), 0)
 
 
 ## The last run's time, its medal, and how it compares. A new best: circled in red pen, on a patch of paper, and the paper
 ## from the poppers over it all (_celebrate).
 func _draw_result(n: Node2D, h: float) -> void:
 	var stay := 6.0 if res.get("news", "") != "" else 4.0
-	if clock - lap_done < stay and not (over_t >= 0.0 and overlay != null):
-		var a := 1.0 - smoothstep(stay - 0.5, stay, clock - lap_done)
-		var lb_: float = res["last"]
-		var best_ := lb_ > 0.0 and float(res["t"]) < lb_
-		if res["news"] != "":
-			_patch(n, Vector2(view.x * 0.5, h + 70.0), Vector2(290.0, 190.0), a)
-		elif best_:
-			_patch(n, Vector2(view.x * 0.5, h + 40.0), Vector2(250.0, 150.0), a)
-		if best_:
-			_ring(n, Vector2(view.x * 0.5, h - 30.0), Vector2(170.0, 62.0), clampf((clock - lap_done) / 0.4, 0.0, 1.0), a)
-		_mid(n, clock_text(res["t"]), h, 84, Color(PEN, a))
-		var yy := h + 50.0
-		if int(res["medal"]) > 0:
-			_mid(n, MEDAL_NAMES[res["medal"]] + " medal", yy, 46, Color(RED_INK, a))
-			yy += 44.0
-		if res["from"] != "":
-			_mid(n, res["from"], yy, 34, Color(PEN, a))
-			yy += 38.0
+	var age := clock - lap_done
+	if age < stay and not (over_t >= 0.0 and overlay != null) and not res.is_empty():
+		var a := 1.0 - smoothstep(stay - 0.5, stay, age)
 		var lb: float = res["last"]
+		var t: float = res["t"]
+		var m := int(res["medal"])
+		var best_ := lb > 0.0 and t < lb
+		var gold := best_ or (m > 0 and bool(res.get("up", false)))
+		if gold or m == 3:
+			Lino.chips(n, int(t * 7.0) + m, Vector2(view.x / 2, h + 110), 380, 250, 34, Lino.out3(age / 0.5) * 1.05, a)
+		var k := Lino.pop(age, 0.18, 0.25)
+		n.draw_set_transform(Vector2(view.x / 2, h + 103) * (1.0 - k), 0.0, Vector2(k, k))
+		var x0 := view.x / 2 - 308
+		Lino.block(n, Rect2(x0, h, 616, 206), Color(Lino.GOLD if gold else Lino.INK, a), 5)
+		var ts := Lino.clock(t)
+		if m > 0:
+			Lino.text(n, ts, Vector2(x0 + 30, h + 152), 134, Color(Lino.INK if gold else Lino.PAPER, a))
+			n.draw_set_transform(Vector2(view.x / 2, h + 103) * (1.0 - k) + Vector2(x0 + 560, h - 8) * k, 0.0, Vector2(k, k) * Lino.pop(age - 0.25, 0.2, 0.6))
+			Lino.big_medal(n, m, Vector2.ZERO, 82)
+		else:
+			Lino.text(n, ts, Vector2(view.x / 2, h + 152), 160, Color(Lino.INK if gold else Lino.PAPER, a), 0)
+		n.draw_set_transform(Vector2.ZERO)
+		var bits: Array = []
 		if best_:
-			_mid(n, "new best!", yy + 4.0, 44, Color(RED_INK, a))
-			_mid(n, "%.2f s quicker" % (lb - float(res["t"])), yy + 48.0, 32, Color(PEN, a))
-			yy += 48.0
-		elif lb > 0.0:
-			_mid(n, "%.2f s from your best" % absf(float(res["t"]) - lb), yy, 28, Color(PEN, 0.75 * a))
-		if res["news"] != "":
-			_mid(n, res["news"], yy + 50.0, 40, Color(RED_INK, a))
+			bits.append(["new best", Lino.GOLD])
+		if lb > 0.0:
+			bits.append([Lino.signed(t - lb), Lino.PAPER if t < lb else Lino.INK])
+		if String(res.get("near", "")) != "":
+			bits.append([res["near"], Lino.INK])
+		var x := x0
+		for b in bits:
+			var w := Lino.width(b[0], 44) + 44
+			var col: Color = b[1]
+			Lino.block(n, Rect2(x, h + 222, w, 70), Color(col, a), 3, {"n": 2, "line": Color(Lino.INK, a)} if col == Lino.PAPER else {"n": 2})
+			Lino.text(n, b[0], Vector2(x + w / 2, h + 272), 44, Color(Lino.PAPER if col == Lino.INK else Lino.INK, a), 0)
+			x += w + 12
 	_draw_paper(n)
 
 
@@ -412,6 +589,8 @@ func _party_step(delta: float) -> void:
 
 
 func _draw_paper(n: Node2D) -> void:
+	if not SCREEN_POPPERS:
+		return
 	for b: Array in party_paper:
 		if b[8] < 0.0:
 			continue

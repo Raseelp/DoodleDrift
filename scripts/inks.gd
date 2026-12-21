@@ -268,6 +268,11 @@ func update() -> void:
 # ---------------------------------------------------------------- teaching
 
 const TEACH_SIZE := 34
+## Redesign: the lesson is a block at the bottom of the screen with a small picture, not writing on the paper.
+## false brings back the old note written in the bend.
+const LESSON_ON_SCREEN := true
+const LESSON := {"red": "red lines are walls", "marked": "close gives points", "wax": "crayon is slippery", "puddle": "ink makes you slide"}
+var guide_a := 0.0
 const TEACH_LINE := 38.0
 
 
@@ -300,7 +305,7 @@ func _teach(kind: String, at: float) -> void:
 		if spot != Vector2.INF:
 			break
 	if spot == Vector2.INF:
-		return  # no paper free: try again on the next page of this pen
+		spot = g.road[i]  # (the lesson is shown on the screen now, not written on the paper: the spot is only kept for its place)
 	guide = {"text": text, "p": spot, "len": g.lens[i], "t": -1.0, "kind": kind}
 
 
@@ -319,6 +324,9 @@ func _draw_guide(c: Node2D) -> void:
 		guide = {}
 		return
 	var a := smoothstep(0.0, 0.5, g.clock - float(guide["t"])) * (1.0 - smoothstep(l + 500.0, l + 900.0, here))
+	guide_a = a
+	if LESSON_ON_SCREEN:
+		return  # drawn by the driving screen as a block with a picture (drift._draw_lesson)
 	var w: Dictionary = g.scrib.writer
 	var font: Font = g.ui_font()
 	var col: Color = Color(w.get("col", Color(0.15, 0.15, 0.2)), a)

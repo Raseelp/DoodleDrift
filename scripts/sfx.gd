@@ -312,6 +312,17 @@ func _process(delta: float) -> void:
 			_play("owl", randf_range(0.95, 1.05), -16.0)
 
 
+## Any sound file by its name under res://sounds (e.g. "ui/stamp_1"), loaded the first time; missing files are skipped
+## (the Mixkit ones are not in the repo). Used by the redesigned screens (scripts/ui).
+func ui(name: String, db := -8.0, pitch := 1.0) -> void:
+	if not S.has(name):
+		var path := "res://sounds/%s.ogg" % name
+		S[name] = load(path) if ResourceLoader.exists(path) else null
+	if S[name] == null:
+		return
+	_play(name, pitch, db)
+
+
 func _play(key: String, pitch: float, db: float) -> void:
 	if not _ready_flag or not Game.sound_on or not S.has(key):
 		return

@@ -176,3 +176,52 @@ The police chase (right after this, its own plan), a fuller open road, new versi
 2. A commit for each finished part on the branch: yes. No push.
 3. The fonts, and any other download: yes, without asking.
 4. About 10 MB for the film: yes, if it runs smoothly, and as a trailer (part 7).
+
+## Log (self-agentic run, from 2026-12-21)
+
+Decisions, changes from the plan and additions, with where each switch is.
+
+**The trailer.** Raseel picked the fourth cut ("Yep, that's good. Use it."). The 14 MB file (`preview/trailer/home-trailer-14MB.ogv`)
+is the one used: Raseel allowed about 10 MB "if it runs smoothly", and the smaller cuts lost too much in the drifts. If the
+phone stutters, part 7's frame-time check falls back to the still picture.
+
+**Part 1, the pieces** (`scripts/ui/lino.gd`, `scripts/ui/lino_button.gd`, fonts in `fonts/`, car cut-outs in `art/ui/`).
+- Every screen draws with the same few pieces (block, cuts, medal, button, word tag, icons), so a change of look is made once.
+- Blocks under 14 px are drawn as plain rectangles: the cut edge's wobble crossed itself on such small shapes and Godot
+  could not fill them ("triangulation failed" in the log). Seen in a time-attack run; gone after the change.
+- Fonts: Protest Strike and Familjen Grotesk (both OFL, from github.com/google/fonts). Credited in part 8.
+
+**Part 2, the driving screens.**
+- Free run (`drift.gd _draw_hud`): total block with cuts towards the best, chain block, stamps that fly into the total.
+  First run: only the total, as drawn.
+- The lessons on the paper (red walls, close gives points, crayon, ink) are now a block at the bottom of the screen.
+  Switch: `inks.gd LESSON_ON_SCREEN` (false brings back the old writing on the paper).
+- Pop words are lowercase and upright on the screen ("line", "×3", "clip +150", "perfect +300"), as in the drawings.
+- Time attack (`timed_map.gd`): clock block, medal goal, lap cuts, gap to your best (ghost), start card with the three medals
+  and, while the duel is shut, the gold strip and the locked duel box. The screen poppers at the line are replaced by chips;
+  the confetti machines in the world stay. Switch: `timed_map.gd SCREEN_POPPERS`.
+- `hud_style` in drift.gd: "free" or "lap". Lap modes keep the stamps flying but not the total block.
+- Duel and elimination (`race.gd`): place block (red when last), lap block with the gap, the row of five cars with the ones
+  out crossed through, "last one is out", 3/2/1 and "go" blocks, rival tags at the edge with their car and distance,
+  "X is out" / "X is in". Start cards: duel "you vs them" with the gold "win, and the X is yours" strip only while the car
+  is still to win; elimination 5-4-3 with what 1st or 2nd opens (the map name is worked out from the ladder, not written in).
+- The news line now says "Doro is out" (was "The Doro is out"): shorter, it fits the block on a 320-wide screen.
+- Checkpoint rush (`rush_gauge.gd`): the round dial at the foot (dark red face under a quarter), sun or moon and weather on
+  its rim, distance tag at the top (gold under 250 m) with an arrow that turns to the station, red "duel"/"race" tag under
+  it, stations block, duel and race cards. The pause button stays ink at night (it was lightened before).
+  `ROOM` (the dial's height kept clear for station cards) went from 200 to 222 to fit the bigger dial.
+- Watching (a test switch, `[dev] watch`): a block with the rival's name, its lap clock and last lap.
+
+**Part 3, start cards, pause and end pages** (`scripts/ui/end_page.gd`, used by `pause_note.gd`, `rush_note.gd`, `race.gd`,
+`timed_map.gd`).
+- One page layout for every ending: the stopped game greyed in an ink frame with what happened on a tag, then the big
+  result, a strip, three numbers, a row of cuts (or what was won), and the buttons. Each mode only fills in a dictionary.
+- Holding anywhere still goes again (as before), and the "again" button fills while you hold, so the old habit keeps working.
+  The home, again (tap) and continue buttons are taps.
+- The driving numbers are hidden while a page is up (the drawings show the picture clean); a pause gives them back.
+- Pause: "paused", three numbers that suit the mode (free run: total, this drift, best; lap: clock, % done, next medal;
+  race: place, lap, gap; rush: stations, petrol, next station), red "go on" (hold), start over, home.
+- Rush end: the whole way drawn on ink in the frame, stations in gold with their names, a red cross where it ended.
+  "80 m short" in red when the petrol ran out within 400 m of a station. "continue" stays behind `rush.gd WITH["continue"]`.
+- Race ends: duel won/lost, elimination out/3rd/through, and what it opens on the red button ("elimination", the next map's
+  name, or "drive" after the last map). Time attack's page (only when the lap opened the duel) shows the medal beside the time.
