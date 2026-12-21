@@ -442,6 +442,7 @@ var top: Node2D  # car, flakes, words
 var hud: Node2D
 var ui: CanvasLayer
 var overlay: Control
+var front: Front  # the pages over the pit (redesign), or null
 var squeal: AudioStreamPlayer  # loops all run; its volume and pitch follow the slide
 var squeal_vol := 0.0
 ## Tyre sound: the one squeal loop follows the slide. Two extra layers (a light-slide scrub and a start chirp)
@@ -563,6 +564,13 @@ func _ready() -> void:
 		pause_btn.visible = false
 		add_child(start_page)
 		start_page.setup(self)  # puts the car into its tricks at the meet
+		if Front.ON:  # the redesign's pages over it (scripts/ui/front.gd)
+			var layer := CanvasLayer.new()
+			layer.layer = 7
+			add_child(layer)
+			front = Front.new()
+			layer.add_child(front)
+			front.setup(self)
 		prev_y = pos.y
 		page_z = start_page.start_zoom  # the settings view after a rebuild, else the page
 		page_at = start_page.start_cam
@@ -1782,7 +1790,7 @@ func _input_side() -> int:
 
 func _unhandled_input(event: InputEvent) -> void:
 	var page := state == "home" and start_page != null
-	if page and (event is InputEventScreenTouch or event is InputEventScreenDrag):
+	if page and not Front.ON and (event is InputEventScreenTouch or event is InputEventScreenDrag):
 		if start_page.menu.finger(event.index, event is InputEventScreenDrag or event.pressed, event.position):
 			touches.clear()  # (two fingers on the paper: pinching, not holding a side)
 			fingers.erase(event.index)
@@ -3479,6 +3487,8 @@ func _back() -> void:
 		"home":
 			if overlay != null:  # back again on the question: stay
 				_stay()
+			elif front != null and front.back():
+				pass
 			elif start_page.mode == "settings":
 				start_page._close()
 			elif start_page.mode == "look":

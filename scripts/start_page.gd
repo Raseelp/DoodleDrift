@@ -936,7 +936,7 @@ func tap(wp: Vector2, screen: Vector2) -> bool:
 	if mode in ["maps", "modes", "fly", "all"]:
 		return menu.press(unframe * wp)
 	if mode == "home":
-		return menu.press_corner(screen) or garage.tap_home(wp)
+		return (not Front.ON and menu.press_corner(screen)) or garage.tap_home(wp)
 	if mode == "look":
 		garage.tap_look(screen)
 		return true  # while a note is open, nothing starts a run

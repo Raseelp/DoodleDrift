@@ -366,7 +366,10 @@ func _draw_hud(n: Node2D) -> void:
 		return
 	hud_style = "lap"
 	super._draw_hud(n)  # (the stamps counted in, the lesson)
-	_own_hud(n)
+	var stay := 6.0 if res.get("news", "") != "" else 4.0
+	var showing: bool = not res.is_empty() and clock - lap_done < stay - 0.4 and get("race") == null and not get("watching")
+	if not showing:  # (the result on the road stands alone, as drawn; the lap's numbers come back after it)
+		_own_hud(n)
 	_draw_result(n, _top() + 306.0)
 
 

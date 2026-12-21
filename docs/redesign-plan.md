@@ -225,3 +225,33 @@ phone stutters, part 7's frame-time check falls back to the still picture.
   "80 m short" in red when the petrol ran out within 400 m of a station. "continue" stays behind `rush.gd WITH["continue"]`.
 - Race ends: duel won/lost, elimination out/3rd/through, and what it opens on the red button ("elimination", the next map's
   name, or "drive" after the last map). Time attack's page (only when the lap opened the duel) shows the medal beside the time.
+
+**Part 4, maps, settings, credits, quit** (`scripts/ui/front.gd`, `map_draw.gd`, `credits.gd`; pictures in `art/ui/maps/`).
+- The new pages are one layer over the pit, made by drift.gd when the home screen starts. Switch: `front.gd ON` (false brings
+  back the old desk, sheet menus and pencil settings, which are left in place untouched).
+  Why a layer and not a rework of home_menu.gd: the old menus are a camera flying over one big sheet, built around the
+  desk; redrawing them in place would have meant rewriting most of 3,600 lines, and a layer keeps the old way one switch away.
+- Home page: ink, the road torn across it with the still picture under it (the film comes in part 7), the name, and
+  "maps", "garage", "settings". "maps" (not "play"), as the design answers say.
+- "garage" lets the pit show through with a back button; holding there still starts a run as before. The old corner
+  buttons and the swipe up to the old sheet are off while `ON`.
+- Map pages: one per map plus coming soon, swiped sideways. Picture, name block with 5 gold marks (medal points, duel,
+  elimination), best lap with any car, the ways to play (the chosen one bigger with what it needs; shut ones grey with
+  what opens them), red "drive". Tapping the chosen row also drives.
+- "drive" starts the mode directly (a map: main.gd start_map; free run: a fresh run with the rub-out). The car is the one
+  chosen in the garage.
+- Locked map: faded picture with a lock, "come 1st or 2nd in the elimination in ...", podium, "go to ..." (goes to that map).
+- Coming soon: one page (the design drew two; the second only differed by the dropped "a new map every week" line).
+  Gold strip "more maps are on the way"; the date goes in `front.gd SOON_DATE` when there is one (on the release list).
+- A map draws itself the first time its page opens (`map_draw.gd`): its first tool draws the lines, the others lay their
+  colour band by band, then the name turns gold. A touch finishes it in 0.7 s. Remembered in the save (`[drawn] <map>`).
+  Simpler than the design's version: the kit of tools under the picture is left out, because on a 1280-tall phone it would
+  have pushed the rows off the page; the tools still come in and draw.
+- Whole sheet (the grid button): progress of 20, the four maps, the cars won of all of them.
+- Settings: sound, music, vibration, track, paper, camera height, graphics, credits, and "test switches" while
+  `front.gd TESTS` is true (set false for the shop version). Test switches: open everything, forget my wins, car,
+  watch a rival, jump to (5 a page).
+- Credits: one scrolling list, from `scripts/ui/credits.gd` (music, sounds, engines, letters, cars).
+- Back on home asks "leave?" with "stay" and "quit".
+- Bug found while testing: pictures loaded only for the drawing were freed before the screen was painted and showed white.
+  They are kept in a cache now (`front.gd _pic`).
