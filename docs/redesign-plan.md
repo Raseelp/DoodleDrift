@@ -316,3 +316,7 @@ phone stutters, part 7's frame-time check falls back to the still picture.
 - Old menu files are kept: `Front.ON` false brings them back (checked: the old map sheet comes up with no errors).
 - A fresh reviewer read the code: 12 findings, all fixed (commit 1dfdb97).
 - Release APK: 155.7 MB before, 179.1 MB now: the film 14.9 MB, the new pictures 8.2 MB (Godot keeps them lossless).
+- Pictures compressed (Raseel's yes, 2026-12-21, "make sure you won't compromise in quality"): the 66 pictures in art/ui
+  are stored as high-quality lossy WebP (quality 0.95) instead of lossless. Measured on what is visible over the paper:
+  worst picture 41 dB, median 48 dB; side by side at 2× zoom no difference could be seen. APK 179.1 → 174.1 MB.
+  To undo: compress/mode=0 in their .import files.

@@ -15,9 +15,9 @@ dest_files=["res://.godot/imported/ln_airport.webp-4fd8e2738e73b927d7f4fbb51d2bc
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.95
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
