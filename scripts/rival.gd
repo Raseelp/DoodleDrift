@@ -148,6 +148,18 @@ func step(delta: float) -> void:
 	_voice(delta)
 
 
+## Moved by someone else (rush_rival.gd parking it at a station): drawn and heard as step does, without driving it.
+func coast(delta: float) -> void:
+	driven += at.speed * delta
+	var seen: bool = at.pos.distance_squared_to(g.pos) < SEEN * SEEN
+	body.visible = seen
+	_marks(delta, seen)
+	if seen:
+		_trail(delta)
+		body.queue_redraw()
+	_voice(delta)
+
+
 ## Back on the road from somewhere off it (its marks end where it was).
 func put_back() -> void:
 	_lift()

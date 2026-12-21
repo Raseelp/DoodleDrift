@@ -98,8 +98,8 @@ func _process(_delta: float) -> void:
 				_freeze()
 		"frozen":
 			var holding := not fingers.is_empty() or Input.is_action_pressed("ui_left") or Input.is_action_pressed("ui_right")
-			if kind != "pause" and t < CRASH_WAIT:
-				holding = false  # a hand still down from the run doesn't restart it
+			if kind != "pause" and t < CRASH_WAIT or settings != null:
+				holding = false  # a hand still down from the run doesn't restart it (nor one under the settings sheet)
 			held = minf(HOLD, held + dt) if holding else maxf(0.0, held - dt * 2.0)
 			if held >= HOLD:
 				if info.get("go", false):  # (to what it opened: the paper first)
@@ -218,6 +218,13 @@ func _draw_ink(n: Node2D) -> void:
 		EndPage.pause(n, size, _pause_stats(), tt, u, fade, taps)
 	else:
 		_draw_page(n, tt, u if tt >= CRASH_WAIT else 0.0, taps)
+	if RUN_SETTINGS and phase == "frozen" and settings == null:  # (a gear at the top right, as on the map page)
+		var ga := smoothstep(0.2, 0.5, tt) * fade
+		var c := Vector2(size.x - 60.0, Lino.safe_top(n) + 70.0)
+		Lino.block(n, Rect2(c - Vector2(48, 48), Vector2(96, 96)), Color(Lino.PAPER, ga), 77, {"line": Color(Lino.INK, ga), "n": 2})
+		Lino.icon(n, "gear", c, 1.3, Color(Lino.INK, ga))
+		if ga > 0.5:  # (not before it can be seen)
+			taps.append([Rect2(c - Vector2(65, 60), Vector2(130, 120)), "settings"])
 	for e: Array in taps:
 		words.append([e[0], _tap(e[1])])
 	if info.get("go", false) and phase in ["leaving", "done"] and held >= HOLD:
@@ -228,15 +235,37 @@ func _draw_page(n: Node2D, tt: float, u: float, taps: Array) -> void:
 	EndPage.draw(n, size, _page(), tt, u, taps)
 
 
+const HomeMenuS = preload("res://scripts/home_menu.gd")
+const RunSettings = preload("res://scripts/ui/run_settings.gd")
+const RUN_SETTINGS := true  # a settings button on the pause and the end of a run (ui/run_settings.gd)
+var settings: Control  # the settings sheet, while it is open
+
+
 func _tap(what: String) -> Callable:
 	match what:
 		"home":
-			return func(): g._home()
+			return func():
+				HomeMenuS.arrive = ""  # (home is home: not the maps a win before asked for)
+				g._home()
 		"start over":
 			return func(): g.pause_start_over()
 		"again":
 			return func(): g.drive_again()
+		"settings":
+			return func():
+				Sfx.tap()
+				settings = RunSettings.new()
+				settings.g = g
+				settings.size = size
+				add_child(settings)
+				settings.tree_exited.connect(_settings_shut)
 	return Callable()
+
+
+func _settings_shut() -> void:
+	settings = null
+	if is_instance_valid(ink):
+		ink.queue_redraw()
 
 
 ## Three numbers of the run so far, for the pause: the map says its own (a lap, a race, a rush), a free run its points.
@@ -264,6 +293,9 @@ func _page() -> Dictionary:
 		d["strip"] = ["new best", "+" + Lino.thousands(score - best) if best > 0 else "first one", Lino.GOLD]
 		d["stats"] = [["before", Lino.thousands(best) if best > 0 else "—"], ["distance", dist], ["combo", combo]]
 		d["hold_col"] = Lino.RED
+	elif best <= 0:  # (no best yet: nothing to measure against)
+		d["strip"] = ["no best yet", "", Lino.INK]
+		d["stats"] = [["best", "—"], ["distance", dist], ["combo", combo]]
 	else:
 		d["strip"] = [Lino.thousands(best - score) + " to your best", "", Lino.INK]
 		d["stats"] = [["best", Lino.thousands(best)], ["distance", dist], ["combo", combo]]

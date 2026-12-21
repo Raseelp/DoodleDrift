@@ -71,7 +71,7 @@ static func cap(ci: CanvasItem, s: String, pos: Vector2, size: float, col := MUT
 
 
 static func _say(ci: CanvasItem, f: Font, s: String, pos: Vector2, size: float, col: Color, align: int) -> void:
-	if s == "":
+	if s == "" or size < 1.0:  # (a size of 0 while something pops in: the text server complains)
 		return
 	var p := pos
 	if align != -1:

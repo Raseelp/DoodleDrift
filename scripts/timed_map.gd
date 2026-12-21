@@ -7,6 +7,20 @@ const Brush = preload("res://scripts/brush.gd")
 const Ink = preload("res://scripts/ink.gd")
 const Kit = preload("res://scripts/street_kit.gd")
 const CONE_SECS := 1.0  # (a second of penalty is a second)
+## Time attack scores drift points, not time (Raseel, 2026-12-21): the lap's points are the drifts banked in it; more is
+## better. Medals, your best, the ghost's gap and every page show points. The switch: drift_points.gd ON.
+const DriftPoints = preload("res://scripts/drift_points.gd")
+const POINTS := DriftPoints.ON
+const CUT_PTS := 300.0  # points off for each second a corner cut would have saved (city_map.gd _cut)
+const STILL_S := 2.0  # drifting this long without getting further round the lap pays nothing (no circling in one place)
+var pts_from := 0  # the score when this lap began
+var rec_pts := PackedFloat32Array()  # the lap's points at each rec
+var ghost_pts := PackedFloat32Array()  # and the best lap's
+var far_frac := 0.0  # how far round the lap the car has got
+var far_t := 0.0  # when it last got further
+var peeked := false  # your best and medal here have been read for the start card
+var lap_limit := 0.0  # s the lap must be done in (drift_points.gd LIMIT); 0: none
+var late_at := -9.0  # when the time ran out (the lap starts again a moment later)
 const RED_INK := Color(0.75, 0.16, 0.15, 0.9)
 const PEN := Color(0.15, 0.15, 0.19, 0.92)
 const MARKS_FADE := 0.6  # tyre marks and rips start to fade this many laps after they were made
@@ -164,6 +178,12 @@ func _process(delta: float) -> void:
 		fanfare = ""
 	match state:
 		"ready":
+			if not peeked:  # (the start card shows your best and your medal before the first lap has begun: _begin reads them then)
+				peeked = true
+				var cf0 := _load()
+				best_t = float(cf0.get_value("map_" + save_as, _best_key("run"), 0.0))
+				my_medal = int(cf0.get_value("map_" + save_as, "medal_run_" + car_id, 0))
+				lap_limit = DriftPoints.limit(float(_targets("run")[0]), _map_key()) if POINTS and get("race") == null else 0.0
 			if _laying():  # (still drawing it, under the cover)
 				load_line.queue_redraw()
 			else:
@@ -197,10 +217,22 @@ func _move(delta: float) -> void:
 	_roll(delta)
 	if lap_on:
 		run_t += delta
-	_gates(was, delta)
+	if late_at < 0.0:  # (out of time: no new lap from the line until the reset)
+		_gates(was, delta)
+	if lap_on and lap_limit > 0.0 and run_t >= lap_limit and over_t < 0.0:  # (out of time, after the line so a lap ending this frame still counts: the lap counts for nothing, and starts again)
+		lap_on = false
+		late_at = clock
+		gap_on = false
+		_play("penalty", -4.0, 0.8)
+		Game.vibrate(30)
+	if late_at > 0.0 and clock - late_at > 1.6 and state == "play":
+		late_at = -9.0
+		_reset()
 	if lap_on:
 		while rec.size() * REC <= run_t:
 			rec.append(Vector3(pos.x, pos.y, heading))
+			if POINTS:
+				rec_pts.append(_live())
 	_hits(was)
 	if over_t >= 0.0:
 		over_t += delta
@@ -212,15 +244,95 @@ func _move(delta: float) -> void:
 # ---------------------------------------------------------------- times, medals and the ghost
 
 func _ghost_file(kind: String) -> String:
-	return "user://ghost_%s_%s_%s.dat" % [save_as, kind, car_id]
+	return "user://ghost_%s_%s%s_%s.dat" % [save_as, "pts_" if POINTS else "", kind, car_id]
+
+
+func _best_key(kind: String) -> String:
+	return ("pts_%s_%s" if POINTS else "%s_%s") % [kind, car_id]
+
+
+## The medal targets: times, or with POINTS the points (gold, silver, bronze).
+func _goals() -> Array:
+	var tg := _targets("run")
+	if not POINTS:
+		return tg
+	var gold := DriftPoints.gold(float(tg[0]), _map_key())
+	return [gold, snappedf(gold * DriftPoints.MEDALS[1], 100.0), snappedf(gold * DriftPoints.MEDALS[2], 100.0)]
+
+
+## The lap so far: its time, or its points (the chain still going counts, at its combo).
+func _live() -> float:
+	if not POINTS:
+		return run_t + cones_hit * CONE_SECS
+	return maxf(0.0, score - pts_from + (chain_pts * mult if chain_on else 0.0) - cones_hit * CUT_PTS)
+
+
+## A lap's time or points as shown; short: a medal's, to a tenth.
+func _val(v: float, short := false) -> String:
+	if POINTS:
+		return Lino.thousands(roundi(v))
+	return Lino.clock(v, 1) if short else Lino.clock(v)
+
+
+## Whether `a` beats `b` (b 0: there is none yet).
+func _beats(a: float, b: float) -> bool:
+	if b <= 0.0:
+		return true
+	return a > b if POINTS else a < b
+
+
+## How much `a` beats `b` by, in words ("0.42 s faster", "1,200 more").
+func _by(a: float, b: float, d := 2) -> String:
+	if POINTS:
+		return "%s %s" % [Lino.thousands(roundi(absf(a - b))), "more" if a > b else "less"]
+	return ("%." + str(d) + "f s %s") % [absf(a - b), "faster" if a < b else "slower"]
+
+
+## How far a lap is from a medal's target, with its unit ("0.4 s", "800 points").
+func _short_of(v: float, goal: float, d := 2) -> String:
+	if POINTS:
+		return "%s points" % Lino.thousands(roundi(absf(goal - v)))
+	return ("%." + str(d) + "f s") % absf(v - goal)
+
+
+func _medal_of(v: float, tg: Array) -> int:
+	for k in 3:
+		if (v >= float(tg[k]) if POINTS else v <= float(tg[k])):
+			return 3 - k
+	return 0
+
+
+## With POINTS: drifting that gets no further round the lap keeps its chain but adds nothing to it.
+func _score(delta: float) -> void:
+	if not (POINTS and lap_on):
+		super._score(delta)
+		return
+	var f := _lap_frac()
+	if f > far_frac or f < far_frac - 0.5:
+		far_frac = f
+		far_t = clock
+	var cp := chain_pts
+	var sp := side_pts
+	super._score(delta)
+	if clock - far_t > STILL_S and chain_on:
+		chain_pts = minf(chain_pts, cp)
+		side_pts = minf(side_pts, sp)
 
 
 ## An event starts: its best time and that run's ghost, in this car.
 func _begin(kind: String) -> void:
 	rec = PackedVector3Array()
 	ghost = PackedVector3Array()
+	rec_pts = PackedFloat32Array()
+	ghost_pts = PackedFloat32Array()
+	if POINTS:
+		_bank_chain()  # (a drift from before the line is not this lap's: else circling before it would count, STILL_S)
+	pts_from = score
+	lap_limit = DriftPoints.limit(float(_targets("run")[0]), _map_key()) if POINTS and get("race") == null else 0.0
+	far_frac = 0.0
+	far_t = clock
 	var cf := _load()
-	best_t = float(cf.get_value("map_" + save_as, "%s_%s" % [kind, car_id], 0.0))
+	best_t = float(cf.get_value("map_" + save_as, _best_key(kind), 0.0))
 	my_medal = int(cf.get_value("map_" + save_as, "medal_%s_%s" % [kind, car_id], 0))
 	gap_on = false
 	if best_t > 0.0 and FileAccess.file_exists(_ghost_file(kind)):
@@ -228,6 +340,9 @@ func _begin(kind: String) -> void:
 		var got = f.get_var() if f != null else null
 		if got is PackedVector3Array:
 			ghost = got
+		var pts = f.get_var() if POINTS and f != null and f.get_position() < f.get_length() else null
+		if pts is PackedFloat32Array:
+			ghost_pts = pts
 
 
 ## Gold, silver and bronze for this car.
@@ -236,19 +351,23 @@ func _targets(_kind: String) -> Array:
 
 
 func _finish(kind: String) -> void:
-	final_t = run_t + cones_hit * CONE_SECS
+	if POINTS:
+		_bank_chain()  # (the drift over the line counts in this lap)
+	final_t = _live()
 	last_best = best_t
 	var cfg := _load()
-	if best_t <= 0.0 or final_t < best_t:
+	if _beats(final_t, best_t) and (final_t > 0.0 or not POINTS):
 		best_t = final_t
-		cfg.set_value("map_" + save_as, "%s_%s" % [kind, car_id], best_t)
+		cfg.set_value("map_" + save_as, _best_key(kind), best_t)
 		var f := FileAccess.open(_ghost_file(kind), FileAccess.WRITE)
 		if f != null:
 			f.store_var(rec)
-	var tg := _targets(kind)
-	var medal := 3 if final_t <= tg[0] else (2 if final_t <= tg[1] else (1 if final_t <= tg[2] else 0))
+			if POINTS:
+				f.store_var(rec_pts)
+	var tg := _goals()
+	var medal := _medal_of(final_t, tg)
 	var had := int(cfg.get_value("map_" + save_as, "medal_" + kind, 0))
-	fanfare = "medal" if medal > had else ("best" if last_best > 0.0 and final_t < last_best else "")
+	fanfare = "medal" if medal > had else ("best" if last_best > 0.0 and _beats(final_t, last_best) else "")
 	fanfare_t = clock + 0.75  # (after the bell and the stamp)
 	fanfare_gold = medal == 3
 	medal_up = medal > had
@@ -262,12 +381,12 @@ func _finish(kind: String) -> void:
 		cfg.set_value("map_" + save_as, "medal_" + kind, medal)
 	var news := Ladder.news(cfg, before)
 	cfg.save(SAVE)
-	var next := "" if medal == 3 else "%.2f s from %s" % [final_t - float(tg[2 - medal]), MEDAL_NAMES[medal + 1]]
+	var next := "" if medal == 3 else "%s from %s" % [_short_of(final_t, float(tg[2 - medal])), MEDAL_NAMES[medal + 1]]
 	res = {"t": final_t, "last": last_best, "medal": medal, "from": next, "news": news, "up": up,
-		"near": "" if medal == 3 else "%.1f s to %s" % [final_t - float(tg[2 - medal]), MEDAL_NAMES[medal + 1]]}
+		"near": "" if medal == 3 else "%s to %s" % [_short_of(final_t, float(tg[2 - medal]), 1), MEDAL_NAMES[medal + 1]]}
 	gap_on = false
 	lap_done = clock
-	if last_best > 0.0 and final_t < last_best or res["news"] != "":
+	if last_best > 0.0 and _beats(final_t, last_best) and final_t != last_best or res["news"] != "":
 		_celebrate()
 	if res["news"] != "":  # (no next lap: there is something to see)
 		over_t = 0.0
@@ -286,14 +405,15 @@ func _write_up() -> void:
 	var cfg := _load()
 	var map := _map_key()
 	var where: String = {"city": "The city", "airport": "The airport", "mall": "The parking lot", "winter": "The winter village"}.get(map, "")
-	var tg := _targets("run")
-	var d := {"tag": where, "title": Lino.clock(res["t"]), "medal": int(res["medal"]), "next": "duel"}
+	var tg := _goals()
+	var d := {"tag": where, "title": _val(res["t"]), "medal": int(res["medal"]), "next": "duel"}
 	var last: float = res["last"]
-	if last > 0.0 and float(res["t"]) < last:
-		d["strip"] = ["new best", Lino.signed(float(res["t"]) - last), Lino.GOLD]
+	var won_best := last > 0.0 and _beats(float(res["t"]), last) and float(res["t"]) != last
+	if won_best:
+		d["strip"] = ["new best", _by(float(res["t"]), last), Lino.GOLD]
 	else:
 		d["strip"] = [MEDAL_NAMES[res["medal"]] + " medal", "", Lino.GOLD]
-	d["stats"] = [["before", Lino.clock(last) if last > 0.0 else "—"], ["gold", Lino.clock(float(tg[0]), 1)], ["best lap", Lino.clock(best_t) if best_t > 0.0 else "—"]]
+	d["stats"] = [["before", _val(last) if last > 0.0 else "—"], ["gold", _val(float(tg[0]), true)], ["best lap", _val(best_t) if best_t > 0.0 else "—"]]
 	var got := mini(Ladder.medals(cfg, map), Ladder.MEDALS)
 	d["row"] = {"n": Ladder.MEDALS, "u": float(got), "col": Lino.GOLD, "cap": "%d of %d medals" % [got, Ladder.MEDALS]}
 	var note := PauseNote.new()
@@ -301,19 +421,21 @@ func _write_up() -> void:
 	ui.add_child(note)
 	var mo: Array = []
 	if medal_up and int(res["medal"]) > 0:  # (the medal first, as its own moment: moments.gd)
-		mo.append({"kind": "medal", "medal": int(res["medal"]), "time": Lino.clock(res["t"]), "count": got,
-			"gap": Lino.signed(float(res["t"]) - last) if last > 0.0 and float(res["t"]) < last else "", "tag": "time attack, " + where.to_lower()})
+		mo.append({"kind": "medal", "medal": int(res["medal"]), "time": _val(res["t"]), "count": got,
+			"gap": _by(float(res["t"]), last) if won_best else "", "tag": ("drift trial, " if POINTS else "time attack, ") + where.to_lower()})
 	note.setup(self, false, "race", {"page": d, "go": true, "moments": mo})
 	pause_btn.visible = false
 
 
 ## The pause's three numbers: the lap's clock, how much of it is done, and the next medal's time.
 func pause_stats() -> Array:
-	if not lap_on:
-		return []
-	var tg := _targets("run")
+	var tg := _goals()
 	var nxt := mini(my_medal + 1, 3)
-	return [["lap", Lino.clock(run_t + cones_hit * CONE_SECS)], ["done", "%d%%" % roundi(_lap_frac() * 100.0)], [MEDAL_NAMES[nxt], Lino.clock(float(tg[3 - nxt]), 1)]]
+	if not lap_on:  # (before the line, or a lap given up: this lap's numbers at nothing, not the free run's)
+		if get("race") != null:
+			return []
+		return [["points" if POINTS else "lap", _val(0.0)], ["done", "0%"], [MEDAL_NAMES[nxt], _val(float(tg[3 - nxt]), true)]]
+	return [["points" if POINTS else "lap", _val(_live())], ["done", "%d%%" % roundi(_lap_frac() * 100.0)], [MEDAL_NAMES[nxt], _val(float(tg[3 - nxt]), true)]]
 
 
 func _draw_ghost(n: Node2D) -> void:
@@ -341,6 +463,7 @@ func pause_start_over() -> void:
 	overlay.queue_free()
 	overlay = null
 	touches.clear()
+	late_at = -9.0
 	_reset()
 
 
@@ -409,50 +532,80 @@ func _gap_step(delta: float) -> void:
 	var j0 := int(run_t / REC)
 	var bi := -1
 	var bd := INF
-	for j in range(maxi(0, j0 - 80), mini(ghost.size(), j0 + 80)):
+	var span := 300 if POINTS else 80  # (a points lap can be far slower or faster than the best one)
+	for j in range(maxi(0, j0 - span), mini(ghost.size(), j0 + span)):
 		var d := Vector2(ghost[j].x, ghost[j].y).distance_squared_to(pos)
 		if d < bd:
 			bd = d
 			bi = j
-	if bi < 0 or bd > 260.0 * 260.0:
+	if bi < 0 or bd > 260.0 * 260.0:  # (not near the best lap's line at this time: no gap rather than an old one)
+		gap_on = false
 		return
 	var g := run_t + cones_hit * CONE_SECS - bi * REC
+	if POINTS:  # (behind: fewer points than the best lap had here)
+		if bi >= ghost_pts.size():
+			gap_on = false
+			return
+		g = ghost_pts[bi] - _live()
 	gap_shown = g if not gap_on else lerpf(gap_shown, g, 0.6)
 	gap_on = true
 
 
 ## The clock block at the top left: the time, your best, the medal you are after and its time, the lap's row of cuts;
 ## below it the gap to your best lap and the drift being driven.
+const GOLD_ONLY := true  # the lap's top block shows the gold time only, not the next medal with its disc
 func _lap_hud(n: Node2D) -> void:
 	var t0 := _top()
-	var tg := _targets("run")
+	var tg := _goals()
 	var nxt := mini(my_medal + 1, 3)
 	var goal := float(tg[3 - nxt])
-	Lino.block(n, Rect2(24, t0 + 24, 504, 148), Lino.INK, 2)
-	var ct := Lino.clock(run_t + cones_hit * CONE_SECS)
-	Lino.text(n, ct, Vector2(42, t0 + 121), Lino.fit(ct, 104, 340))
+	var lim := lap_limit > 0.0
+	Lino.block(n, Rect2(24, t0 + 24, 504, 190 if lim else 148), Lino.INK, 2)
+	var ct := _val(_live() if lap_on else 0.0)
+	var room := 340.0
+	if GOLD_ONLY:  # (the time stops short of the gold medal: the word "gold" there was over its last figures)
+		room = minf(room, 508.0 - Lino.width(_val(float(tg[0]), true), 34) - 26.0 - 15.0 - 16.0 - 42.0)
+	Lino.text(n, ct, Vector2(42, t0 + 121), Lino.fit(ct, 104, room))
 	if best_t > 0.0:
 		Lino.cap(n, "best", Vector2(508, t0 + 54), 22, Lino.PALE, 1)
-		Lino.text(n, Lino.clock(best_t), Vector2(508, t0 + 86), 30, Lino.PAPER, 1)
-		Lino.medal(n, nxt, Vector2(508 - Lino.width(Lino.clock(goal, 1), 34) - 24, t0 + 109), 15, Lino.INK)
+		Lino.text(n, _val(best_t), Vector2(508, t0 + 86), 30, Lino.PAPER, 1)
+	if GOLD_ONLY:  # (only the gold time, no medal: Raseel, round 2)
+		goal = float(tg[0])
+		var mc := Vector2(508 - Lino.width(_val(goal, true), 34) - 26, t0 + 106)
+		for sd in [-1.0, 1.0]:  # (a gold medal on its red ribbon, as on the start card, instead of the word)
+			n.draw_colored_polygon(PackedVector2Array([mc + Vector2(sd * 3.0, -8.0), mc + Vector2(sd * 13.0, -30.0), mc + Vector2(sd * 4.0, -30.0), mc + Vector2(sd * -5.0, -8.0)]), Lino.RED)
+		Lino.medal(n, 3, mc, 15, Lino.INK)
+	elif best_t > 0.0:
+		Lino.medal(n, nxt, Vector2(508 - Lino.width(_val(goal, true), 34) - 24, t0 + 109), 15, Lino.INK)
 	else:
 		Lino.medal(n, nxt, Vector2(486, t0 + 62), 21, Lino.INK)
-	Lino.text(n, Lino.clock(goal, 1), Vector2(508, t0 + 121), 34, Lino.GOLD, 1)
+	Lino.text(n, _val(goal, true), Vector2(508, t0 + 121), 34, Lino.GOLD, 1)
 	Lino.cuts(n, 42, t0 + 138, 468, 18, 16, _lap_frac() * 16.0)
+	var row := t0 + 184.0
+	if lim:  # the time left for the lap, red in its last 15 s
+		var left := maxf(0.0, lap_limit - run_t) if lap_on else (0.0 if late_at > 0.0 else lap_limit)
+		var hot := left < 15.0
+		Lino.cap(n, "time left", Vector2(42, t0 + 198), 24, Lino.SOFT_RED if hot else Lino.PALE)
+		Lino.text(n, Lino.clock(left, 1), Vector2(508, t0 + 200), 34, Lino.SOFT_RED if hot else Lino.PAPER, 1)
+		row += 42.0
+	if clock - late_at < 1.6:
+		_warn(n, "out of time", smoothstep(0.0, 0.15, clock - late_at) * (1.0 - smoothstep(1.3, 1.6, clock - late_at)))
 	var x := 24.0
 	if gap_on and lap_on:
-		var gs := Lino.signed(gap_shown)
-		var w := Lino.width(gs, 50) + 36
+		var gs := ("%s points" % Lino.thousands(roundi(absf(gap_shown)))) if POINTS else "%.2f s" % absf(gap_shown)  # (the size of the gap; the word over it says which side)
 		var ahead := gap_shown < 0.0
-		Lino.block(n, Rect2(x, t0 + 184, w, 68), Lino.PAPER if ahead else Lino.RED, 3, {"line": Lino.INK, "n": 2} if ahead else {"n": 2})
-		Lino.text(n, gs, Vector2(x + w / 2, t0 + 235), 50, Lino.INK if ahead else Lino.PAPER, 0)
+		var word := "ahead of your best" if ahead else "behind your best"
+		var w := maxf(Lino.width(gs, 46), Lino.width(word, 27, true)) + 40
+		Lino.block(n, Rect2(x, row, w, 104), Lino.PAPER if ahead else Lino.RED, 3, {"line": Lino.INK, "n": 2} if ahead else {"n": 2})
+		Lino.cap(n, word, Vector2(x + 20, row + 36), 27, Lino.INK if ahead else Lino.PAPER)
+		Lino.text(n, gs, Vector2(x + 20, row + 88), 46, Lino.INK if ahead else Lino.PAPER)
 		x += w + 12
 	if chain_on and chain_pts >= 1.0 and lap_on:
 		var pt := "+" + Lino.thousands(int(chain_pts))
 		var w2 := Lino.width(pt, 50) + 102
-		Lino.block(n, Rect2(x, t0 + 184, w2, 68), Lino.INK, 6, {"n": 3})
-		Lino.text(n, pt, Vector2(x + 18, t0 + 235), 50)
-		Lino.text(n, "×%d" % mult, Vector2(x + w2 - 16, t0 + 233), 36, Lino.PALE, 1)
+		Lino.block(n, Rect2(x, row, w2, 68), Lino.INK, 6, {"n": 3})
+		Lino.text(n, pt, Vector2(x + 18, row + 51), 50)
+		Lino.text(n, "×%d" % mult, Vector2(x + w2 - 16, row + 49), 36, Lino.PALE, 1)
 
 
 ## The card before the first lap: the three medal times for this car, the one you have, your best, and while the duel is
@@ -467,19 +620,23 @@ func _start_card(n: Node2D) -> void:
 	var y := vb - 336.0 - h
 	var x0 := view.x / 2 - 328
 	Lino.block(n, Rect2(x0, y, 656, h), Lino.INK, 7)
-	Lino.cap(n, "one lap" if _laps() == 1 else "%d laps" % _laps(), Vector2(x0 + 24, y + 40), 24, Lino.PALE)
+	var laps_s := "one lap" if _laps() == 1 else "%d laps" % _laps()
+	var lim0 := DriftPoints.limit(float(_targets("run")[0]), _map_key()) if POINTS else 0.0
+	Lino.cap(n, laps_s + ((" in %s, drift points" % Lino.clock(lim0, 0)) if lim0 > 0.0 else (", drift points" if POINTS else "")), Vector2(x0 + 24, y + 40), 24, Lino.PALE)
 	if best_t > 0.0:
-		Lino.text(n, Lino.clock(best_t), Vector2(x0 + 632, y + 44), 34, Lino.PAPER, 1)
-		Lino.cap(n, "your best", Vector2(x0 + 620 - Lino.width(Lino.clock(best_t), 34), y + 40), 24, Lino.PALE, 1)
-	var tg := _targets("run")
+		Lino.text(n, _val(best_t), Vector2(x0 + 632, y + 44), 34, Lino.PAPER, 1)
+		Lino.cap(n, "your best", Vector2(x0 + 620 - Lino.width(_val(best_t), 34), y + 40), 24, Lino.PALE, 1)
+	var tg := _goals()
 	var xs := [x0 + 76, x0 + 214, x0 + 360]
+	if not duel_shut:  # (no duel box on the right: the three medals across the whole card)
+		xs = [x0 + 150, x0 + 328, x0 + 506]
 	for k in 3:
 		var m := k + 1  # bronze, silver, gold
 		var r := 40.0 if m == 3 else 30.0
 		var c := Vector2(xs[k], y + 152)
 		Lino.ribbon(n, c, r)
 		Lino.medal(n, m, c, r, Lino.INK)
-		var t := Lino.clock(float(tg[3 - m]), 1)
+		var t := _val(float(tg[3 - m]), true)
 		Lino.text(n, t, Vector2(c.x, y + 238), 48.0 if m == 3 else 34.0, Lino.GOLD if m == 3 else Lino.PAPER, 0)
 		if my_medal == m:
 			Lino.block(n, Rect2(c.x - 40, y + 252, 80, 32), Lino.GOLD, 11, {"n": 0})
@@ -510,7 +667,8 @@ func _warn(n: Node2D, t: String, a: float, sub := "") -> void:
 	Lino.block(n, Rect2(view.x / 2 - w / 2, y, w, 104), Color(Lino.RED, a), 5)
 	Lino.text(n, t, Vector2(view.x / 2, y + 73), 60, Color(Lino.PAPER, a), 0)
 	if sub != "":
-		Lino.block(n, Rect2(view.x / 2 - 80, y + 112, 160, 66), Color(Lino.INK, a), 4, {"n": 2})
+		var sw := maxf(160.0, Lino.width(sub, 46) + 40.0)  # (points are wider than "+2 s")
+		Lino.block(n, Rect2(view.x / 2 - sw / 2, y + 112, sw, 66), Color(Lino.INK, a), 4, {"n": 2})
 		Lino.text(n, sub, Vector2(view.x / 2, y + 160), 46, Color(Lino.PAPER, a), 0)
 
 
@@ -524,7 +682,7 @@ func _draw_result(n: Node2D, h: float) -> void:
 		var lb: float = res["last"]
 		var t: float = res["t"]
 		var m := int(res["medal"])
-		var best_ := lb > 0.0 and t < lb
+		var best_ := lb > 0.0 and _beats(t, lb) and t != lb
 		var gold := best_ or (m > 0 and bool(res.get("up", false)))
 		if gold or m == 3:
 			Lino.chips(n, int(t * 7.0) + m, Vector2(view.x / 2, h + 110), 380, 250, 34, Lino.out3(age / 0.5) * 1.05, a)
@@ -532,7 +690,7 @@ func _draw_result(n: Node2D, h: float) -> void:
 		n.draw_set_transform(Vector2(view.x / 2, h + 103) * (1.0 - k), 0.0, Vector2(k, k))
 		var x0 := view.x / 2 - 308
 		Lino.block(n, Rect2(x0, h, 616, 206), Color(Lino.GOLD if gold else Lino.INK, a), 5)
-		var ts := Lino.clock(t)
+		var ts := _val(t)
 		if m > 0:
 			Lino.text(n, ts, Vector2(x0 + 30, h + 152), 134, Color(Lino.INK if gold else Lino.PAPER, a))
 			n.draw_set_transform(Vector2(view.x / 2, h + 103) * (1.0 - k) + Vector2(x0 + 560, h - 8) * k, 0.0, Vector2(k, k) * Lino.pop(age - 0.25, 0.2, 0.6))
@@ -543,16 +701,20 @@ func _draw_result(n: Node2D, h: float) -> void:
 		var bits: Array = []
 		if best_:
 			bits.append(["new best", Lino.GOLD])
-		if lb > 0.0:
-			bits.append([Lino.signed(t - lb), Lino.PAPER if t < lb else Lino.INK])
+		if lb > 0.0 and t != lb:  # (a tie says nothing rather than "0 less")
+			bits.append([_by(t, lb), Lino.PAPER if _beats(t, lb) else Lino.INK])
 		if String(res.get("near", "")) != "":
 			bits.append([res["near"], Lino.INK])
 		var x := x0
+		var y := h + 222.0
 		for b in bits:
 			var w := Lino.width(b[0], 44) + 44
+			if x > x0 and x + w > x0 + 616.0:  # (no room left on the card's width: on a row under it, not off the screen)
+				x = x0
+				y += 82.0
 			var col: Color = b[1]
-			Lino.block(n, Rect2(x, h + 222, w, 70), Color(col, a), 3, {"n": 2, "line": Color(Lino.INK, a)} if col == Lino.PAPER else {"n": 2})
-			Lino.text(n, b[0], Vector2(x + w / 2, h + 272), 44, Color(Lino.PAPER if col == Lino.INK else Lino.INK, a), 0)
+			Lino.block(n, Rect2(x, y, w, 70), Color(col, a), 3, {"n": 2, "line": Color(Lino.INK, a)} if col == Lino.PAPER else {"n": 2})
+			Lino.text(n, b[0], Vector2(x + w / 2, y + 50), 44, Color(Lino.PAPER if col == Lino.INK else Lino.INK, a), 0)
 			x += w + 12
 	_draw_paper(n)
 

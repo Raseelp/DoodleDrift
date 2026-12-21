@@ -42,7 +42,9 @@ func setup(start_page: Node) -> void:
 	# that's one at a time behind the loading page (all at once it was a blank screen for seconds, much longer
 	# right after an install, with no shaders built yet; as the home screen sat still, a stall each); after
 	# that they're only made again
-	if not started:
+	if Front.ON:  # (the new pages never open the 3D close look, a tap shows the car page: nothing to make ready, and
+		pass  # making it ready held the phone's opening to 5 frames a second)
+	elif not started:
 		showroom.warm_now([current()])
 		showroom.prepare(parked)
 		boot_total = maxi(1, parked.size())
@@ -360,7 +362,7 @@ func update(delta: float) -> void:
 	# sitting at home: the parked cars are made ready for a close look, one at a time
 	var was_idle := idle
 	idle = idle + delta if sp.mode == "home" else 0.0
-	if idle > 1.2 and was_idle <= 1.2:  # (once each time it settles: every frame it read the save each time)
+	if idle > 1.2 and was_idle <= 1.2 and not Front.ON:  # (once each time it settles: every frame it read the save each time)
 		showroom.prepare(parked + [driven()])  # (any car parked since, after a swap)
 	showroom.warm_step()
 	if booting and showroom.warm.is_empty() and showroom.warming == "":

@@ -2,6 +2,16 @@
 
 In the order to work through them. Updated 2026-12-20. The plan behind the modes is docs/modes-plan.md; what happens after a win is docs/after-a-win-plan.md.
 
+## Queue from Raseel (2026-12-21, in this order; ticked when built)
+
+- [x] **Checkpoint rush picture:** its own map picture on the arcade page (from the real rush road, with a station; towers and a bridge if one comes up), small pumps beside the stations by the road. The arcade pictures swipe like the maps, with the open road's kit beside them.
+- [x] **Loading after "drive":** fills with the real drawing to 90%, creeps slowly while it waits, the rest fast once ready, never 100% early; a percentage under the three dots (map_load.gd).
+- [x] **Elimination bugs** (check each first, tell Raseel what it was): the "out" moment came too early and played twice; your own car is hard to see in the top row when you are last (on red); a cross over your car in 4th of 5. (Done: a rival now counts as over the line only when it really is, race.gd `_round_for`; you sit on a paper box when last. The cross: no code draws one on your car outside "out"; needs a screenshot.)
+- [x] **E4, the "rival is out" card:** the same animation at 0.46 scale, at the bottom of the screen (about 294 x 198 near 213, 1342), above the touch controls, inside the safe area; the page shake about 0.6 of today's.
+- [x] **Showroom lamp L4:** three stage lamps on a rail (front.gd `_stage_lamps`).
+- [x] **Time gaps in words:** no bare + or -; "behind 2nd" / "ahead of 2nd" with "1.4 s" in its own block in the race; the pause, the race end, time attack while driving ("behind your best" / "ahead of your best"), its result ("0.42 s faster").
+- [x] **G1 side arrows and the arcade descriptions** with their two still drawings (front.gd `SIDE_ARROWS`, `_desc_pic`).
+
 ## Now
 
 1. **Play the latest build on the phone:** "forget my wins" in the settings, then time attack, duel, elimination and the next map. Listen to the burnout beside the duel.
@@ -22,6 +32,8 @@ In the order to work through them. Updated 2026-12-20. The plan behind the modes
 7. A daily road and a weekly challenge.
 8. Something to do after the last map.
 9. Racing other players' ghosts (needs online).
+9a. **Fire hydrants** (Raseel, 2026-12-21; plan first). A new roadside thing on every map, each map with its own subtle version that still reads as a fire hydrant (for example snow on it in the winter village). Hit one and it breaks off and water shoots up, like in GTA games: the water moves in a realistic way but is drawn in the hand-drawn look. When the car drives over the jet, the jet disappears for about a second, as if the water is going under the car. The water then spreads into a puddle on the ground, very realistically, and stays until the end of the run. A car that drifts through the puddle has no grip for about 3 seconds, then the grip comes back smoothly and realistically. A crash that happens before the car reaches the puddle is not affected by it.
+9b. **Breaking car on a game-over crash** (Raseel, 2026-12-21; plan first). Only the crash that ends the run, not bumps or knocks between cars. The car comes apart realistically, more the harder the hit: the bumper bends up, the doors burst open from the pressure, and parts break off and fly. Shown in slow motion. (Keep apart from the old spinning crash physics, which never come back: this is the car breaking, not the car spinning away.)
 
 ## Before release
 

@@ -70,6 +70,7 @@ var layer: Node2D
 var rng := RandomNumberGenerator.new()
 var chapters: Array = [[-INF, "downtown"]]  # [start len, district], in order (see setup)
 var pages_left := 0
+var one_a_frame := false  # its pictures painted one a frame even at the start (live_home.gd)
 var planned := false  # the districts come from outside (rush_road.gd), not with the pages
 var pieces: Array = []  # {node, end_len}
 var sides: Array = []  # side roads already laid: {pts (centre line), w, len}; the road keeps clear of them
@@ -614,7 +615,7 @@ func _paint_next() -> void:
 		vp.add_child(dn)
 		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 		dbg["paints"] += 1
-		if not at_start:
+		if not at_start or one_a_frame:
 			return
 
 

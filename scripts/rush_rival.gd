@@ -21,6 +21,8 @@ const SPUR := 0.3  # how much harder one drives that has dropped back
 const POLICE := "shelby"  # (kept for the pursuit: never one to race against)
 const BETTER := {"SPEED": 1.12, "ACCEL": 1.25, "STRONG_PULL": 1.1, "FLOW_TURN": 1.12}  # what its car has over yours, so that it can make up ground
 const SOON := 1700.0  # px before the pumps they are put there, long before they can be seen
+const PARK_X := -125.0  # a duel you won: the other car pulls in behind you at the pumps (px along the road from yours) and stays
+const PARK_FROM := 420.0  # px before that spot it turns off the road
 
 
 ## One of them.
@@ -29,6 +31,13 @@ class One extends RefCounted:
 	var hands: Hands
 	var dry: Dictionary  # its numbers on a dry road
 	var lost := 0.0
+	var park := 0  # a duel you won: 1 on its way to the spot at the station behind yours, 2 turning in, 3 standing there
+	var park_t := 0.0
+	var park_secs := 1.8
+	var park_len := 0.0  # px it has to go from where it turned in
+	var park_v := 0.0
+	var park_side := 0.0
+	var park_body := 0.0
 
 
 var g: Node  # rush.gd
@@ -50,6 +59,9 @@ var ids: Array = []  # who comes next: their pictures and engines are loaded beh
 var asked: Array = []
 var held: Array = []
 var field: Array = []  # (who is in it now)
+var parked: Array[One] = []  # parked at a station behind you: kept, standing, until far behind
+var end_st := {}  # the station a duel ended at
+var against := ""  # who the one on now is against (field is already the next one's by the time it ends)
 
 
 func setup(game: Node) -> void:
@@ -122,7 +134,10 @@ func at_station(_st: Dictionary) -> void:
 	if kind == "":
 		return
 	while not cars.is_empty():
-		_off(cars[0])
+		if cars[0].park >= 2:  # (it has turned in or stands at this station: it stays there; one still on its way is taken off)
+			parked.append(cars.pop_front())
+		else:
+			_off(cars[0])
 	if asked_for != g.passed:  # (the station was laid too late to put them there before)
 		_call(g.passed)
 	while not to_come.is_empty():
@@ -130,6 +145,7 @@ func at_station(_st: Dictionary) -> void:
 	cars = waiting
 	waiting = []
 	ran = not cars.is_empty()
+	against = cars[0].car.title if ran else ""
 	ahead_gone = 0
 	gone = false
 	over = 0.0
@@ -190,11 +206,24 @@ func result(_st: Dictionary) -> Dictionary:
 	gone = true
 	var at := place()
 	var more := (WIN if at == 1 else 0.0) if kind == "duel" else (float(PRIZES[at - 1]) if at <= PRIZES.size() else 0.0)
-	return {"kind": kind, "place": at, "of": field.size() + 1, "won": at == 1, "more": more}
+	var first := ""  # who got there first, when it wasn't you
+	var my: float = g._progress_len()
+	var best := -INF
+	for one in cars:
+		if one.hands.at_length() > my and one.hands.at_length() > best:
+			best = one.hands.at_length()
+			first = one.car.title
+		if kind == "duel" and at == 1:  # (beaten: it follows you in and parks behind you, not off past you)
+			one.park = 1
+	end_st = _st
+	return {"kind": kind, "place": at, "of": field.size() + 1, "won": at == 1, "more": more, "first": first if first != "" or at == 1 else against,
+		"against": against}  # (first: it may have been taken off far ahead already, ahead_gone; a duel's is the one it was against)
 
 
 func step(delta: float) -> void:
 	_fetch()
+	for one in parked.duplicate():
+		_park(one, delta)
 	var next: Dictionary = g.stops.ahead()
 	if g.state == "play" and not next.is_empty() and float(next["at"]) - g._progress_len() < SOON:
 		if asked_for != g.passed + 1 and event_at(g.passed + 1) != "":
@@ -234,6 +263,8 @@ func step(delta: float) -> void:
 
 func _drive(one: One, nth: int, seen: Array, my: float, delta: float) -> void:
 	var h := one.hands
+	if one.park > 0 and _park(one, delta):
+		return
 	var others: Array = []
 	for q in seen.size():
 		if q != nth + 1:
@@ -257,6 +288,69 @@ func _drive(one: One, nth: int, seen: Array, my: float, delta: float) -> void:
 		if not gone and lead > 0.0:
 			ahead_gone += 1
 		_off(one)
+
+
+## A beaten duel's car: driven on as before until it reaches the station, then it turns in behind yours, stops and stands
+## there (with its engine running) until it is far behind. True while it is not driving itself.
+func _park(one: One, delta: float) -> bool:
+	var st := end_st
+	if st.is_empty():
+		one.park = 0
+		return false
+	var h := one.hands
+	var way: Vector2 = st["way"]
+	var back: Vector2 = st["back"]
+	var c: Vector2 = st["c"]
+	var spot: Vector2 = c + way * PARK_X + back * (float(st["half"]) + g.stops.Sites.BACK - 27.0)
+	if one.park == 1:
+		var s: float = (h.pos - spot).dot(way)
+		if s < -PARK_FROM:
+			if s < -2600.0 and not _in_view(h.pos):  # (far behind: it would come long after you left)
+				one.park = 0
+			return false
+		one.park = 2
+		one.park_t = 0.0
+		one.park_len = maxf(60.0, -s)
+		one.park_v = maxf(h.speed, 120.0)
+		one.park_secs = clampf(1.45 * one.park_len / one.park_v, 1.4, 2.4)
+		one.park_side = (h.pos - c).dot(back)
+		one.park_body = wrapf(h.heading - h.vdir, -PI, PI)
+		one.car.modulate.a = 1.0
+	if one.park == 2:  # (as your car pulls up at the pumps: rush_stop.gd)
+		one.park_t += delta
+		var u := minf(1.0, one.park_t / one.park_secs)
+		var L := one.park_len
+		var s2 := L * (3.0 * u * u - 2.0 * u * u * u) + one.park_v * one.park_secs * (u - 2.0 * u * u + u * u * u)
+		var was := h.pos
+		h.pos = c + way * (PARK_X - L + s2) + back * lerpf(one.park_side, float(st["half"]) + g.stops.Sites.BACK - 27.0, smoothstep(0.0, maxf(1.0, L - 120.0), s2))
+		var moved := h.pos - was
+		h.speed = moved.length() / maxf(delta, 0.001)
+		if moved.length() > 0.2:
+			h.vdir = lerp_angle(h.vdir, moved.angle(), 1.0 - exp(-delta * 14.0))
+		if u > 0.8:
+			h.vdir = lerp_angle(h.vdir, way.angle(), 1.0 - exp(-delta * 10.0))
+		one.park_body *= exp(-delta * 5.0)
+		if u >= 1.0:
+			one.park = 3
+	if one.park == 3:
+		h.speed = 0.0
+		h.vdir = lerp_angle(h.vdir, way.angle(), 1.0 - exp(-delta * 8.0))
+		one.park_body *= exp(-delta * 8.0)
+	h.heading = h.vdir + one.park_body
+	h.slip = absf(one.park_body)
+	h.shove = Vector2.ZERO
+	one.car.coast(delta)
+	one.car.drift_on(delta)
+	if g.state == "play" and not _in_view(h.pos) and (g._progress_len() - h.at_length() > 1300.0 or h.pos.distance_to(g.pos) > 1600.0):
+		if parked.has(one):
+			parked.erase(one)
+			one.car.leave()
+			for n: Node in [one.car.low, one.car.high, one.car]:
+				n.queue_free()
+			g.page_bits.append({"node": one.car.ground, "len": g._progress_len() + 600.0})
+		else:
+			_off(one)
+	return true
 
 
 func _in_view(p: Vector2) -> bool:

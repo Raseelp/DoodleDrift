@@ -512,7 +512,7 @@ func _process(delta: float) -> void:
 		for k in cell_nodes:
 			(cell_nodes[k] as Node2D).queue_redraw()
 	if state != "ready" or ready_t > 0.0:
-		land.show_at(cam.get_screen_center_position())
+		land.show_at(cam.get_screen_center_position() if cam.is_current() else pos)  # (built ahead, hidden: its camera is not the screen's yet, main.gd prepare)
 	stand_mat.set_shader_parameter("open", open)
 	stand_mat.set_shader_parameter("car_at", pos)
 	for o: Dictionary in astray:  # (only what has been knocked moves: not the thousands standing)

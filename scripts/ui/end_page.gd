@@ -143,7 +143,7 @@ static func draw(n: CanvasItem, view: Vector2, d: Dictionary, tt: float, held: f
 		taps.append([again, "again"])
 		Lino.button(n, Rect2(M + 306.0, by + off, W - 2.0 * M - 306.0, btn_h), nxt, {"c": Lino.RED, "fill": held, "fc": Lino.DEEP_RED, "s": 64})
 	if d.get("continue", false):
-		var cr := Rect2(W - M - 220.0, frame.position.y + 20.0, 200.0, 72.0)
+		var cr := Rect2(W - M - 330.0, frame.position.y + 20.0, 200.0, 72.0)  # (left of the settings gear: pause_note.gd)
 		Lino.button(n, cr, "continue", {"c": Lino.PAPER, "s": 65})
 		taps.append([cr, "continue"])
 	return frame

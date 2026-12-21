@@ -33,16 +33,16 @@ const MAPS := [
 		"story": ["This road never ends, and I tried to draw all of it.", "There was no time left to colour it."], "kit": preload("res://art/menu/kit_open_road.png")},
 ]
 const MODES := {
-	"city": {"name": "Time attack", "lines": ["Once round the whole city,", "against the clock and your ghost."]},
+	"city": {"name": "Drift trial", "lines": ["Once round the whole city,", "drifting for points against your ghost."]},
 	"city_duel": {"name": "Duel", "lines": ["Two laps against the Doro.", "The first over the line wins."], "wins": "pickup"},
 	"city_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
-	"mall": {"name": "Time attack", "lines": ["Once round the whole parking lot,", "with other cars driving about."]},
+	"mall": {"name": "Drift trial", "lines": ["Once round the whole parking lot,", "with other cars driving about."]},
 	"mall_duel": {"name": "Duel", "lines": ["Two laps against the Kaze S2.", "The first over the line wins."], "wins": "s14"},
 	"mall_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
-	"airport": {"name": "Time attack", "lines": ["Once round the whole airport,", "while the planes come in to land."]},
+	"airport": {"name": "Drift trial", "lines": ["Once round the whole airport,", "while the planes come in to land."]},
 	"airport_duel": {"name": "Duel", "lines": ["Two laps against the Inazuma.", "The first over the line wins."], "wins": "evo"},
 	"airport_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
-	"winter": {"name": "Time attack", "lines": ["Once round the whole village.", "The snow and the ice are slippery."]},
+	"winter": {"name": "Drift trial", "lines": ["Once round the whole village.", "The snow and the ice are slippery."]},
 	"winter_duel": {"name": "Duel", "lines": ["Two laps against the Tsuki.", "The first over the line wins."], "wins": "r34"},
 	"winter_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
 	"endless": {"name": "Free run", "lines": ["Drift as far as you can.", "The road never ends."]},
@@ -749,11 +749,14 @@ func _best_of(id: String) -> String:
 		"city", "mall", "airport", "winter":
 			var kept: String = Ladder.KEPT[id]
 			var won := int(cfg.get_value(kept, "medal_run", 0))
-			var best := float(cfg.get_value(kept, "run_%s" % String(cfg.get_value("dev", "car", "datsun")), 0.0))
+			var pts: bool = preload("res://scripts/drift_points.gd").ON  # (the drift trial keeps its best points apart: timed_map.gd)
+			var best := float(cfg.get_value(kept, ("pts_run_%s" if pts else "run_%s") % String(cfg.get_value("dev", "car", "datsun")), 0.0))
 			var said := PackedStringArray()
 			if won > 0:
 				said.append(["", "bronze", "silver", "gold"][won])
-			if best > 0.0:
+			if best > 0.0 and pts:
+				said.append("best %s points in this car" % Lino.thousands(roundi(best)))
+			elif best > 0.0:
 				said.append("best %d:%05.2f in this car" % [int(best / 60.0), fmod(best, 60.0)])
 			return ", ".join(said)
 		"city_knockout", "airport_knockout", "mall_knockout", "winter_knockout":

@@ -19,6 +19,7 @@ const Street = preload("res://scripts/street.gd")
 const Spectators = preload("res://scripts/spectators.gd")
 const Depth = preload("res://scripts/depth.gd")
 const Towers = preload("res://scripts/towers.gd")
+const FpsMeter = preload("res://scripts/ui/fps_meter.gd")
 const Wonders = preload("res://scripts/wonders.gd")
 const Mountains = preload("res://scripts/mountains.gd")
 const TyreFx = preload("res://scripts/tyre_fx.gd")
@@ -287,6 +288,9 @@ var spin := 0.0
 var crash_t := 0.0
 var prev_best := 0  # best score before this run
 var hud_best := -1
+var best_flip := -1.0  # clock when the total went past your best (RaceFx: chips and "new best")
+var fx_zoom := 1.0  # a moment pushing the camera in (RaceFx.thrown)
+var fx_shake := Vector2.ZERO
 var hud_style := "free"  # "lap": the maps against the clock draw their own top (timed_map._lap_hud)  # the best total, read once when the screen is first drawn (redesign: the bar to your best)
 var car_tex: Texture2D
 var car_px := 192
@@ -1920,6 +1924,8 @@ func apply_dev(key: String, value: Variant) -> void:
 			slick.density = fx.density
 		"music":
 			_radio()
+		"fps":
+			FpsMeter.on = bool(value)  # (the meter itself is main.gd's, over every page)
 
 
 ## What both handling models share: staying on the line, speed, moving, page edges and the ways out.
@@ -2747,7 +2753,7 @@ func _score(delta: float) -> void:
 		var angle := lerpf(0.4, 1.0, steep) * (1.0 - smoothstep(85.0, 100.0, deg))  # a shallow slide still pays 40%, most from 65; past 90 is a spin
 		var pace := clampf(speed / DRIFT_FLOOR, 0.2, 1.0)  # full pay at drift speed (a drift scrubs the car down to DRIFT_FLOOR); less only when crawling
 		var edge := absf(widths[progress_i] * 0.5 - pos.distance_to(road[progress_i]))
-		var close := 1.6 if edge < 26.0 else 1.0  # drifting along the edge of the line pays more
+		var close := 1.6 if edge < 26.0 and hud_style != "lap" else 1.0  # drifting along the edge of the line pays more (not on the laps: they don't follow road[] there, timed_map._track)
 		var got := 120.0 * angle * pace * close * inks.score_mul(lens[progress_i], pos) * delta  # before the combo
 		side_pts += got
 		chain_pts += got
@@ -2923,10 +2929,10 @@ func _follow(delta: float) -> void:
 	var u := smoothstep(0.0, 1.0, tilt_t)
 	var z := _drive_zoom()
 	_look_ahead(delta, z)
-	z = exp(lerpf(log(home_z), log(z), u))
+	z = exp(lerpf(log(home_z), log(z), u)) * fx_zoom
 	_ease_eye(delta)
 	_aim(home_at.lerp(eye + lead, u), z, lerpf(page_lean, 1.0, u), 0.0, lerpf(PIT_PITCH, PITCH, u), lerpf(PIT_LENS, LENS, u))
-	cam.offset = Vector2(0.25, 1.0) * 6.0 * _jolt() * sin((clock - jolt_t) * 34.0)  # (one soft bob: thrown about at random it looked like stutter)
+	cam.offset = Vector2(0.25, 1.0) * 6.0 * _jolt() * sin((clock - jolt_t) * 34.0) + fx_shake / maxf(z, 0.01)  # (one soft bob: thrown about at random it looked like stutter)
 
 
 ## What the camera follows: the car as it travels, but where the car is pushed aside all at once (out of a wall, off another
@@ -3262,6 +3268,12 @@ func _draw_hud(n: Node2D) -> void:
 	# the total, top left: its row of cuts runs towards your best; past it the block turns gold
 	var past := hud_best > 0 and total >= hud_best
 	var tr := Rect2(24, t0 + 24, 204, 122 if hud_best > 0 else 84)
+	if past and best_flip < 0.0 and RaceFx.ON and state == "play":
+		best_flip = clock
+		total_t = clock
+		Sfx.ui("ui/best", -6.0)
+	if best_flip >= 0.0:
+		RaceFx.best_chips(n, clock - best_flip, tr)
 	var k := Lino.pop(clock - total_t, 0.22, 0.12)
 	n.draw_set_transform(tr.position + Vector2(0, 0) + tr.size * (1.0 - k) * 0.5, 0.0, Vector2(k, k))
 	tr.position = Vector2.ZERO
@@ -3336,6 +3348,8 @@ func _draw_hud(n: Node2D) -> void:
 		if big:
 			Lino.text(n, "×%d" % int(st.get("combo", 1)), Vector2(0, 94), 56, Color(Lino.PAPER, a), 0)
 		n.draw_set_transform(Vector2.ZERO)
+	if best_flip >= 0.0:  # (over the drift being driven: it lands where that is)
+		RaceFx.best_tag(n, clock - best_flip, t0)
 
 
 ## The lesson at the bottom: a block with a small picture and a few words (redesign; inks.LESSON_ON_SCREEN).
@@ -3481,9 +3495,15 @@ func _text(n: Node2D, font: Font, s: String, p: Vector2, size: int, col: Color) 
 ## The phone's back button: in a run it pauses (paused, hold to start again); on the start page it closes
 ## the settings if they are open, else asks before quitting. (The proper screens come with the UI phases.)
 func _back() -> void:
+	if overlay is PauseNote and is_instance_valid(overlay.settings):  # (the settings sheet over the pause or the end page: back closes it)
+		overlay.settings.queue_free()
+		return
 	match state:
 		"play":
-			_pause()
+			if overlay is PauseNote and overlay.kind != "pause":  # (a race's end page: back goes home, as on the other end pages)
+				_home()
+			else:
+				_pause()
 		"crashed", "summary":
 			_home()
 		"home":

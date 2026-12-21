@@ -1,4 +1,5 @@
 extends Node
+const FpsMeter = preload("res://scripts/ui/fps_meter.gd")
 ## Starts Doodle Drift: home is the start line of a fresh page (drift.gd with start_home), and a run goes
 ## straight on from there. "Drive again" starts a new run directly.
 
@@ -9,6 +10,12 @@ var Garage: GDScript
 
 var current: Node
 
+const EARLY := false  # the map picked on the map page is built behind it, hidden, so "drive" goes straight in (prepare)
+var pre: Node  # that map, being built (or built) while the map page is up; null: none
+var pre_event := ""
+var pre_car := ""
+var pre_hid: Array = []  # its layers kept hidden until it is driven
+
 
 func _ready() -> void:
 	if FileAccess.file_exists("user://bench.cfg"):  # dev: a benchmark run (scripts/bench.gd); only with that file
@@ -16,6 +23,13 @@ func _ready() -> void:
 		b.main = self
 		add_child(b)
 		return
+	var top := CanvasLayer.new()  # the test switches' "fps meter", over every page (ui/fps_meter.gd)
+	top.layer = 128
+	add_child(top)
+	var cf := ConfigFile.new()
+	cf.load("user://drift.cfg")
+	FpsMeter.on = bool(cf.get_value("dev", "fps", false))
+	top.add_child(FpsMeter.new())
 	# the loading page first, drawn before anything heavy starts (the page and the cars behind it)
 	var cover := CanvasLayer.new()
 	cover.layer = 120
@@ -25,6 +39,16 @@ func _ready() -> void:
 	cover.add_child(page)
 	await get_tree().process_frame
 	await get_tree().process_frame
+	# the game read a few pieces a frame (start_pieces.gd), so the page's dots keep pulsing; read all at once it was
+	# 4 s of a still screen on a phone. (Only the scripts that need each other still come in one go.)
+	var budget := Time.get_ticks_usec()
+	var keep: Array = []  # (held until the game is made: a picture let go here was freed, and read again by its script)
+	for path: String in load("res://scripts/start_pieces.gd").LIST:
+		if ResourceLoader.exists(path):
+			keep.append(load(path))
+		if Time.get_ticks_usec() - budget > 12000:
+			await get_tree().process_frame
+			budget = Time.get_ticks_usec()
 	show_home()
 
 
@@ -46,6 +70,10 @@ func start_run(home := false) -> void:
 
 ## A map driven against the clock: the city, the parking lot, the airport or the village in winter. Its retries start themselves; home comes back to the pit.
 func start_map(event: String, again := false) -> void:
+	if pre != null and pre_event == event and not again and String(pre.get("car_id")) == _saved_car():
+		_take_prepared()
+		return
+	drop_prepared()
 	var s: Node = load("res://scripts/%s.gd" % {"mall": "mall_map", "airport": "air_map", "winter": "winter_map", "rush": "rush"}.get(event.get_slice("_", 0), "city_map")).new()
 	s.event = event
 	s.home_requested.connect(show_home)
@@ -171,6 +199,7 @@ void fragment() {
 
 
 func _swap(n: Node) -> void:
+	drop_prepared()
 	get_tree().paused = false
 	if current != null:
 		current.queue_free()
@@ -185,6 +214,9 @@ class Loading extends Control:
 	var t := 0.0
 	var shown := 0.0  # the line, eased towards how far it has got
 	var going := -1.0  # fading out since
+	# the redesign's opening (front.gd ON, INTRO and SLIDES all on). Not read from front.gd: naming it here made the
+	# engine read the whole game, and its pictures, before it could show this page (4 s of the phone's icon screen)
+	const NEW_START := true
 
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_STOP
@@ -192,6 +224,12 @@ class Loading extends Control:
 		# was 0 x 0 and drew nothing)
 		size = get_viewport_rect().size
 		get_viewport().size_changed.connect(func() -> void: size = get_viewport_rect().size)
+		if NEW_START:  # (the opening's letters at once, with this start's map in pencil, while the game is made behind them)
+			var intro_s: GDScript = load("res://scripts/ui/intro.gd")
+			intro_s.boot_map = intro_s.next_map()
+			var still: Control = intro_s.new()
+			add_child(still)
+			still.setup(null, null, load("res://art/ui/home/p_%s.webp" % intro_s.MAPS[intro_s.boot_map]), size)
 
 	func _process(delta: float) -> void:
 		t += delta
@@ -204,6 +242,9 @@ class Loading extends Control:
 		if gs != null and gs.started:
 			got = gs.boot_progress(gr)
 		shown = move_toward(shown, got, delta * 1.5)
+		if NEW_START and going < 0.0 and d != null and is_instance_valid(d) and d.get("front") != null and d.front != null and d.front.intro != null:
+			get_parent().queue_free()  # (the opening is up: it shows the loading in its own letters)
+			return
 		if going < 0.0 and gs != null and gs.started and not gs.booting and shown >= 0.999 or going < 0.0 and t > 40.0:
 			going = 0.0
 		if going >= 0.0:
@@ -216,6 +257,9 @@ class Loading extends Control:
 
 	func _draw() -> void:
 		var v := get_viewport_rect().size
+		if NEW_START:
+			draw_rect(Rect2(Vector2.ZERO, v), Lino.INK)  # (the opening's first frame: no old title or pencil line)
+			return
 		draw_rect(Rect2(Vector2.ZERO, v), Color(0.97, 0.965, 0.95))
 		var font: Font = Game.title_font
 		var fs := maxi(16, int(v.x / 11.0))
@@ -233,3 +277,102 @@ class Loading extends Control:
 		if shown > 0.01:
 			draw_polyline(pts, Color(0.2, 0.2, 0.24, 0.85), 3.0, true)
 
+
+
+# ---------------------------------------------------------------- the map built ahead (EARLY)
+
+## The map page asks for the map that would be driven now: it is built hidden behind the page (silent, no touches),
+## so that "drive" shows it at once instead of its loading page. A different choice throws the last one away.
+func prepare(event: String, car: String) -> void:
+	if not EARLY or current == null or event in ["", "endless", "rush"]:  # (rush: a new road each time, as it was)
+		return
+	if pre != null and pre_event == event and pre_car == car:
+		return
+	drop_prepared()
+	if AudioServer.get_bus_index("Early") < 0:
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(AudioServer.bus_count - 1, "Early")
+		AudioServer.set_bus_mute(AudioServer.bus_count - 1, true)
+	var s: Node = load("res://scripts/%s.gd" % {"mall": "mall_map", "airport": "air_map", "winter": "winter_map"}.get(event.get_slice("_", 0), "city_map")).new()
+	s.event = event
+	s.home_requested.connect(show_home)
+	pre = s
+	pre_event = event
+	pre_car = car
+	(s as CanvasItem).visible = false
+	s.set_process_unhandled_input(false)
+	get_tree().node_added.connect(_pre_added)
+	add_child(s)
+	move_child(s, 0)  # (under the page)
+	_keep_eyes(current)  # (its camera and ears took over in its _ready: back to the page's)
+
+
+## What comes into the map being built: its layers hidden, its sounds sent to a silent bus.
+func _pre_added(n: Node) -> void:
+	if pre == null or not (n == pre or pre.is_ancestor_of(n)):
+		return
+	if n is CanvasLayer and (n as CanvasLayer).visible:
+		(n as CanvasLayer).visible = false
+		pre_hid.append(n)
+	elif n is AudioStreamPlayer or n is AudioStreamPlayer2D:
+		n.set_meta("early_bus", n.get("bus"))
+		n.set("bus", "Early")
+	if n != pre and n.has_method("_unhandled_input"):
+		n.set_process_unhandled_input(false)
+
+
+func _keep_eyes(of: Node) -> void:
+	if of == null or not is_instance_valid(of):
+		return
+	var c: Variant = of.get("cam")
+	if c is Camera2D and (c as Camera2D).is_inside_tree():
+		(c as Camera2D).make_current()
+	var e: Variant = of.get("ears")
+	if e is AudioListener2D and (e as AudioListener2D).is_inside_tree():
+		(e as AudioListener2D).make_current()
+
+
+## Drive: the map built ahead is shown, heard and touched, and the page goes.
+func _take_prepared() -> void:
+	var s := pre
+	pre = null
+	if get_tree().node_added.is_connected(_pre_added):
+		get_tree().node_added.disconnect(_pre_added)
+	for l: Variant in pre_hid:
+		if is_instance_valid(l):
+			(l as CanvasLayer).visible = true
+	pre_hid.clear()
+	_wake(s)
+	(s as CanvasItem).visible = true
+	get_tree().paused = false
+	if current != null:
+		current.queue_free()
+	current = s
+	_keep_eyes(s)
+
+
+func _wake(n: Node) -> void:
+	if n.has_meta("early_bus"):
+		n.set("bus", n.get_meta("early_bus"))
+		n.remove_meta("early_bus")
+	if n.has_method("_unhandled_input"):
+		n.set_process_unhandled_input(true)
+	for c in n.get_children():
+		_wake(c)
+
+
+func drop_prepared() -> void:
+	if get_tree().node_added.is_connected(_pre_added):
+		get_tree().node_added.disconnect(_pre_added)
+	pre_hid.clear()
+	if pre != null and is_instance_valid(pre):
+		pre.queue_free()
+		_keep_eyes(current)
+	pre = null
+	pre_event = ""
+
+
+func _saved_car() -> String:
+	var cfg := ConfigFile.new()
+	cfg.load("user://drift.cfg")
+	return String(cfg.get_value("dev", "car", (load("res://scripts/vehicles.gd") as GDScript).get("STARTER")))  # (as the map itself reads it: city_map.gd _ready)

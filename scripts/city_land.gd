@@ -72,6 +72,7 @@ var way := PackedVector2Array()  # the lap, a point every 14 px
 var bends: Array = []  # [where on the lap it begins, its middle, which way: 1 right, -1 left (its inner side: _hand)]
 var blocks: Array = []  # the ground between the roads, an outline each
 var todo: Array = []
+var budget := 26000  # microseconds of building a frame (live_home.gd: little, so what is shown over it stays smooth)
 var all := 1
 var edges: Array = []  # [node, its box]: the strokes along the streets
 var out_lap := PackedVector2Array()  # the lap's road lies inside this,
@@ -281,9 +282,9 @@ func got() -> float:
 ## Some of it, for most of two frames (only the loading line is to be seen); true while there is more.
 func build() -> bool:
 	var t0 := Time.get_ticks_usec()
-	while Time.get_ticks_usec() - t0 < 26000:
+	while Time.get_ticks_usec() - t0 < budget:
 		if not st.queue.is_empty():
-			st._work(8000.0)
+			st._work(minf(8000.0, budget))
 		elif not todo.is_empty():
 			(todo.pop_front() as Callable).call()
 		else:

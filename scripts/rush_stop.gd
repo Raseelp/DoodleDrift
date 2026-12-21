@@ -113,7 +113,8 @@ func _frame() -> void:
 	for q: Vector2 in [Vector2(-150.0, half + 345.0), Vector2(150.0, half + 345.0), Vector2(-Notes.WIDE, -low), Vector2(Notes.WIDE, -low), Vector2(-150.0, -half), Vector2(150.0, -half)]:
 		pts.append((Vector2(st["u"]) * q.x + Vector2(st["back"]) * q.y).rotated(-g.YAW))
 	var top: float = g._top()
-	var room := Rect2(16.0, top + 24.0, g.view.x - 32.0, g.view.y - top - 24.0 - g.gauge.ROOM - g.gauge._low())
+	var result: bool = not (g.legs[g.legs.size() - 1]["race"] as Dictionary).is_empty()  # (its card over the dial: rush_gauge.gd)
+	var room := Rect2(16.0, top + 24.0, g.view.x - 32.0, g.view.y - top - 24.0 - g.gauge.ROOM - g.gauge._low() - (g.gauge.RESULT_H if result else 0.0))
 	var z: float = g.calm_zoom()
 	var m := Vector2.ZERO
 	for turn in 14:  # (the view has a far and a near end: worked out by trying, as drift.gd _aim will show it)

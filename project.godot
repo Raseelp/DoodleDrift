@@ -17,7 +17,7 @@ run/max_fps=60
 run/delta_smoothing=false
 config/quit_on_go_back=false
 config/features=PackedStringArray("4.7")
-boot_splash/bg_color=Color(0.97, 0.965, 0.95, 1)
+boot_splash/bg_color=Color(0.0902, 0.0863, 0.102, 1)
 boot_splash/show_image=false
 config/icon="res://art/icon.png"
 

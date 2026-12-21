@@ -69,6 +69,12 @@ var t := 0.0  # s in this phase
 var cut_lap := 1  # the lap whose last car goes next
 var news := ""
 var news_t := -9.0
+var gone_t := -99.0  # a rival thrown out (RaceFx.gone): when, which car, its slot in the row
+var gone_id := ""
+var gone_title := ""
+var gone_slot := 0
+var hud_low := 0.0  # where the blocks at the top left end (the rivals' markers keep below it: _draw_mark)
+var slot_y := 0.0  # px the gap is pushed down by the red line over it ("last one is out", or who is last now), eased
 var roll_from := 0.0
 var won := false
 var place := 1  # at the end
@@ -188,6 +194,10 @@ func reset() -> void:
 	t = 0.0
 	cut_lap = 1
 	news_t = -9.0
+	gone_t = -99.0  # (a retry: nothing of the last go's moments)
+	slot_y = 0.0
+	g.fx_shake = Vector2.ZERO
+	you.out = false
 	best_lap = INF
 	lap_from = 0.0
 	noted = false
@@ -254,7 +264,7 @@ func step(delta: float) -> void:
 	for one in all:
 		while one.times.size() * EACH <= one.far:
 			one.times.append(t)
-		if one.rival != null and one.in_t < 0.0 and one.far >= laps * _round():
+		if one.rival != null and one.in_t < 0.0 and _round_for(one, laps):  # (really over the line, as at the end of a lap)
 			one.in_t = t
 	for i in range(1, all.size()):  # who is in front (nose to nose it stays as it was)
 		for q in range(i, 0, -1):
@@ -308,7 +318,16 @@ func _drive(one: Racer, seen: Dictionary, delta: float) -> void:
 
 ## Whether this one is round for the `nth` time.
 func _round_for(one: Racer, nth: int) -> bool:
-	return g.lap_no > nth if one.rival == null else one.far >= nth * _round()
+	if one.rival == null:
+		return g.lap_no > nth
+	var need := nth * _round()
+	if one.far < need:
+		return false
+	# (its count can run on a lap early where its line passes near the start, as at the city's last bend: it is
+	# round only once it is really over the line, or clearly past it)
+	var line: Vector2 = g.city.way[0]
+	var p: Vector2 = one.rival.at.pos
+	return one.far >= need + 60.0 or (p.y <= line.y + 10.0 and absf(p.x - line.x) < 260.0)
 
 
 ## At the end of laps one and two: when all but one are over the line, that one is out.
@@ -324,11 +343,18 @@ func _last_out() -> void:
 	cut_lap += 1
 	if last == you:
 		fell = cut_lap - 1
+		gap = _between(all[-1], you) if not all.is_empty() else 0.0  # (to the car just ahead: the end page's "behind")
 		_finish(false)
 		return
 	last.rival.at.stopping = true
 	news = "%s is out" % last.title
 	news_t = t
+	if RaceFx.ON:
+		news = ""
+		gone_t = t
+		gone_id = last.id
+		gone_title = last.title
+		gone_slot = all.size()
 	g._play("stamp", -8.0, 0.9)
 
 
@@ -658,8 +684,13 @@ func pause_stats() -> Array:
 	var at := all.find(you)
 	var gp := ""
 	if all.size() > 1:
-		gp = ("−%.1f" % _between(you, all[1])) if at == 0 else ("+%.1f" % _between(all[at - 1], you))
-	return [["place", "%d of %d" % [at + 1, all.size()]], ["lap", "%d of %d" % [g.lap_no, laps]], ["gap", gp, Lino.RED if at > 0 else Lino.INK]]
+		gp = ("%.1f s" % _between(you, all[1])) if at == 0 else ("%.1f s" % _between(all[at - 1], you))
+	return [["place", "%d of %d" % [at + 1, all.size()]], ["lap", "%d of %d" % [g.lap_no, laps]], [_gap_word(at), gp, Lino.RED if at > 0 else Lino.INK]]
+
+
+## Which side of the gap you are on, in words (the number is only its size): "behind 2nd", or "ahead of 2nd" leading.
+static func _gap_word(at: int) -> String:
+	return "ahead of 2nd" if at == 0 else "behind %d%s" % [at, Lino.ordinal(at)]
 
 
 # ---------------------------------------------------------------- on the screen
@@ -670,7 +701,7 @@ func draw(n: Node2D) -> void:
 		_draw_place(n, top)
 	match phase:
 		"wait":
-			if g.first and g.city.todo.is_empty():
+			if g.first and g.city.todo.is_empty() and g.fade_rect.color.a < 0.5:  # (not over the loading page's letters)
 				_start_card(n)
 		"count":
 			_draw_place(n, top)
@@ -795,7 +826,7 @@ func _draw_over(n: Node2D, top: float) -> void:
 	elif won:
 		d = "by %.2f s" % gap
 	else:
-		d = "+%.2f" % gap
+		d = "%.2f s behind" % gap
 	var col := Lino.INK if good else Lino.RED
 	var dw := Lino.width(d, 50) + 60
 	Lino.block(n, Rect2(cx - dw / 2, top + 550, dw, 74), Color(col, a), 3, {"n": 2})
@@ -815,23 +846,26 @@ func _draw_place(n: Node2D, top: float) -> void:
 	Lino.text(n, Lino.ordinal(p), Vector2(50 + dw, top + 84), 44)
 	Lino.cap(n, "of %d" % of, Vector2(50 + dw, top + 164), 28, Lino.PAPER if last else Lino.PALE)
 	if phase != "race":
+		g.fx_shake = Vector2.ZERO
 		return
 	var lx := maxf(214.0, dw + 132)
 	var lw := 326.0 if knocks else 280.0
 	Lino.block(n, Rect2(lx, top + 24, lw, 134 if knocks else 74), Lino.PAPER, 3, {"line": Lino.INK})
 	Lino.text(n, "lap %d/%d" % [g.lap_no, laps], Vector2(lx + 18, top + 72), 38, Lino.INK)
-	if t > 2.0 and all.size() > 1:
-		var gp := _between(you, all[1]) if at == 0 else _between(all[at - 1], you)
-		Lino.text(n, ("−" if at == 0 else "+") + "%.1f" % gp, Vector2(lx + lw - 18, top + 72), 38, Lino.INK if at == 0 else Lino.RED, 1)
 	if knocks:
 		var order: Array = all.duplicate()
-		for one in rivals:
-			if one.out:
-				order.append(one)
+		if not RaceFx.ON:
+			for one in rivals:
+				if one.out:
+					order.append(one)
+		elif order.size() > 2:  # (whoever is last stands on red, so everyone sees who goes next)
+			Lino.block(n, Rect2(lx + 22 + (order.size() - 1) * 56 - 5, top + 77, 58, 66), Lino.RED, 4, {"n": 0})
 		for i in order.size():
 			var one: Racer = order[i]
 			var pic := Lino.top_pic(g.car_id if one == you else one.id)
 			var px := Vector2(lx + 22 + i * 56, top + 82)
+			if one == you and RaceFx.ON and order.size() > 2 and i == order.size() - 1:  # (you, last, on the red: on a paper box so you still see yourself)
+				Lino.block(n, Rect2(px - Vector2(2, 2), Vector2(52, 61)), Lino.PAPER, 8, {"n": 0})
 			if pic != null:
 				n.draw_texture_rect(pic, Rect2(px, Vector2(48, 48)), false, Color(1, 1, 1, 0.22 if one.out else 1.0))
 			if one == you:
@@ -839,10 +873,21 @@ func _draw_place(n: Node2D, top: float) -> void:
 			if one.out:
 				Lino.icon(n, "x", px + Vector2(24, 24), 1.0, Lino.RED)
 	var y := top + (168.0 if knocks else 92.0)
-	if last and knocks and cut_lap < laps:
+	var ga := t - gone_t
+	var moment := RaceFx.ON and ga <= RaceFx.GONE_LEN
+	var slot := knocks and (last and cut_lap < laps or moment and ga >= RaceFx.CUT + RaceFx.LAST_AT)  # (RaceFx.gone's card takes the same place)
+	slot_y = move_toward(slot_y, 76.0 if slot else 0.0, g.get_process_delta_time() * 380.0)
+	if last and knocks and cut_lap < laps and not moment:
 		Lino.block(n, Rect2(lx, y, 288, 64), Lino.RED, 5, {"n": 3})
 		Lino.text(n, "last one is out", Vector2(lx + 144, y + 45), 38, Lino.PAPER, 0)
-		y += 76.0
+	y += slot_y
+	if t > 2.0 and all.size() > 1:  # (the gap: a word for which side, the number only its size; red behind)
+		var gp := _between(you, all[1]) if at == 0 else _between(all[at - 1], you)
+		Lino.block(n, Rect2(lx, y, 280, 104), Lino.PAPER, 7, {"line": Lino.INK})
+		Lino.cap(n, _gap_word(at), Vector2(lx + 18, y + 36), 27, Lino.INK)
+		Lino.text(n, "%.1f s" % gp, Vector2(lx + 18, y + 86), 42, Lino.INK if at == 0 else Lino.RED)
+		y += 116.0
+	hud_low = y
 	var s := ""
 	var na := 1.0
 	if t - news_t < 3.0:
@@ -850,10 +895,19 @@ func _draw_place(n: Node2D, top: float) -> void:
 		na = smoothstep(0.0, 0.2, t - news_t) * (1.0 - smoothstep(2.6, 3.0, t - news_t))
 	elif all[0] != you and all[0].in_t >= 0.0:
 		s = "%s is in" % all[0].title
+	if moment:
+		if knocks:  # (it stands in its place in the row until the knife, then falls out of it)
+			RaceFx.falling(n, ga - RaceFx.CUT, Vector2(lx + 22 + gone_slot * 56, top + 82), Lino.top_pic(gone_id))
+		var nxt: Racer = all[-1] if not all.is_empty() else null
+		var nm := "" if nxt == null or nxt == you else String(nxt.title)
+		g.fx_shake = RaceFx.gone(n, ga, top, g.view, gone_id, gone_title, nm, lx)
+		return
+	g.fx_shake = Vector2.ZERO
 	if s != "":
 		var w := Lino.width(s, 34) + 40
 		Lino.block(n, Rect2(lx, y, w, 56), Color(Lino.INK, na), 6, {"n": 2})
 		Lino.text(n, s, Vector2(lx + 20, y + 40), 34, Color(Lino.PAPER, na))
+		hud_low = y + 68.0  # (the rivals' markers keep below the news too)
 
 
 ## Where a rival is, when it is off the screen: its car in a small block at the edge, pointing at it, and how far off.
@@ -869,7 +923,9 @@ func _draw_mark(n: Node2D, one: Racer) -> void:
 	if one.mark_a <= 0.0:
 		one.mark_at = Vector2.ZERO
 		return
-	var box := Rect2(Vector2(84.0, g._top() + 300.0), Vector2(g.view.x - 168.0, g.view.y - g._top() - 440.0))
+	var box_top := maxf(g._top() + 300.0, hud_low + 96.0)  # (a marker and its arrow stay clear of the blocks at the top)
+	var low := 140.0 + (240.0 if t - gone_t <= RaceFx.GONE_LEN else 0.0)  # (above the small "out" card while it is up)
+	var box := Rect2(Vector2(84.0, box_top), Vector2(g.view.x - 168.0, g.view.y - box_top - low))
 	var c := box.get_center()
 	var way := (d + half - c).normalized()
 	var k := minf(box.size.x * 0.5 / maxf(absf(way.x), 0.001), box.size.y * 0.5 / maxf(absf(way.y), 0.001))

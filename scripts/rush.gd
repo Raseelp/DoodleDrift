@@ -372,7 +372,7 @@ func _sky(delta: float) -> void:
 	var due: float = plan.tank() * float(USES[mini(passed, USES.size() - 1)]) * 1.15
 	var want := morning + (passed + (minf(1.0, since / due) if state != "rest" else 0.0)) * Weather.A_STRETCH
 	night.hour += clampf(want - night.hour, 0.0, delta * 0.3)  # (never jumps, whatever the driving does)
-	night.cars = (rival.cars + rival.waiting).map(func(one: Rival.One) -> Array: return [one.hands.pos, one.hands.heading, one.car.id]) if rival != null else []
+	night.cars = (rival.cars + rival.waiting + rival.parked).map(func(one: Rival.One) -> Array: return [one.hands.pos, one.hands.heading, one.car.id]) if rival != null else []
 	if sky != null:
 		sky.step(delta)
 	var pale := smoothstep(0.35, 0.75, night.dark)
@@ -469,6 +469,8 @@ func _over(why: String, hard: bool) -> void:
 	if state != "play":
 		return
 	state = "crashed"
+	fx_zoom = 1.0  # (the race paint's push-in is only kept up while it is drawn: rush_gauge.gd)
+	fx_shake = Vector2.ZERO
 	crash_t = clock
 	why_over = why
 	if hard:

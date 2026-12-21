@@ -23,10 +23,14 @@ var patch: GradientTexture2D
 var place := 0  # yours, as it is shown,
 var place_t := -9.0  # and when it last changed
 var told := 0.0  # s more that who it is against is shown (the tag waits until then)
+var res_a := 0.0  # the duel's or race's result at the station: how much it is shown,
+var res_t := -9.0  # and since when
+var res_leg := -1  # (for which station)
 
 const R := 74.0
 const SKY := 108.0  # how far from the gauge's middle the sun goes
 const ROOM := 222.0  # px at the bottom of the screen that are the gauge's
+const RESULT_H := 150.0  # and over it, at a station a duel or race ended at, its result (_result)
 
 
 func setup(game: Node) -> void:
@@ -60,13 +64,27 @@ func draw(n: Node2D) -> void:
 	Lino.night = pale > 0.5
 	var low: bool = g.fuel < g.LOW and g.state == "play"
 	var beat := 0.5 + 0.5 * sin(g.clock * lerpf(13.0, 6.0, clampf(g.fuel / g.LOW, 0.0, 1.0)))
-	_dial(n, low, beat)
 	var top: float = g._top()
 	var racing: bool = g.rival != null and g.rival.racing() and (g.state == "play" or g.rival.t <= 3.0)
+	if RaceFx.ON:  # the paint thrown over the road when a race begins: under everything else
+		var fx: Array = [1.0, Vector2.ZERO]
+		if racing:
+			var rv: Variant = g.rival
+			var ids: Array = []
+			for one: Variant in rv.cars:
+				ids.append(String(one.car.id))
+			ids.append(g.car_id)
+			var pr: Array = [roundi(rv.WIN * 100.0)] if rv.kind == "duel" else [roundi(rv.PRIZES[0] * 100.0), roundi(rv.PRIZES[1] * 100.0)]
+			fx = RaceFx.thrown(n, rv.t, top, g.view, "duel" if rv.kind == "duel" else "six", String(rv.cars[0].car.id), String(rv.cars[0].car.title), ids, pr)
+		g.fx_zoom = fx[0]
+		g.fx_shake = fx[1]
+	_dial(n, low, beat)
 	var sy := top + 24.0
 	if racing:
-		_race(n)
-		sy = top + 210.0
+		var paint: bool = RaceFx.ON and g.rival.t < RaceFx.THROWN_END.get("duel" if g.rival.kind == "duel" else "six", 3.7) + 0.6
+		_race(n, not paint)  # (while the paint is up, only the stations stay at the top, as drawn)
+		if not paint:
+			sy = top + 210.0
 	else:
 		place = 0
 		told = 0.0
@@ -74,7 +92,10 @@ func draw(n: Node2D) -> void:
 	Lino.block(n, Rect2(24, sy, 128, 112), Lino.INK, 2, {"n": 2})
 	Lino.text(n, str(g.passed), Vector2(88, sy + 68), 66, Lino.PAPER, 0)
 	Lino.cap(n, "station" if g.passed == 1 else "stations", Vector2(88, sy + 98), 26, Lino.PALE, 0)
+	if racing and not RaceFx.ON:
+		_race_card(n)  # (after the stations block, so the card lies over it and "vs" is not covered)
 	_tag(n, low, beat)
+	_result(n)
 	Lino.night = false
 
 
@@ -147,6 +168,44 @@ func _tag(n: Node2D, low: bool, beat: float) -> void:
 		Lino.text(n, next, Vector2(g.view.x * 0.5, y + 140), 46, Color(Lino.PAPER, a), 0)
 
 
+## At the station a duel or race ended at: won or lost, against whom, and the petrol it was worth. Shown while the tank fills,
+## gone soon after you drive on.
+func _result(n: Node2D) -> void:
+	if g.legs.is_empty():
+		return
+	var race: Dictionary = g.legs[g.legs.size() - 1]["race"]
+	var dt: float = g.get_process_delta_time()
+	var want: bool = not race.is_empty() and g.state == "rest" and (g.stop.phase != "in" or g.stop.t > 0.5)
+	if want and res_leg != g.legs.size():
+		res_leg = g.legs.size()
+		res_t = g.clock
+	res_a = move_toward(res_a, 1.0 if want else 0.0, dt * (4.0 if want else 2.0))
+	if res_a <= 0.0 or race.is_empty():
+		return
+	var won: bool = race["won"]
+	var duel: bool = race["kind"] == "duel"
+	var r := Rect2(40, g.view.y - _low() - ROOM - RESULT_H, g.view.x - 80, RESULT_H - 14.0)  # (over the dial; the station's view leaves it room: rush_stop.gd)
+	var k := Lino.pop(g.clock - res_t, 0.2, 0.3)
+	n.draw_set_transform(r.get_center() * (1.0 - k), 0.0, Vector2(k, k))
+	Lino.block(n, r, Color(Lino.RED if won else Lino.INK, res_a), 5, {"n": 2})
+	var head: String = ("won" if won else "lost") if duel else str(race["place"]) + Lino.ordinal(int(race["place"]))
+	var half := r.size.x * 0.5
+	Lino.text(n, head, r.position + Vector2(26, 80), Lino.fit(head, 84, half - 40), Color(Lino.PAPER, res_a))
+	var line: String
+	if duel:
+		line = ("the duel with the " + String(race["against"])) if won else ("the " + String(race["first"]) + " got here first")
+	else:
+		line = "of %d in the race" % int(race["of"])
+	Lino.cap(n, line, r.position + Vector2(28, 112), Lino.fit(line, 24, half - 30), Color(Lino.PAPER, 0.85 * res_a))
+	var more: float = race["more"]
+	var x := r.position.x + half + 10.0
+	Lino.icon(n, "pump", Vector2(x + 24, r.position.y + 58), 1.0, Color(Lino.PAPER, res_a))
+	var big := ("+%d%%" % roundi(more * 100.0)) if more > 0.0 else "none"
+	Lino.text(n, big, Vector2(x + 56, r.position.y + 80), Lino.fit(big, 72, half - 80), Color(Lino.PAPER, res_a))
+	Lino.cap(n, "petrol, over full" if more > 0.0 else "no more petrol", Vector2(x + 2, r.position.y + 112), 24, Color(Lino.PAPER, 0.85 * res_a))
+	n.draw_set_transform(Vector2.ZERO)
+
+
 ## The screen's lower edge that is not ours (a phone's rounded corners, its home bar).
 func _low() -> float:
 	var win := DisplayServer.window_get_size()
@@ -156,7 +215,7 @@ func _low() -> float:
 
 
 ## Your place in a duel or a race; at its start who it is against and what is to be won, in a red card.
-func _race(n: Node2D) -> void:
+func _race(n: Node2D, show_place := true) -> void:
 	var rv: Variant = g.rival
 	var at: int = rv.place()
 	if at != place:
@@ -166,17 +225,26 @@ func _race(n: Node2D) -> void:
 	var of: int = rv.field.size() + 1
 	var dw := Lino.width(str(at), 150)
 	var k := Lino.pop(g.clock - place_t, 0.2, 0.25)
-	n.draw_set_transform(Vector2(24, top + 24) * (1.0 - k), 0.0, Vector2(k, k))
-	Lino.block(n, Rect2(24, top + 24, maxf(150.0, dw + 80), 172), Lino.RED if at == of and of > 1 else Lino.INK, 2)
-	Lino.text(n, str(at), Vector2(40, top + 160), 150)
-	Lino.text(n, Lino.ordinal(at), Vector2(46 + dw, top + 80), 40)
-	Lino.cap(n, "of %d" % of, Vector2(46 + dw, top + 158), 26, Lino.PALE)
-	n.draw_set_transform(Vector2.ZERO)
+	if show_place:
+		n.draw_set_transform(Vector2(24, top + 24) * (1.0 - k), 0.0, Vector2(k, k))
+		Lino.block(n, Rect2(24, top + 24, maxf(150.0, dw + 80), 172), Lino.RED if at == of and of > 1 else Lino.INK, 2)
+		Lino.text(n, str(at), Vector2(40, top + 160), 150)
+		Lino.text(n, Lino.ordinal(at), Vector2(46 + dw, top + 80), 40)
+		Lino.cap(n, "of %d" % of, Vector2(46 + dw, top + 158), 26, Lino.PALE)
+		n.draw_set_transform(Vector2.ZERO)
+	else:
+		place = 0  # (so that it pops in once the paint is gone, not appears all at once)
 	told = maxf(0.0, 6.0 - rv.t)
 	var named: float = smoothstep(0.1, 0.5, rv.t) * (1.0 - smoothstep(3.8, 4.6, rv.t))
 	if named > 0.0:  # their names beside them for the first few seconds
 		for one: Variant in rv.cars:
 			Lino.text_edged(n, one.car.title, g._on_screen(one.hands.pos) + Vector2(0, -40), 30, Color(Lino.PAPER, named), Color(Lino.INK, named), 10, 0)
+
+
+## At a race's start (RaceFx.ON false): who it is against and what is to be won, in a red card.
+func _race_card(n: Node2D) -> void:
+	var rv: Variant = g.rival
+	var top: float = g._top()
 	var a: float = smoothstep(1.9, 2.3, rv.t) * (1.0 - smoothstep(5.4, 6.2, rv.t))  # (once the station is behind)
 	if a <= 0.0:
 		return

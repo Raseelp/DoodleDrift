@@ -8,8 +8,18 @@ extends Control
 
 const ON := true
 const Ladder = preload("res://scripts/ladder.gd")
+const DriftPoints = preload("res://scripts/drift_points.gd")
 const Vehicles = preload("res://scripts/vehicles.gd")
 const HomeMenu = preload("res://scripts/home_menu.gd")
+## You win a map: only the quick finish (V5.MO.t8): the lock falls, the colours run down over the faded picture in one
+## sweep and the tools glide to their places; the faded picture goes and the name turns gold. false: the old one.
+const MapDraw = preload("res://scripts/ui/map_draw.gd")
+const QUICK_MAP := true
+const QUICK_LEN := 2.95
+var md: MapDraw
+var md_t := 0.0
+var md_go := false  # the map moment's drawing has started (it is made, with its pictures, as the moment starts: _next)
+var md_place := -1  # the place in the elimination that opened the map (read from the save once, not each frame)
 const LEN := {"medal": 2.2, "duel": 1.9, "car": 2.8, "map": 3.2, "all": 3.2}  # s until each stands still
 
 var g: Node
@@ -94,6 +104,9 @@ func _gui_input(e: InputEvent) -> void:
 
 ## The next one, crossed off in the save as it starts.
 func _next() -> void:
+	md = null
+	md_go = false
+	md_place = -1
 	if list.is_empty():
 		if done_fn.is_valid():
 			done_fn.call()
@@ -104,6 +117,8 @@ func _next() -> void:
 	var cfg: ConfigFile = g._load()
 	cur["mine"] = String(cfg.get_value("dev", "car", Vehicles.STARTER))  # (read once here, not every frame)
 	cur["owned"] = Vehicles.ORDER.filter(func(x: String) -> bool: return Vehicles.owns(cfg, x)).size()
+	if String(cur.get("kind", "")) == "map" and cur.has("map"):  # (its fifteen or so pictures load now, not in the middle of it)
+		md = MapDraw.new(String(cur["map"]))
 	match cur["kind"] if not try else "":
 		"duel":
 			cfg.set_value("news", "open", Ladder.due(cfg, "open").filter(func(x: String) -> bool: return x != cur["map"] + "_duel"))
@@ -190,7 +205,7 @@ func _u(a: float, d: float) -> float:
 ## The two buttons at the bottom: the big one into the thing, and "later".
 func _buttons(go: String, go_fn: Callable, col: Color, later := true) -> void:
 	draw_set_transform(Vector2.ZERO)
-	var a := _u(LEN[cur["kind"]] - 0.4, 0.35)
+	var a := _u((QUICK_LEN if QUICK_MAP and cur["kind"] == "map" else float(LEN[cur["kind"]])) - 0.4, 0.35)
 	if a <= 0.0:
 		return
 	var b := _bottom() - 24.0 + (1.0 - a) * 200.0
@@ -357,6 +372,9 @@ func _car() -> void:
 
 ## A map opens: its faded picture, the lock knocked off, the colour coming in.
 func _map() -> void:
+	if QUICK_MAP:
+		_map_quick()
+		return
 	var v := size
 	var map: String = cur["map"]
 	draw_rect(Rect2(Vector2.ZERO, v), Lino.PAPER)
@@ -386,6 +404,76 @@ func _map() -> void:
 	if cu >= 1.0:
 		Lino.cap(self, "open now", Vector2(28, nr.end.y + 44), 28, Lino.MUT)
 	_buttons("go", func(): _go_map(map, "maps"), Lino.RED)
+
+
+## t8, from the moment the page is paper (the design's t 1.85; its numbers are kept: T = t + 1.85).
+func _map_quick() -> void:
+	var v := size
+	var map: String = cur["map"]
+	draw_rect(Rect2(Vector2.ZERO, v), Lino.PAPER)
+	var T := t + 1.85
+	var top := _top()
+	var dy := _bottom() - 1600.0
+	var s := clampf((948.0 + dy - top - 24.0) / 924.0, 0.5, 1.0)  # (the picture and kit, smaller on a short screen)
+	var P := func(x: float, y: float) -> Vector2: return Vector2(360.0 + (x - 360.0) * s, top + y * s)
+	var pr := Rect2(P.call(46.8, 185.3), Vector2(626.4, 626.4) * s)  # (the design's picture, 1.16 times: WK)
+	var kr := Rect2(P.call(116.4, 739.8), Vector2(487.2, 174.0) * s)
+	var gone := clampf((T - 3.55) / 0.45, 0.0, 1.0)
+	var o := (1.0 - MapDraw._ez(gone)) * clampf((T - 1.9) / 0.25, 0.0, 1.0)
+	if o > 0.0:  # the map as it was, shut: faded, its kit pale
+		draw_texture_rect(Front._pic(_fade(map)), pr, false, Color(1, 1, 1, o))
+		draw_texture_rect(Front._pic("res://art/ui/maps/kit_%s.webp" % map), kr, false, Color(1, 1, 1, 0.35 * o))
+	if T >= 3.2:  # the quick finish: the colours run down, the tools glide in
+		if not md_go:
+			if md == null:
+				md = MapDraw.new(map)
+			md.hurry()
+			md_t = t
+			md_go = true
+		md.step(t - md_t)
+		md_t = t
+		md.draw(self, pr, kr)
+	var won := T >= 4.0
+	var nr := Rect2(34, 948 + dy, 652, 200)
+	var name := String({"city": "The city", "airport": "The airport", "mall": "The parking lot", "winter": "The winter village"}.get(map, map))
+	var k := Lino.pop(T - (4.0 if won else 1.9), 0.25)
+	if T >= 1.9:
+		draw_set_transform(nr.get_center() * (1.0 - k), 0.0, Vector2.ONE * k)
+		Lino.block(self, nr, Lino.GOLD if won else Lino.INK, 3)
+		Lino.text(self, name, Vector2(60, 1092 + dy), Lino.fit(name, 150, 600), Lino.INK if won else Lino.PAPER)
+		draw_set_transform(Vector2.ZERO)
+	if T > 4.2:  # what opened it
+		var i := Ladder.ORDER.find(map)
+		if i > 0:
+			var prev: String = Ladder.ORDER[i - 1]
+			if md_place < 0:
+				md_place = int(g._load().get_value("knockout", prev, 9))
+			var pl := md_place
+			if pl <= Ladder.THROUGH:
+				Lino.text(self, "came %d%s in %s" % [pl, Lino.ordinal(pl), Front._place_name(prev)], Vector2(38, top + 130), 34, Lino.INK)
+	if T > 4.5:
+		var c := Vector2(360, 1240 + dy)
+		var kk := Lino.pop(T - 4.5, 0.25)
+		draw_set_transform(c * (1.0 - kk), 0.0, Vector2.ONE * kk)
+		Front.ribbon(self, 0, Vector2(92, 1256 + dy), 1.1, Lino.INK)
+		Lino.text(self, "drift trial is open" if DriftPoints.ON else "time attack is open", Vector2(150, 1262 + dy), 56, Lino.INK)
+		draw_set_transform(Vector2.ZERO)
+	if T < 3.3:  # the lock: rattled, then knocked off
+		var f := clampf((T - 2.8) / 0.5, 0.0, 1.0)
+		var rattle := sin(T * 75.0) * 9.0 if T > 2.3 and T < 2.8 else 0.0
+		var lk := lerpf(1.2, 1.0, 1.0 - pow(1.0 - clampf((T - 1.9) / 0.25, 0.0, 1.0), 3.0)) if T < 2.15 else 1.0
+		var la := clampf((T - 1.9) / 0.12, 0.0, 1.0)
+		if la > 0.0:
+			draw_set_transform(P.call(360.0, 500.0) + Vector2(rattle, 1500.0 * f * f * f), deg_to_rad(60.0 * f), Vector2.ONE * lk * s)
+			Lino.block(self, Rect2(-80, -85, 160, 170), Color(Lino.INK, la), 8, {"line": Color(Lino.PAPER, la), "lw": 5, "n": 0})
+			Lino.icon(self, "lock", Vector2.ZERO, 3.0, Color(Lino.PAPER, la))
+			draw_set_transform(Vector2.ZERO)
+	_buttons("go", func(): _go_map(map, "maps"), Lino.RED)
+
+
+func _fade(map: String) -> String:
+	var f := "res://art/ui/maps/m_%s_fade.webp" % map
+	return f if ResourceLoader.exists(f) else "res://art/ui/maps/m_%s_grey.webp" % map
 
 
 ## Everything is open and every car is won.

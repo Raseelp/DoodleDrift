@@ -3,6 +3,7 @@ extends "res://scripts/timed_map.gd"
 ## The city itself is city_land.gd; the timing, the medals and the ghost are timed_map.gd's. A building may stand
 ## between the camera and the car: it is seen through round the car, as an overpass is.
 
+const MAP_LOAD := true  # the loading page after "drive": the opening's letters filling with the map (ui/map_load.gd); false: the old pencil line
 const City = preload("res://scripts/city_land.gd")
 const Rival = preload("res://scripts/rival.gd")
 const Race = preload("res://scripts/race.gd")
@@ -32,6 +33,7 @@ var cut_n := 0  # the last penalty,
 var cut_at := -9.0  # and when it was given
 var cleared := false
 var rival: Rival  # another car on the lap
+var home_view := false  # the home page's picture (live_home.gd): nothing written over it, no pause button
 var watching := false  # only looking on as it drives: the camera goes with it, and your own car isn't there
 var seen_lap := [0, 0.0, 0.0]  # watching: its laps so far, when this one began, the last one's time
 var race: Race  # this is a race (a duel, or an elimination), not a lap against the clock
@@ -105,6 +107,11 @@ func _ready() -> void:
 	load_line = StartPage.DrawNode.new()
 	load_line.draw_fn = _draw_load
 	fade_rect.add_child(load_line)
+	if MAP_LOAD:  # (the opening's letters with this map in them, instead of the pencil line)
+		load_line.visible = false
+		var lp: Control = load("res://scripts/ui/map_load.gd").new()
+		lp.host = self
+		fade_rect.add_child(lp)
 	# what stands opens round the car where it would hide it (the rest of it stays as it is)
 	var m: ShaderMaterial = towers.mat
 	var code := m.shader.code
@@ -198,7 +205,8 @@ func _laying() -> bool:
 		crowd.people = crowd.people.filter(func(p: Dictionary) -> bool: return p.has("to") or not (_hides(p["p"]) or _inside(p["p"])))
 	street._bake_due()  # (and the ground round the car painted, before it is shown)
 	street._paint_next()
-	street._paint_next()
+	if not home_view:
+		street._paint_next()
 	for w: Array in street._waiting:
 		if (w[2] as Rect2).grow(900.0).has_point(pos):
 			return true
@@ -576,6 +584,8 @@ func _follow(delta: float) -> void:
 
 
 func _draw_hud(n: Node2D) -> void:
+	if home_view:
+		return
 	if watching or race != null:
 		_own_hud(n)  # (no points of your own)
 	else:
@@ -599,14 +609,14 @@ func _own_hud(n: Node2D) -> void:
 		if state == "ready" and first and city.todo.is_empty():
 			Lino.button(n, Rect2(view.x / 2 - 264, view.y - Lino.safe_bottom(n) - 310, 528, 150), "hold to start", {"c": Lino.RED, "hold": true})
 		return
-	if lap_on or state == "ready":
+	if lap_on or state == "play" or state == "ready" and not first:  # (not on the loading cover, nor before "hold to start" is held; a retry keeps it)
 		_lap_hud(n)
 	if lap_on and lost > 0.5 and state == "play":
 		_warn(n, "back to the road", smoothstep(0.5, 0.7, lost))
 	if clock - cut_at < 2.6:
 		var a := smoothstep(0.0, 0.15, clock - cut_at) * (1.0 - smoothstep(2.1, 2.6, clock - cut_at))
-		_warn(n, "corner cut", a, "+%d s" % cut_n)
-	if state == "ready" and first and city.todo.is_empty():
+		_warn(n, "corner cut", a, ("-" + Lino.thousands(roundi(cut_n * CUT_PTS))) if POINTS else "+%d s" % cut_n)
+	if state == "ready" and first and city.todo.is_empty() and (not MAP_LOAD or fade_rect.color.a < 0.5):  # (not over the loading page's letters)
 		_start_card(n)
 
 
