@@ -307,3 +307,12 @@ phone stutters, part 7's frame-time check falls back to the still picture.
   14 MB of the app). It plays only while the home page is seen. If the home page runs slower than 40 frames a second
   over its first 4 s with the film, the film stops and the still picture is used until the app is closed (a weak phone).
 - Missed moments (part 6) wait until C1 is over.
+
+**Part 8, finishing.**
+- Sounds: no new downloads. Every moment uses sounds the game already has (stamps, medal, best, rustle, swoosh, rip,
+  screech), as the handover's table allowed ("may already be there").
+- Credits: the two new fonts in sounds/CREDITS.txt and on the credits page. The film is filmed from the game: no credit.
+- Parking lot medal times: the game's own (`mall_map.gd _gold`), not the made-up ones in the drawings.
+- Old menu files are kept: `Front.ON` false brings them back (checked: the old map sheet comes up with no errors).
+- A fresh reviewer read the code: 12 findings, all fixed (commit 1dfdb97).
+- Release APK: 155.7 MB before, 179.1 MB now: the film 14.9 MB, the new pictures 8.2 MB (Godot keeps them lossless).
