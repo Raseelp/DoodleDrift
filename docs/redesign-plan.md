@@ -1,0 +1,178 @@
+# The redesign: "Linocut" (plan)
+
+Written 2026-12-21. **Nothing is built. Raseel wants to start "tomorrow", on their word; then it is built to the end in one go**
+(self-agentic mode: see "How Raseel wants it done").
+
+The design is finished and picked. What it looks like is not decided here, only in what order it is built and when a part
+is done. Read these first; where they disagree, the later one is right:
+
+1. `HANDOVER-ui-design.md`: which drawing of each screen is final, the look, the sounds.
+2. `DESIGN-ANSWERS.md`: short screens, first runs, things already won, buttons, the maps that draw themselves.
+3. `linocut-screens/*.js`: the drawings, 720 x 1600, with every size and time in them. To copy from, not code for the game.
+
+They are in `C:\Users\rasee\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_7486038e-a07d-4600-8929-716c0533f3e5\`.
+That folder is outside the project, so part 1 copies what the game needs into it.
+
+## The order, and why
+
+| Part | What | Why here |
+|---|---|---|
+| 0 | Try the film inside C1 | The only thing that may not work. Better to know before anything is built on it |
+| 1 | The pieces: blocks, letters, buttons, medals, locks | Every screen is made of them |
+| 2 | The driving screens | Seen the most, and must never cost smoothness |
+| 3 | Start cards, pause, end pages | They belong to the driving: after this a whole race is in the new look |
+| 4 | Maps, settings, credits, quit | The way into a race |
+| 5 | The pit and the showroom | The showroom is the biggest single piece of code to change, and nothing else waits for it |
+| 6 | The big moments | They use the pieces, the maps and the cars from parts 1 to 5 |
+| 7 | C1: the start of the game and the home page | It ends on the home page, which leads to the maps and the garage, so those must be there |
+| 8 | Sounds together, tuning, review, bug pass | Needs everything in place |
+
+**The phone, once:** Raseel installs the release build when everything is finished, and tries the whole new design then.
+
+## How Raseel wants it done (2026-12-21)
+
+- No stops between the parts and no questions on the way: decide, and write down why. Raseel tries it once, at the end.
+- Each finished part is committed on the `redesign` branch. Nothing is pushed.
+- Anything may be downloaded without asking: fonts, sounds, music. Still only what may be used in a game that is sold, credited.
+- Creative additions are welcome: each with its own switch, and written down here.
+- At the end: the doubts, what differs from this plan, what was added and how to turn it off, what could not be checked, and the
+  thinking behind every decision (what was seen, what else was possible, why this).
+
+## How it is built
+
+- On a new branch, `redesign`, from `checkpoint-rush`. The old look stays there, whole. There is no switch between the old
+  and the new look: two versions of 130 screens would both have to be kept working.
+- New screens go in new files (`scripts/ui/`). The old drawing code goes when its replacement works.
+- The rules of the game, the saves, the cars, the maps and the driving stay as they are. Times, medals and wins are kept.
+- Each part has its own sounds. Real recordings only, with a licence for a game that is sold, credited in `sounds/CREDITS.txt`.
+- Blocks with cut edges are made once and kept as pictures or shapes, not worked out again every frame.
+- Checked for each part, muted and without a window: pictures beside the drawings; 720 x 1280, 720 x 1600, a tall phone with
+  a camera hole, a 4:3 tablet; the longest names and numbers; animations turned off; the time a frame takes, before and after.
+
+## The parts
+
+### 0. The film test
+C1 shows the film through the letters while the game loads. Godot plays only Ogg Theora, and the film must be converted.
+- Measured so far: the film is 10.2 s. As it is now 7.9 MB; converted at 720 x 1600 it is 13 to 27 MB, at 540 x 1200 about
+  10 MB. In the one picture I compared, the small one looks almost the same.
+- It needs the font Protest Strike for the letters.
+- Nobody tries it on the phone before the end, so the game has to look after itself: it counts its own frame times while the
+  film runs, and if they are bad it goes over to the still picture, softly, and remembers that for this phone.
+- Tried here with the film there is now: the cost of a film frame on the computer, beside the loading.
+- **Done:** film and still picture both work in the letters, and the change between them can't be seen as a fault.
+
+### 1. The pieces
+Colours, two fonts, the block with cut edges, title, big and small button, switch, cut line, medal, chips, lock, podium,
+fuel sign, arrows, torn edge, stamp on the road. One place for "what gives way on a short screen" and for the camera hole.
+One way for buttons: what is pressed, its sound, its size for a thumb. The back button of the phone.
+- The design pictures that the game needs are copied into the project, with the scripts that made them.
+- **Done:** a sheet with all pieces looks like the drawings at all four sizes.
+
+### 2. The driving screens
+- Free run: the total with its bar to your best, gold once past it; the points being driven, the combo, the stamps; the
+  lessons as pictures.
+- Time attack: the clock against gold and against your best, the line at the end of a lap, the first bronze or silver.
+- Duel and elimination: place, laps and the gap (red + behind, ink - ahead); the row of five, the last one on red.
+- Checkpoint rush: the round dial with the sun, moon and weather round it, dark red under a quarter; the station tag, cans,
+  the paper beside the station, the rival's tag. Readable at night and in rain.
+- **Done:** every mode driven from start to end without anything old on the screen, nothing covering the car or the road
+  ahead, and a frame no slower than now.
+
+### 3. Start cards, pause and end pages
+- The start cards of time attack, duel, elimination, free run and checkpoint rush, with your own car and its own medal times.
+- Pause. The crash itself stays as it is; the black frame and the sheet after it are new.
+- Every end page, won and lost, with how close it was. Nothing about a best on a first run.
+- "Continue" in checkpoint rush stays for testing, in the new look, behind its switch.
+- **Done:** every way a run can end has its page, and each button leads where the design says.
+
+### 4. Maps, settings, credits, quit
+- Maps and modes on one page instead of two; swipe from map to map; locked maps with what opens them and a button to the map
+  that moves you on; two coming-soon pages with "more maps are on the way", and a date only once there is one.
+- A map draws itself on the first visit (the city and the open road). A touch finishes it in 0.7 s. Its pictures are made
+  again at the size of the game's own.
+- Settings; the test switches on a page of their own, left out of the shop version; credits from the two CREDITS files and
+  the car models; quit.
+- Goes: the desk, the folded sheet, the little stories, the old settings beside the pit.
+- **Done:** from a new player (only the city and the open road) to everything won, each state looks right, on a short phone too.
+
+### 5. The pit and the showroom
+- The pit itself stays as it is drawn now; its signs, its gear and the car's name and figures get the new look. Hold to start.
+  The won car no longer drives in, and its slip goes.
+- The showroom: the lit paper floor, the name on the wall, the dials, the arrows, each car's own effect behind it, then you
+  turn it. Locked cars in colour with a lock and where to win them.
+- It uses the game's own 3D cars, not the filmed ones.
+- **Done:** all nine cars shown, changed and turned, with no more memory or waiting than now.
+
+### 6. The big moments
+A medal, past your best, the duel opens, the car is yours, a map opens (it draws itself), a rival is out, a duel or a race of
+six begins in checkpoint rush, everything unlocked.
+- The numbers of cars and maps are worked out by the game, never written in.
+- If one win opens two things, they come one after the other. A moment missed because the game was closed is shown the next time.
+- They can be reached from "jump to" for testing.
+- **Done:** each plays from a real win, can be touched through, and every button goes into the thing that was won.
+
+### 7. C1
+The letters fill with the real loading, wait if it takes longer, then through the "l", the ink closes, the car tears the road
+and the name lands. In full only when the app starts; after that the finished home page. A tap skips it once loading is done.
+
+**The film is made new, as a trailer** (Raseel, 2026-12-21). Each shot is another place, and it shows off what is big in the game:
+- the city: the big detailed stadium, and the streets between the skyscrapers
+- the airport: a plane landing while the car drives
+- the parking lot: the big shopping mall
+- the winter village: the snowman
+- the open road and checkpoint rush: the port, the stadiums, the petrol stations, the railway stations, the helicopters
+- Different cars, drifting, with their own effects; day, night and rain. Cut like a trailer, with no shot that looks like the last.
+- Filmed from the game itself, without the driving screen over it. It also runs behind the home page, so its end meets its start.
+- As long as about 10 MB allows; the shots that show the most come first.
+- A check that every place in this list can be seen in it.
+- **Made 2026-12-21, waiting for Raseel's yes:** `preview/trailer/` (git-ignored; `.gdignore` so Godot skips it). 18.4 s, 15 shots,
+  540×1200, 30 fps, cross-fades, the last shot fades into the first. `home-trailer.mp4` to watch; the Godot copies for the game. They were made by Godot's own film recorder (`--write-movie`), because
+  this ffmpeg's Theora output plays back garbled in Godot. `trailer-source/` has the filming script, the take list, the cut
+  list (`cut.py`) and the cut pictures, so a shot can be swapped without filming everything again.
+- **Second cut, same day (Raseel's notes):** no shot may show writing from the game (the station card and names were
+  switched off in the filming copy: `rush_notes.gd` `_draw` returns, the `draw_string` lines in `rush_stop/note/gauge.gd`
+  off), and the car may not drive through another car (the mall shot now starts after the yellow car has passed). The
+  stadium shot is now a drift through the bend below it, with the camera nudged toward the stadium (filming copy only:
+  `drift.gd` `film_pull`/`film_k`). A drift through the crowd in the square was tried; it ran over the stalls, so it was left out.
+- **Third cut (Raseel: duels and races, drifting in step):** four race shots, filmed close (film zoom 1.6): a city duel
+  nose to tail through an S, the elimination pack one behind the other, an airport duel round a hairpin side by side, a snow
+  duel chase. Film copy only: in a race the camera follows a driver of the game driving your car (`city_map.gd`), every car
+  is given the same lap time so they stay together, and they keep more room (`driver.gd` APART 44 to 72, follows from
+  further back). Copies in `preview/trailer/trailer-source/film-copy-patches/`. Every clip was checked frame by frame for a
+  car inside another; where one came, the clip ends before it. Cricket ground, farms, mountain pass and the first skyscraper
+  drive were taken out to keep the size: 19.7 s, `home-trailer-14MB.ogv` (0.3) and `-22MB.ogv` (0.45).
+- **Fourth cut (Raseel: no crashing; drift out through the crowd; the pack bigger and all in view):** the stadium shot is now
+  one drift: over the start line, off the road to the right through the people and flags on the red walk and the north stalls
+  (all of them knocked flying, nothing solid hit), and back onto the road. It leaves the road after the line, because the start
+  post (100 px tall, no collision) hangs over the spot below it from this camera. The pack shot: drivers hang the tail out 1.6x
+  further (`driver.gd`, env DRIFTX, film copy only) and the camera keeps to the middle of the pack (env PACK); the clip is the
+  U-curve onto the bridge from the frame the yellow and blue cars stop touching. 20.9 s; `home-trailer-14MB.ogv`, `-24MB.ogv`.
+
+- **Done:** a cold start has no blank screen and no jump, and takes no longer than now to be ready, plus the animation.
+
+### 8. The end
+- The parking lot's medal times, and other numbers that were only examples in the drawings, set from real laps.
+- All sounds together: nothing too loud, nothing twice, the music with it.
+- Old files and pictures no longer used are taken out. The size of the app before and after.
+- A fresh reviewer who hasn't seen this plan's reasoning, then our bug pass, then the release build.
+- **Done:** every part above is done, and a last look finds nothing. Then Raseel installs it and gets the report.
+
+## What could go wrong
+
+| Risk | What I do about it |
+|---|---|
+| The film stutters on the phone, and nobody has seen it there before the end | Part 0: the game notices it and shows the still picture |
+| Text too small, or a button out of the thumb's reach, seen only at the end | The sizes of the design are kept (26 px driving, 24 in menus), and the pictures are looked at in the phone's real size |
+| The app gets bigger: about 10 MB for the film, up to 6.6 MB for the map layers. It is 156 MB now and should become 30 to 35 | WebP for the layers, the shadows drawn instead of stored, the old menu pictures out. Getting the whole app smaller stays a job of its own (to-do list, before release) |
+| Nothing drawn for short phones | The rule from the answers: buttons keep their size, the picture shrinks first, then the gaps |
+| The home film shows the game as it is now | If cars or maps change, it has to be filmed again: on the release list |
+| Something that worked breaks | One part at a time, the old one kept on its branch, all modes driven after each part |
+
+## Not in it
+The police chase (right after this, its own plan), a fuller open road, new versions of the maps, the smaller app, new game rules.
+
+## Raseel's answers (2026-12-21)
+1. Stops: none, only when everything is finished.
+2. A commit for each finished part on the branch: yes. No push.
+3. The fonts, and any other download: yes, without asking.
+4. About 10 MB for the film: yes, if it runs smoothly, and as a trailer (part 7).

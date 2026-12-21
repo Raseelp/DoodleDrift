@@ -13,7 +13,7 @@ In the order to work through them. Updated 2026-12-20. The plan behind the modes
 4. **The open road:** checkpoint rush is built (branch `checkpoint-rush`, docs/checkpoint-rush-plan.md), round two of it too (docs/checkpoint-rush-round2-plan.md), to be tried on the phone. Next for it: part 2, a fuller open road (plan first). Later: the police pursuit as an event in it. Then Escape, where Okami the cop chases you.
    - **Remind Raseel: part 2 of it, a fuller open road (plan first).** More and livelier things beside the road, in the town too, also from the other maps; new kinds of hills. Keep the pencil look and the style. Round 3 (his 15 points) is done: docs/checkpoint-rush-round3.md.
 5. **HUD and menu redesign:** the "vs your X" text overlaps, and winning a car should feel bigger.
-   - Designed and studied (2026-12-20), not built: it starts when Raseel says so.
+   - Designed and studied (2026-12-20), not built. The plan: docs/redesign-plan.md. It starts when Raseel says so.
    - **Right after it: the police chase** (Raseel, 2026-12-20). The new menu shows it as coming soon. Plan first.
 
 ## Later
@@ -27,6 +27,7 @@ In the order to work through them. Updated 2026-12-20. The plan behind the modes
 
 - **Turn off "continue" in the checkpoint rush** (`WITH["continue"]` in scripts/rush.gd): it is only for Raseel to try the game out.
 - **Set the real date on the "coming soon" map pages** of the new UI design: "15 January" in the drawings is only a placeholder (Raseel, 2026-12-20). No "a new map every week": a hopeful line without a promise ("more maps are on the way"), and a date shown only once there is one.
+- **Film the home page again** if cars or maps have changed since the film was made (docs/redesign-plan.md, part 7).
 
 10. Hide the dev options (unlock everything, forget my wins and the rest) and tidy the settings.
 11. Replace the Inazuma and Okami 3D models or get permission for them: their licences are non-commercial, so before any ads or sales.
