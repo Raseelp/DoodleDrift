@@ -130,6 +130,8 @@ func _freeze() -> void:
 	if kind != "pause" and not told:
 		told = true
 		Moments.play(self, g, info.get("moments", []))  # (what the run won, over the page: moments.gd)
+	if kind == "pause":
+		g.keep_run()  # (whichever way it is left from here, home, start over or the app closed, nothing made so far is lost)
 	phase = "frozen"
 	t = 0.0
 	held = 0.0
@@ -280,6 +282,8 @@ func _pause_stats() -> Array:
 		var s: Array = g.pause_stats()
 		if not s.is_empty():
 			return s
+	if g._just_drive():
+		return [["distance", Lino.thousands(int(g.dist)) + " m"]]
 	if best_read < 0:  # (read once while the page is up: it was read from storage every frame)
 		best_read = int(g._load().get_value("best", "score", 0))
 	var best := best_read

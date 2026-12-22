@@ -76,6 +76,8 @@ var why_over := ""
 var helped := false  # it was carried on after it had ended: no best from here on
 var away := false  # the game isn't the window in front
 var car_id := ""  # the car being driven
+var had := 0  # the best of this car before this run: stations,
+var had_m := 0  # and metres
 
 
 func _build(paper_tex: Texture2D) -> void:
@@ -106,7 +108,11 @@ func _build(paper_tex: Texture2D) -> void:
 
 func _ready() -> void:
 	super._ready()
-	car_id = String(_load().get_value("dev", "car", Vehicles.STARTER))
+	var cfg := _load()
+	car_id = String(cfg.get_value("dev", "car", Vehicles.STARTER))
+	had = int(cfg.get_value("rush", "stations_" + car_id, 0))
+	had_m = int(cfg.get_value("rush", "metres_" + car_id, 0))
+	quiet = true
 	if cans != null:
 		cans.setup(self)
 	if WITH["night"]:
@@ -405,14 +411,14 @@ func metres() -> int:
 	return int((_progress_len() - from_len) / 17.0)
 
 
-# ---------------------------------------------------------------- no points here
+# ---------------------------------------------------------------- no points to be seen here (they count for the total)
 
-func _score(_delta: float) -> void:
-	chain_on = on_road and speed > 60.0 and rad_to_deg(slip) > CHAIN_DEG  # (the people at the road still go by it)
+func _just_drive() -> bool:
+	return false
 
 
-func _bank_chain() -> void:
-	chain_on = false
+func _run_points() -> float:
+	return score + _chain_now()
 
 
 func _word(_text_: String, _p: Vector2, _col: Color) -> void:
@@ -478,16 +484,9 @@ func _over(why: String, hard: bool) -> void:
 		_play("crash", 0.0)
 		crowd_ooh(pos)
 		Game.vibrate(70)
-	var cfg := _load()
-	var id := String(cfg.get_value("dev", "car", Vehicles.STARTER))
-	var had := int(cfg.get_value("rush", "stations_" + id, 0))
-	var had_m := int(cfg.get_value("rush", "metres_" + id, 0))
 	var m := metres()
-	var better := not helped and (passed > had or passed == had and m > had_m)
-	if better:
-		cfg.set_value("rush", "stations_" + id, passed)
-		cfg.set_value("rush", "metres_" + id, m)
-		cfg.save(SAVE)
+	var better := _better()
+	keep_run()
 	scrib.save_seen()
 	if overlay != null and overlay is PauseNote:
 		overlay.queue_free()
@@ -498,6 +497,20 @@ func _over(why: String, hard: bool) -> void:
 		ui.add_child(note)
 		note.setup(self, false, "crash", {"why": why, "stations": passed, "m": m, "t": run_t, "new_best": better and passed > 0 and had + had_m > 0, "best": had, "best_m": had_m})
 		pause_btn.visible = false
+
+
+func _better() -> bool:
+	return not helped and (passed > had or passed == had and metres() > had_m)
+
+
+## The best so far is kept too, not only at the end: leaving through the pause lost it.
+func _keep(cfg: ConfigFile, more := 0) -> bool:
+	var some := super._keep(cfg, more)
+	if _better():
+		cfg.set_value("rush", "stations_" + car_id, passed)
+		cfg.set_value("rush", "metres_" + car_id, metres())
+		some = true
+	return some
 
 
 ## On from where it ended (rush_note.gd): on the middle of the road there, standing, with petrol to go on with.
@@ -552,6 +565,7 @@ func _notification(what: int) -> void:  # (drift.gd pauses a drive itself; a sto
 			_pause(true)
 		if state == "rest":
 			touches.clear()
+			keep_run()
 	elif what in [NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_APPLICATION_RESUMED] and state != "rest":  # (left during a stop: it ends in a pause)
 		away = false
 

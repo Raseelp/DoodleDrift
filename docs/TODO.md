@@ -1,6 +1,10 @@
 # Doodle Drift: to-do list
 
-In the order to work through them. Updated 2026-12-20. The plan behind the modes is docs/modes-plan.md; what happens after a win is docs/after-a-win-plan.md.
+In the order to work through them. Updated 2026-12-22. The plan behind the modes is docs/modes-plan.md; what happens after a win is docs/after-a-win-plan.md.
+
+## The order agreed on 2026-12-22
+
+The refined list with all phases is Raseel's `Doodle Drift TODO list.md` on the desktop. Phases 0 and 1 are built (docs/scoring.md): new scoring, one target for each map instead of medals, the points total, maps opening by points, just drive, records kept through the pause, tablets. Phase 2 (pages and buttons) comes next, when Raseel says so.
 
 ## Queue from Raseel (2026-12-21, in this order; ticked when built)
 
@@ -28,7 +32,7 @@ In the order to work through them. Updated 2026-12-20. The plan behind the modes
 
 ## Later
 
-6. Medals for each car, and one very hard top medal.
+6. (Replaced: one target and one hard target for each map, docs/scoring.md.)
 7. A daily road and a weekly challenge.
 8. Something to do after the last map.
 9. Racing other players' ghosts (needs online).
@@ -43,11 +47,10 @@ In the order to work through them. Updated 2026-12-20. The plan behind the modes
 - **Film the home page again** if cars or maps have changed since the film was made (docs/redesign-plan.md, part 7).
 
 10. Hide the dev options (unlock everything, forget my wins and the rest) and tidy the settings.
-11. Replace the Inazuma and Okami 3D models or get permission for them: their licences are non-commercial, so before any ads or sales.
-12. A credits page: the car models and the sounds (sounds/CREDITS.txt).
+11. The cars in the credits: all nine models are built by our own tools/make_car.gd (checked 2026-12-22: rebuilt, same points and size as those in the game), so the outside names are out of scripts/ui/credits.gd (Raseel, 2026-12-22: "yes its ours").
+12. A credits page: the sounds and music (sounds/CREDITS.txt, music/CREDITS.txt). The cars are our own.
 13. A smaller app: about 151 MB now, the target is 30 to 35 MB.
 14. New store pictures and text.
-15. Ad rewards, last.
 
 ## Decided
 

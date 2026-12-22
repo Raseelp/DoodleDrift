@@ -46,10 +46,6 @@ func _lines() -> String:
 	return "airport"
 
 
-func _gold() -> float:
-	return 88.0
-
-
 ## Where people walk: along the front, and over the road at the crossings.
 func _walks() -> Array:
 	return [[Vector2(760, 2470), Vector2(1900, 2470)], [Vector2(1100, 2500), Vector2(1100, 2930)], [Vector2(1900, 2500), Vector2(1900, 2930)], [Vector2(3200, 2520), Vector2(2000, 2520)], [Vector2(3080, 3050), Vector2(3600, 3050)],

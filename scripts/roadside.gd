@@ -289,6 +289,26 @@ func meet() -> void:
 				_shove(b, 0.75)
 
 
+## The way out of whatever solid the car stands in, with no bump (drift.gd _turning_back: it is carried, not driven). What is
+## light is knocked over as always.
+func way_out() -> Vector2:
+	if not g.on_upper.is_empty():
+		return Vector2.ZERO
+	_car_at()
+	var out := Vector2.ZERO
+	for it: Dictionary in _around(g.pos, 60.0):
+		var way := apart(car, it["foot"])
+		if way == Vector2.ZERO:
+			continue
+		if it["solid"]:
+			out += way
+			for k in 4:
+				car[k] += way
+		else:
+			_send(it)
+	return out
+
+
 # ---------------------------------------------------------------- what flies
 
 func _send(it: Dictionary) -> void:

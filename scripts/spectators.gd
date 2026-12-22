@@ -140,7 +140,7 @@ func update(delta: float) -> void:
 		# a call as the car comes at them fast ("whoa!"), or slides past close in a drift ("wooow!"): g.say keeps it to one voice at a time
 		if d2 < 130.0 * 130.0 and g.state == "play" and g.clock - float(p.get("said", -9.0)) > 8.0:
 			var toward := (at - car).normalized().dot(Vector2.from_angle(g.vdir))  # (1: the car is heading straight at them)
-			if g.chain_on and float(p.get("hype", 0.0)) > 0.6 and toward < 0.3:
+			if g.cheered() and float(p.get("hype", 0.0)) > 0.6 and toward < 0.3:
 				p["said"] = g.clock
 				g.say("wow", at, 3.0)
 			elif g.speed > 300.0 and toward > 0.7:
@@ -166,7 +166,7 @@ func update(delta: float) -> void:
 			var want := (car - at).angle()
 			p["look"] = float(p["look"]) + wrapf(want - float(p["look"]), -PI, PI) * (1.0 - exp(-delta * float(p["rate"])))
 		# excited: the car sliding past close
-		var near: bool = d2 < 280.0 * 280.0 and g.chain_on
+		var near: bool = d2 < 280.0 * 280.0 and g.cheered()
 		p["jump"] = float(p["jump"]) + delta * (11.0 if near else 0.0)
 		p["hype"] = clampf(float(p.get("hype", 0.0)) + (delta * 3.0 if near else -delta * 1.2), 0.0, 1.0)
 	near_dirty = gone

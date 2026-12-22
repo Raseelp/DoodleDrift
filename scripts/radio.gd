@@ -26,9 +26,9 @@ func setup(p_tracks: Dictionary, first: String) -> void:
 	_start(first if tracks.has(first) else "")
 
 
-## A dev setting change: "off" silences it; a track key starts that track next; anything else keeps going.
+## A setting changed: the music switched off silences it; a track key starts that track next; anything else keeps going.
 func choose(pick: String) -> void:
-	off = pick == "off" or not Game.music_on
+	off = not Game.music_on
 	if off:
 		for p in players:
 			p.stop()

@@ -1,15 +1,12 @@
 extends "res://scripts/timed_map.gd"
 ## The city, on match day: a lap through every part of it against the clock and your own ghost, or just a drive about.
-## The city itself is city_land.gd; the timing, the medals and the ghost are timed_map.gd's. A building may stand
+## The city itself is city_land.gd; the timing, the target and the ghost are timed_map.gd's. A building may stand
 ## between the camera and the car: it is seen through round the car, as an overpass is.
 
 const MAP_LOAD := true  # the loading page after "drive": the opening's letters filling with the map (ui/map_load.gd); false: the old pencil line
 const City = preload("res://scripts/city_land.gd")
 const Rival = preload("res://scripts/rival.gd")
 const Race = preload("res://scripts/race.gd")
-const GOLD := 81.0  # the Inazuma's, s (a first guess: a test driver takes 75)
-## The two slowest cars can't come near the Inazuma's gold: theirs is as far from the quickest lap there is (tools/racing_line.gd) as its own.
-const SLOWER := {"datsun": 1.24, "pickup": 1.24}
 const SEE := """
 uniform vec2 car_at;
 uniform float open = 0.0;  // how far the hole round the car is open
@@ -40,17 +37,13 @@ var race: Race  # this is a race (a duel, or an elimination), not a lap against 
 var shown := 0.0  # how far round the writing says: it fills up after a cut
 
 
-## What another place built on this one has of its own (mall_map.gd): its land, how many laps, the gold time, its first words.
+## What another place built on this one has of its own (mall_map.gd): its land, how many laps, its first words.
 func _place() -> City:
 	return City.new(self)
 
 
 func _laps() -> int:
 	return 1
-
-
-func _gold() -> float:
-	return GOLD
 
 
 ## The shader of what stands, changed if this place wants it.
@@ -137,6 +130,7 @@ func _ready() -> void:
 		widths.append(City.ROAD * 2.0)
 		lens.append(k * 14.0)
 	progress_i = 0
+	worth = float(DriftPoints.WORTH.get(_lines(), 1.0))
 	city.start()
 	arrow = DrawNode.new()  # (over the buildings)
 	arrow.draw_fn = _draw_arrow
@@ -232,6 +226,8 @@ func _reset() -> void:
 	slide = Vehicles.new_slide()
 	car_z = 0.0
 	_bank_chain()
+	pts_from = int(score)
+	paid = 0
 	airborne = false
 	lap_on = false
 	if over_t >= 0.0:
@@ -321,8 +317,9 @@ func _notification(what: int) -> void:
 ## Home, at what has just been opened: an elimination opens a map, the rest a way to play this one.
 func see_it() -> void:
 	var menu: GDScript = StartPage.HomeMenu
+	var to := opened_map if opened_map != "" else _lines()
 	for i in menu.MAPS.size():
-		if menu.MAPS[i]["id"] == _lines():
+		if menu.MAPS[i]["id"] == to:
 			menu.map_i = i
 			menu.last_map = i
 	menu.arrive = "maps" if race != null and race.knocks else "modes"
@@ -379,8 +376,25 @@ func _marks() -> void:
 
 
 func _score(delta: float) -> void:
-	if not watching and race == null:  # (no points in a race)
+	quiet = race != null  # (in a race they are counted for the points total alone)
+	if not watching and (race == null or race.phase == "race"):
 		super._score(delta)
+
+
+## (along the lap: the road's own list isn't followed on these maps)
+func _road_turn() -> float:
+	var n := city.way.size()
+	return wrapf(city._dir((at_i + 16) % n).angle() - city._dir((at_i + n - 6) % n).angle(), -PI, PI)
+
+
+func _run_points() -> float:
+	if race != null:
+		return score - pts_from + _chain_now() if race.phase == "race" else 0.0
+	return super._run_points()
+
+
+func cheered() -> bool:
+	return chain_on and race == null
 
 
 func _engine(delta: float) -> void:
@@ -428,7 +442,7 @@ func _look_back(delta: float) -> void:
 			_passed(past)
 
 
-## The lap goes on from k. The penalty is the time that was saved: what the part left out takes at a bronze medal's pace, or
+## The lap goes on from k. The penalty is the time that was saved: what the part left out takes at the pace of a lap that only just makes the time limit, or
 ## at the driver's own on this lap if that is slower, less the time spent off it. (So cutting never pays.)
 func _cut(k: int) -> void:
 	var slow := _slow()
@@ -448,9 +462,9 @@ func _cut(k: int) -> void:
 	_found()
 
 
-## Points of the lap a second, at a bronze medal's pace.
+## Points of the lap a second, at the pace of a lap that only just makes the time limit.
 func _slow() -> float:
-	return city.way.size() * _laps() / float(_targets("run")[2])
+	return city.way.size() * _laps() / float(DriftPoints.LIMIT[_map_key()])
 
 
 ## Over the line at the end of a lap, or past it by `past` points of the next one (the time those take belongs to that one).
@@ -531,12 +545,6 @@ func _gates(was: Vector2, delta: float) -> void:
 
 func _hits(_was: Vector2) -> void:
 	roadside.meet()
-
-
-func _targets(_kind: String) -> Array:
-	var times: Dictionary = MEDALS["run"]
-	var gold: float = _gold() * float(SLOWER.get(car_id, lerpf(1.0, float(times.get(car_id, times["evo"])) / float(times["evo"]), 0.5)))
-	return [gold, gold * 1.1, gold * 1.28]
 
 
 ## Whether something stands between the camera and the car: down the screen from it, and tall enough there.
@@ -635,7 +643,7 @@ func pause_stats() -> Array:
 
 func _lap_frac() -> float:
 	var n := float(city.way.size())
-	return clampf(((lap_no - 1) + shown / n) / _laps(), 0.0, 1.0) if n > 0 else 0.0
+	return clampf(((lap_no - 1) + shown / n) / (race.laps if race != null else _laps()), 0.0, 1.0) if n > 0 else 0.0
 
 
 ## A layer of its own over the buildings (the maps draw what flies on it). The red arrow that pointed along the lap was

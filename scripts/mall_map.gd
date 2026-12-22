@@ -31,10 +31,6 @@ func _lines() -> String:
 	return "mall"
 
 
-func _gold() -> float:
-	return 100.0
-
-
 func _hint() -> String:
 	return "Follow the road. Look out for other cars."
 

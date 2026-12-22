@@ -87,6 +87,8 @@ func new_page(at: float) -> void:
 		_teach("red", at)
 		return
 	var kind: String = g.scrib._cycle("chapter", ["plain", "red", "marked", "plain"])
+	if kind == "marked" and g._just_drive():  # (its cones and marks are there for points)
+		kind = "plain"
 	if kind == chapters[chapters.size() - 1][1]:
 		return
 	chapters.append([at, kind])

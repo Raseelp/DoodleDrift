@@ -88,7 +88,7 @@ func watch(next: Dictionary) -> void:
 	g.car_vz = 0.0
 	g.car_z = g._ground(g.pos)
 	g.pause_btn.visible = false
-	g.chain_on = false
+	g._bank_chain()
 	v0 = maxf(g.speed, 150.0)
 	secs = clampf(1.45 * FROM / v0, 1.5, 2.1)
 	side0 = (g.pos - Vector2(st["c"])).dot(st["back"])

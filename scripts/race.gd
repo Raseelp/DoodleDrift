@@ -427,10 +427,13 @@ func _finish(first: bool) -> void:
 	opens = ""
 	leads = false
 	through = knocks and fell == 0 and place <= THROUGH
-	if through:
-		_keep_place()
-	prize = won and not knocks and _take_car()
+	var cfg: ConfigFile = g._load()  # (all of it in one write: the car is still going)
+	var placed := through and _keep_place(cfg)
+	prize = won and not knocks and _take_car(cfg)
 	leads = leads or prize
+	g._bank_chain()
+	if g._keep(cfg, _bonus()) or placed or prize:
+		cfg.save(g.SAVE)
 	my_time = t
 	for one in rivals:
 		one.out_t -= t  # (the clock starts again)
@@ -443,6 +446,13 @@ func _finish(first: bool) -> void:
 		g._celebrate()
 		g._play("cheer_big", -8.0, 1.0)
 	Game.vibrate(25)
+
+
+## Points for how it ended, on top of the drifting done in it (drift_points.gd WIN).
+func _bonus() -> int:
+	if knocks:
+		return int(g.DriftPoints.WIN[str(place)]) if through else 0
+	return int(g.DriftPoints.WIN["duel"]) if won else 0
 
 
 # ---------------------------------------------------------------- the cars touch
@@ -610,8 +620,7 @@ func cover() -> float:
 
 
 ## The car you beat is yours from now on (saved at once: nothing that happens after can lose it). False if you had won it before.
-func _take_car() -> bool:
-	var cfg: ConfigFile = g._load()
+func _take_car(cfg: ConfigFile) -> bool:
 	var id := rivals[0].id
 	if g.Vehicles.won(cfg, id):
 		return false
@@ -621,13 +630,11 @@ func _take_car() -> bool:
 	cfg.set_value("garage", "won", mine_now)
 	opens = Ladder.news(cfg, before)
 	cfg.set_value("news", "cars", Ladder.due(cfg, "cars") + [id])  # (it comes to the pit the next time you are there: garage.gd)
-	cfg.save(g.SAVE)
 	return true
 
 
-## Your best place in this map's elimination, saved at once (what comes after it will open by it).
-func _keep_place() -> void:
-	var cfg: ConfigFile = g._load()
+## Your best place in this map's elimination, into the save (what comes after it will open by it). True: it is a better one.
+func _keep_place(cfg: ConfigFile) -> bool:
 	if place < int(cfg.get_value("knockout", g._lines(), 9)):
 		var before := Ladder.opened(cfg)
 		var new_map := int(cfg.get_value("knockout", g._lines(), 9)) > THROUGH
@@ -636,7 +643,8 @@ func _keep_place() -> void:
 		leads = opens != ""
 		if new_map and g._lines() == Ladder.ORDER[-1]:
 			opens = "That was the last map."
-		cfg.save(g.SAVE)
+		return true
+	return false
 
 
 func _write_up() -> void:
@@ -655,7 +663,7 @@ func _write_up() -> void:
 		if won:
 			d["strip"] = ["the " + r.title, "by %.2f s" % gap, Lino.GOLD]
 			if prize:
-				d["wins"] = [["medal3", "gold medal"], ["car:" + r.id, r.title], ["lock", "elimination"]]
+				d["wins"] = [["car:" + r.id, r.title], ["lock", "elimination"]]
 		else:
 			d["strip"] = ["%.2f s behind the %s" % [gap, r.title], "", Lino.INK]
 			d["row"] = {"n": 24, "u": 24.0 * clampf((my_time - gap) / maxf(my_time, 0.01), 0.0, 1.0), "col": Lino.INK, "cap": "to the " + r.title}
@@ -675,7 +683,7 @@ func _write_up() -> void:
 			else:
 				d["strip"] = ["through", placed, Lino.GOLD]
 			if opens != "":
-				d["wins"] = [["medal3", "gold medal"], ["car:" + String(Ladder.PRIZE.get(map, "")), Lino.car_name(Ladder.PRIZE.get(map, ""))], ["podium%d" % place, placed + " place"]]
+				d["wins"] = [["car:" + String(Ladder.PRIZE.get(map, "")), Lino.car_name(Ladder.PRIZE.get(map, ""))], ["podium%d" % place, placed + " place"]]
 		else:
 			d["title"] = placed
 			d["strip"] = ["%.1f s behind 2nd" % gap, "", Lino.INK]

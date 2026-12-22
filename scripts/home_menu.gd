@@ -45,7 +45,7 @@ const MODES := {
 	"winter": {"name": "Drift trial", "lines": ["Once round the whole village.", "The snow and the ice are slippery."]},
 	"winter_duel": {"name": "Duel", "lines": ["Two laps against the Tsuki.", "The first over the line wins."], "wins": "r34"},
 	"winter_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
-	"endless": {"name": "Free run", "lines": ["Drift as far as you can.", "The road never ends."]},
+	"endless": {"name": "Just drive", "lines": ["One road with no end.", "No clock, no points."]},
 	"rush": {"name": "Checkpoint rush", "lines": ["Get to the next petrol station", "before the tank is empty."]},
 }
 
@@ -748,12 +748,11 @@ func _best_of(id: String) -> String:
 	match id:
 		"city", "mall", "airport", "winter":
 			var kept: String = Ladder.KEPT[id]
-			var won := int(cfg.get_value(kept, "medal_run", 0))
 			var pts: bool = preload("res://scripts/drift_points.gd").ON  # (the drift trial keeps its best points apart: timed_map.gd)
-			var best := float(cfg.get_value(kept, ("pts_run_%s" if pts else "run_%s") % String(cfg.get_value("dev", "car", "datsun")), 0.0))
+			var best := float(cfg.get_value(kept, ("pts2_run_%s" if pts else "run_%s") % String(cfg.get_value("dev", "car", "datsun")), 0.0))
 			var said := PackedStringArray()
-			if won > 0:
-				said.append(["", "bronze", "silver", "gold"][won])
+			if Ladder.reached(cfg, id):
+				said.append("target reached")
 			if best > 0.0 and pts:
 				said.append("best %s points in this car" % Lino.thousands(roundi(best)))
 			elif best > 0.0:
@@ -773,7 +772,7 @@ func _best_of(id: String) -> String:
 			return ("best %d station%s, %d m in this car" % [n, "" if n == 1 else "s", m] if n > 0 else "best %d m in this car" % m) if m > 0 else ""
 		"open_road", "endless":
 			var s := int(cfg.get_value("best", "score", 0))
-			return "best %d" % s if s > 0 else ""
+			return "best %d" % s if s > 0 and not g._just_drive() else ""
 	return ""
 
 

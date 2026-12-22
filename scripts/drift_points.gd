@@ -1,28 +1,36 @@
 extends RefCounted
-## Time attack scores drift points instead of time (Raseel, 2026-12-21): the switch, the medal targets and the lap's time
-## limit, read by timed_map.gd (the laps) and ui/front.gd (the map page). ON false: the timed laps as they were.
+## Drift points: how they are counted, each map's target and time limit, what is paid besides, and what the points open. Read
+## by drift.gd (the scoring), timed_map.gd (the laps), race.gd (the bonus for winning), ladder.gd (the maps) and ui/front.gd.
+## Every number here was measured with tools/score_bot.gd (docs/scoring.md says how, and what came out).
 
-const ON := true
-const RATE := 170.0  # gold points for each second of the map's gold time (hard on purpose)
-const MEDALS := [1.0, 0.6, 0.35]  # gold, silver, bronze as parts of gold
-## Each map's share of RATE, so gold is as hard everywhere: about 3 times what a test bot drifting the whole lap
-## scored there (city 5,800, airport 3,700, parking lot 3,900, winter 8,900 with the starter car, 2026-12-21). The
-## airport and the parking lot have fewer corners to drift; the winter village's ice keeps the car sliding.
-const MAP_K := {"city": 1.0, "airport": 0.6, "mall": 0.55, "winter": 1.12}
-## The time a lap must be done in, as a part of the map's gold time: strict, a little over what the bot took drifting
-## the whole lap (city 114 s, airport 109, parking lot 122, winter 151 with the starter car), so gold has to be won
-## in about as long as a clean drifting lap takes. Faster cars get less time, as they get lower targets.
-const LIMIT := true
-const LIMIT_K := {"city": 1.25, "airport": 1.1, "mall": 1.1, "winter": 1.2}
+const ON := true  # the drift trial scores drift points. false: a lap against the clock, its time limit the time to beat
+## A drift pays only where the road bends to its side, more the faster it goes. A change of sides raises the multiplier
+## only if the drift before it earned something, and the higher multiplier pays from then on, not for what was driven
+## before. On a straight the number just stops climbing. false: every slide pays, and the whole chain is multiplied at its end.
+const SCORE_V2 := true
+const TOP := 4  # the highest multiplier (SCORE_V2)
+const BEND := [0.10, 0.34]  # rad the road turns round the car: from here a drift pays, and here it pays all
+const EASE := 0.3  # s it takes to pay fully, or to stop paying
+## The open road's free run is "just drive": no points, no end. Over a red line the car is turned back onto the road.
+## false: the free run as it was (points, a best, and a crash that ends it).
+const JUST_DRIVE := true
+
+## One target for each map, the same for every car (Raseel, 2026-12-22): a bit hard with the car a player has by then (city
+## Kumo, airport Doro, parking lot Inazuma, winter village Kaze S2). Reaching it opens the duel.
+const TARGET := {"city": 8500, "airport": 9500, "mall": 10500, "winter": 12500}
+const HARD := {"city": 11500, "airport": 13000, "mall": 14500, "winter": 17000}  # for the special paints, later: a first guess, nothing reads it yet
+## What a drift is worth on each map. As driven, the parking lot's few bends gave the least of all and the village's ice three
+## times the city's; so the targets rise from map to map, and no map is the one to earn points on.
+const WORTH := {"city": 1.0, "airport": 1.0, "mall": 1.5, "winter": 0.5}
+const LIMIT := {"city": 125, "airport": 120, "mall": 120, "winter": 120}  # s a lap may take
+const LEFT_PTS := 150  # points for each second left at the line
+const WIN := {"duel": 3000, "1": 4000, "2": 3000}  # for winning a duel, and for 1st and 2nd in an elimination
 
 
-## Gold in points for a gold time on a map.
-static func gold(gold_time: float, map := "") -> float:
-	return snappedf(gold_time * RATE * float(MAP_K.get(map, 1.0)), 100.0)
+static func target(map: String) -> float:
+	return float((TARGET if ON else LIMIT).get(map, 0))
 
 
-## The seconds a lap may take on a map (0: no limit).
-static func limit(gold_time: float, map := "") -> float:
-	if not (ON and LIMIT):
-		return 0.0
-	return snappedf(gold_time * float(LIMIT_K.get(map, 1.2)), 5.0)
+## The seconds a lap may take (0: no limit).
+static func limit(map: String) -> float:
+	return float(LIMIT.get(map, 0)) if ON else 0.0

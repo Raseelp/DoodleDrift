@@ -55,6 +55,8 @@ const CARS := {
 	"datsun": {"name": "Kumo", "sheet": "res://cars/kumo.png", "px": 192, "painted": 154, "fx": "smoke"},  # (our own car: tools/make_car.gd)
 }
 const Vehicles = preload("res://scripts/vehicles.gd")
+const Ladder = preload("res://scripts/ladder.gd")
+const DriftPoints = preload("res://scripts/drift_points.gd")
 ## Papers: seamless textures, no printed lines.
 const PAPERS := {
 	"white": {"name": "White printer", "tex": "res://paper/white.jpg"},
@@ -215,7 +217,6 @@ const TRACKS := {
 }
 const MUSIC_CHOICES := {
 	"shuffle": {"name": "Shuffle"},
-	"off": {"name": "Off"},
 	"black_diamond": {"name": "Black Diamond (drum & bass)"},
 	"space_city": {"name": "Space City (synthwave)"},
 	"awake": {"name": "Awake! (breakbeat)"},
@@ -415,6 +416,8 @@ var mult := 1
 ## (side_pts) has SWITCH_PTS in it. A short grace (longer while swapping) carries the chain over a dip;
 ## when it runs out, or on the line, a bump or a crash, the whole chain is banked: stamped in red ink and
 ## counted into the total.
+## Since 2026-12-22 a drift pays only where the road bends to its side, and the combo no longer multiplies the whole
+## chain: drift_points.gd SCORE_V2 (false: as above).
 var flights: Array = []  # clip points flying up to the chain: {pts, from (screen), t, col}
 const FLIGHT := 0.55  # how long they take to reach it
 var live_t := -9.0  # when clip points last landed in the chain (its pulse)
@@ -428,6 +431,10 @@ var chain_pts := 0.0
 var chain_side := 0.0
 var chain_grace := 0.0  # seconds left before an idle chain is banked
 const CHAIN_GRACE := 0.6  # just long enough to swing through a side switch
+var bend_pay := 0.0  # how much a drift pays here, 0 to 1, eased (drift_points.gd BEND)
+var worth := 1.0  # what a drift is worth on this map (drift_points.gd WORTH)
+var quiet := false  # the points are counted but never shown or heard (a race, the checkpoint rush)
+var paid := 0  # of this run's points, how many are in the points total already (_pay)
 const SWITCH_PTS := 80.0  # a side switch only raises the combo once the meter has this many points (as shown, before the combo)
 const SWAP_GRACE := 1.4  # ... but swinging over to the other side (holding it) may take this long in all
 const CHAIN_DEG := 25.0  # below this angle the chain is not being kept up
@@ -1966,8 +1973,74 @@ func _notification(what: int) -> void:
 ## and carries the car round (deeper the longer it's held); letting go or switching sides swings it back like a
 ## pendulum. How easily depends on the car (vehicles.gd: its tier and its character).
 func _drive(delta: float) -> void:
+	if back_t >= 0.0:
+		_turning_back(delta)
+		return
+	back_safe = maxf(0.0, back_safe - delta)
 	_steer(delta)
 	_move(delta)
+
+
+## Just drive (drift_points.gd JUST_DRIVE): over a red line, or far off the road, the car is carried back to the road's middle
+## and set going along it. It eases from the way it was going into the road's, with no stop and no spin.
+const BACK_LEN := 0.9  # s it takes
+const BACK_SPEED := 170.0  # the speed it comes back at, at most
+const BACK_SAFE := 1.0  # s after it in which no line counts, so one slide isn't turned back twice
+var back_t := -1.0  # s since it began (-1: not now)
+var back_safe := 0.0
+var back_pos := Vector2.ZERO  # where it would have gone on to,
+var back_dir := 0.0  # which way,
+var back_slip := 0.0  # how far round it was,
+var back_l := 0.0  # and how far along the road it is
+var back_off := Vector2.ZERO  # how far a building in the way has pushed it aside
+
+
+func _turn_back() -> void:
+	if back_t >= 0.0 or back_safe > 0.0:
+		return
+	back_t = 0.0
+	back_pos = pos
+	back_dir = vdir
+	back_slip = wrapf(heading - vdir, -PI, PI)
+	back_l = lens[progress_i]
+	back_off = Vector2.ZERO
+	chain_on = false
+
+
+func _turning_back(delta: float) -> void:
+	back_t += delta
+	var u := smoothstep(0.0, BACK_LEN, back_t)
+	speed = move_toward(speed, minf(speed, BACK_SPEED), 260.0 * delta)
+	back_pos += Vector2.from_angle(back_dir) * speed * (1.0 - u) * delta
+	back_l += speed * delta
+	var f := clampf((back_l - lens[0]) / STEP, 0.0, road.size() - 2.0)
+	var i := int(f)
+	back_off *= exp(-delta * 5.0)
+	pos = back_pos.lerp(road[i].lerp(road[i + 1], f - i), u) + back_off
+	vdir = lerp_angle(back_dir, _dir_at(i), u)
+	heading = vdir + back_slip * (1.0 - u)
+	var aside := roadside.way_out().limit_length(600.0 * delta)  # (round the corner of a building, not through it; a little each frame, no jump)
+	pos += aside
+	back_off += aside
+	slip = absf(back_slip) * (1.0 - u)
+	drift_amt = clampf(slip / 0.7, 0.0, 1.0)
+	yaw = 0.0
+	on_road = true
+	_input_side()  # (a hold let go of meanwhile)
+	airborne = false
+	car_vz = 0.0
+	car_z = _ground(pos)
+	prev_y = pos.y
+	if back_t >= BACK_LEN:
+		back_t = -1.0
+		back_safe = BACK_SAFE
+		slide = Vehicles.new_slide()
+		slip_v = 0.0
+		steer = 0.0
+		shove = Vector2.ZERO
+		wall_t = 0.0
+		wall_w = 0.0
+		wall_v = INF
 
 
 func _steer(delta: float) -> void:
@@ -2055,7 +2128,8 @@ func _move(delta: float) -> void:
 	var was := on_road
 	on_road = in_lot or _off_line(wh[0], i) < half or _off_line(wh[1], i) < half
 	if was and not on_road:
-		_word("line", pos, Lino.INK)
+		if not _just_drive():
+			_word("line", pos, Lino.INK)
 		_bank_chain()  # a broken chain still counts
 	# Off the line the paper drags: the car eases down (never stops) so it can be steered back, and picks up
 	# again gently once it's back between the lines.
@@ -2079,7 +2153,8 @@ func _move(delta: float) -> void:
 		return
 	var out_side := signf((pos - road[i]).dot(Vector2.from_angle(_dir_at(i) + PI * 0.5)))
 	if off > half + 34.0 and not _open_edge(lens[i], out_side) and (inks.red_here(lens[i]) or street.red_side_at(lens[i], out_side)):  # fully over a red line (a bridge's, or one beside a building)
-		inks.mark_out(pos)
+		if not _just_drive():
+			inks.mark_out(pos)
 		_crash("Over the red line")
 	if off > half + 170.0:
 		_crash("Lost the road")
@@ -2534,7 +2609,13 @@ func _load_engine(car_id: String) -> void:
 
 ## The music is a session-long radio (radio.gd) on the root, so it carries on across runs.
 func _radio() -> void:
-	var pick := String(_load().get_value("dev", "music", "shuffle"))
+	var cfg := _load()
+	var pick := String(cfg.get_value("dev", "music", "shuffle"))
+	if pick == "off":  # (2026-12-22) "off" left the list of tracks: who had chosen it has the music switched off instead
+		pick = "shuffle"
+		cfg.set_value("dev", "music", pick)
+		cfg.save(SAVE)
+		Game.set_setting("music", false)
 	var r: Node = get_tree().root.get_node_or_null("Radio")
 	if r == null:
 		r = Radio.new()
@@ -2543,7 +2624,7 @@ func _radio() -> void:
 		var paths := {}
 		for k in TRACKS:
 			paths[k] = TRACKS[k]["path"]
-		r.off = pick == "off" or not Game.music_on
+		r.off = not Game.music_on
 		r.setup(paths, pick)
 	else:
 		r.choose(pick)
@@ -2838,8 +2919,31 @@ func _engine(delta: float) -> void:
 
 # ---------------------------------------------------------------- scoring and hits
 
+## How far the road turns round the car, from a little behind it to well ahead (rad; +: to the right).
+func _road_turn() -> float:
+	return wrapf(_dir_at(mini(road.size() - 1, progress_i + 28)) - _dir_at(maxi(0, progress_i - 10)), -PI, PI)
+
+
+func _just_drive() -> bool:
+	return DriftPoints.JUST_DRIVE
+
+
+## The people at the road see a drift.
+func cheered() -> bool:
+	return chain_on
+
+
+## The chain's points as they stand.
+func _chain_now() -> float:
+	return (chain_pts if DriftPoints.SCORE_V2 else chain_pts * mult) if chain_on else 0.0
+
+
 func _score(delta: float) -> void:
+	if _just_drive():
+		chain_on = on_road and speed > 60.0 and rad_to_deg(slip) > CHAIN_DEG  # (the people at the road still go by it)
+		return
 	var side := signf(wrapf(heading - vdir, -PI, PI))
+	var v2 := DriftPoints.SCORE_V2
 	if rad_to_deg(slip) > CHAIN_DEG and on_road:
 		if not chain_on:  # a new chain
 			for st in stamps:  # a stamp still sitting where the chain is shown flies off now, out of its way
@@ -2855,12 +2959,13 @@ func _score(delta: float) -> void:
 			var earned := side_pts >= SWITCH_PTS
 			if earned:  # cashed in: the meter starts again; not full yet, it carries over to the new side
 				side_pts = 0.0
-			if earned and mult < 9:
+			if earned and mult < (DriftPoints.TOP if v2 else 9):
 				mult += 1
 				mult_t = clock
 				best_combo = maxi(best_combo, mult)
-				_word("×%d" % mult, pos + Vector2(0, -40), Lino.INK)
-				_play("combo", -4.0, pow(2.0, (mult - 2) / 6.0), false)  # a whole tone higher with each combo step
+				if not quiet:
+					_word("×%d" % mult, pos + Vector2(0, -40), Lino.INK)
+					_play("combo", -4.0, pow(2.0, (mult - 2) / 6.0), false)  # a whole tone higher with each combo step
 		chain_grace = CHAIN_GRACE
 		swap_wait = false
 		var deg := rad_to_deg(slip)
@@ -2868,13 +2973,19 @@ func _score(delta: float) -> void:
 		var angle := lerpf(0.4, 1.0, steep) * (1.0 - smoothstep(85.0, 100.0, deg))  # a shallow slide still pays 40%, most from 65; past 90 is a spin
 		var pace := clampf(speed / DRIFT_FLOOR, 0.2, 1.0)  # full pay at drift speed (a drift scrubs the car down to DRIFT_FLOOR); less only when crawling
 		var edge := absf(widths[progress_i] * 0.5 - pos.distance_to(road[progress_i]))
-		var close := 1.6 if edge < 26.0 and hud_style != "lap" else 1.0  # drifting along the edge of the line pays more (not on the laps: they don't follow road[] there, timed_map._track)
+		var close := 1.6 if edge < 26.0 and hud_style != "lap" and not v2 else 1.0  # drifting along the edge of the line pays more (not on the laps: they don't follow road[] there, timed_map._track)
 		var got := 120.0 * angle * pace * close * inks.score_mul(lens[progress_i], pos) * delta  # before the combo
+		if v2:
+			var bend := _road_turn()
+			bend_pay = move_toward(bend_pay, smoothstep(DriftPoints.BEND[0], DriftPoints.BEND[1], absf(bend)) if signf(bend) == side else 0.0, delta / DriftPoints.EASE)
+			var slow := DRIFT_FLOOR * 0.75
+			got *= bend_pay * 2.0 * pow(clampf((speed - slow) / (float(hd["SPEED"]) * 0.9 - slow), 0.0, 1.2), 1.5)
 		side_pts += got
-		chain_pts += got
+		chain_pts += got * (mult * worth if v2 else 1.0)
 		if int(chain_pts / 500.0) > chain_mile:  # every 500 points in the chain
 			chain_mile = int(chain_pts / 500.0)
-			_play("coin", -3.0, 1.45)
+			if not quiet:
+				_play("coin", -3.0, 1.45)
 	elif chain_on:
 		# Holding the other side (straight away, or pressed again before the short wait ran out after letting
 		# go): it's a swap, so the chain waits for the car to swing through. Just straightening up does not.
@@ -2885,7 +2996,8 @@ func _score(delta: float) -> void:
 		chain_grace -= delta
 		if chain_grace <= 0.0:
 			_bank_chain()
-	_clips()
+	if not quiet:
+		_clips()
 
 
 ## Cones and boxes (inks.gd): the nose near the cone, the tail in the box, while drifting. CLIP 150, PERFECT
@@ -2919,7 +3031,7 @@ func _clips() -> void:
 func _bank_chain() -> void:
 	flights.clear()
 	if chain_on and chain_pts >= 5.0:
-		_stamp_points(int(chain_pts * mult), mult)  # the combo multiplies the whole chain here
+		_stamp_points(int(_chain_now()), mult)
 	chain_on = false
 	chain_pts = 0.0
 	mult = 1
@@ -2927,6 +3039,8 @@ func _bank_chain() -> void:
 
 func _stamp_points(pts: int, combo := 1, label := "") -> void:
 	score += pts
+	if quiet:
+		return
 	if label == "":
 		label = "BIG DRIFT" if pts > 1500 else "DRIFT"
 	stamps.append({"pts": pts, "t": clock, "rot": rng.randf_range(-0.22, 0.22), "seed": rng.randi() % 100000, "combo": combo, "label": label})
@@ -2934,8 +3048,40 @@ func _stamp_points(pts: int, combo := 1, label := "") -> void:
 	Game.vibrate(12)
 
 
+## The points this run has made so far that belong in the points total (ladder.gd): the maps, a race and the rush say theirs.
+func _run_points() -> float:
+	return 0.0
+
+
+## This run's points that aren't in the total yet, and `more` besides, into it. The caller saves.
+func _pay(cfg: ConfigFile, more := 0) -> void:
+	var p := int(_run_points())
+	Ladder.add_points(cfg, maxi(0, p - paid) + more)
+	paid = maxi(paid, p)
+
+
+## What the run has made is kept, however it is left from here (pause_note.gd, once it stands still; out of time; the end).
+func keep_run(more := 0) -> void:
+	var cfg := _load()
+	if _keep(cfg, more):
+		cfg.save(SAVE)
+
+
+## The same into a save that is open already (a write takes some ms: one a frame, however much there is to keep). True: there was something.
+func _keep(cfg: ConfigFile, more := 0) -> bool:
+	if more <= 0 and int(_run_points()) <= paid:
+		return false
+	var before := Ladder.opened(cfg)
+	_pay(cfg, more)
+	Ladder.news(cfg, before)
+	return true
+
+
 func _crash(why: String) -> void:
 	if state != "play":
+		return
+	if _just_drive():
+		_turn_back()
 		return
 	_bank_chain()  # a broken chain still counts
 	for st in stamps:  # the slow-motion freezes before a stamp could fly: count it into the total now
@@ -3357,6 +3503,9 @@ func _draw_top(n: Node2D) -> void:
 func _draw_hud(n: Node2D) -> void:
 	if state in ["home", "intro"]:
 		return
+	if _just_drive():
+		_draw_lesson(n)
+		return
 	if hud_best < 0:
 		hud_best = int(_load().get_value("best", "score", 0))
 	var t0 := _top()
@@ -3415,7 +3564,8 @@ func _draw_hud(n: Node2D) -> void:
 				live_t = clock  # landed: the chain number pops
 		flights = still
 		var txt := "+" + Lino.thousands(int(chain_pts - flying))
-		var mx := mult >= 9
+		var most := DriftPoints.TOP if DriftPoints.SCORE_V2 else 9
+		var mx := mult >= most
 		var q := "MAX" if mx else "×%d" % mult
 		var w := maxf(292.0, Lino.width(txt, 100) + Lino.width(q, 52) + 70.0)
 		var kk := Lino.pop(clock - live_t, 0.2, 0.1)
@@ -3427,7 +3577,7 @@ func _draw_hud(n: Node2D) -> void:
 		n.draw_set_transform(live + Vector2(0, 74) * (1.0 - kk) + Vector2(w / 2 - 22, 92 - 18) * kk, 0.0, Vector2(kk * mk, kk * mk))
 		Lino.text(n, q, Vector2(0, 18), 52, Lino.PAPER if mx else (Color("ff8a6e") if f >= 1.0 else Lino.PAPER), 1)
 		n.draw_set_transform(live + Vector2(0, 74) * (1.0 - kk), 0.0, Vector2(kk, kk))
-		Lino.cuts(n, -w / 2 + 22, 108, w - 44, 24, 9, 9.0 if mx else mult + f * 0.98, Lino.PAPER, Lino.DEEP_RED if mx else Lino.DIM)
+		Lino.cuts(n, -w / 2 + 22, 108, w - 44, 24, most, float(most) if mx else mult + f * 0.98, Lino.PAPER, Lino.DEEP_RED if mx else Lino.DIM)
 		var g := clampf(chain_grace / (SWAP_GRACE if swap_wait else CHAIN_GRACE), 0.0, 1.0)  # the time left to keep the chain
 		n.draw_line(Vector2(-w / 2 + 22, 140), Vector2(-w / 2 + 22 + (w - 44) * g, 140), Color(Lino.PAPER, 0.55), 3.0)
 		n.draw_set_transform(Vector2.ZERO)

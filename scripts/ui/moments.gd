@@ -1,6 +1,6 @@
 class_name Moments
 extends Control
-## The big moments (the redesign's part 6): a medal, the duel opens, a car is yours, a map opens, everything unlocked.
+## The big moments (the redesign's part 6): the duel opens, a car is yours, a map opens, everything unlocked.
 ## Each is a full page that draws itself in; a touch finishes it, a touch after that goes on, and its button goes into what
 ## was won. They play over the end page of the run that won them; any missed (the game was closed) play over the home
 ## page the next time. What is still to be shown is kept in the save ([news] open / cars, the ladder's), and each is
@@ -20,7 +20,7 @@ var md: MapDraw
 var md_t := 0.0
 var md_go := false  # the map moment's drawing has started (it is made, with its pictures, as the moment starts: _next)
 var md_place := -1  # the place in the elimination that opened the map (read from the save once, not each frame)
-const LEN := {"medal": 2.2, "duel": 1.9, "car": 2.8, "map": 3.2, "all": 3.2}  # s until each stands still
+const LEN := {"duel": 1.9, "car": 2.8, "map": 3.2, "all": 3.2}  # s until each stands still
 
 var g: Node
 var list: Array = []  # {kind, ...}, played in order
@@ -31,7 +31,7 @@ var done_fn := Callable()  # (when the last one is gone)
 var try := false  # made-up ones (test switches): the save is not touched
 
 
-## What is waiting in the save, in the order it is shown. `first` (a medal from the run) goes before it.
+## What is waiting in the save, in the order it is shown. `first` (something of the run's own) goes before it.
 static func waiting(cfg: ConfigFile, first: Array = []) -> Array:
 	var out: Array = first.duplicate()
 	for id: String in Ladder.due(cfg, "open"):
@@ -132,8 +132,6 @@ func _next() -> void:
 	if not try:
 		cfg.save(g.SAVE)
 	match cur["kind"]:
-		"medal":
-			Sfx.ui("ui/medal", -4.0)
 		"duel":
 			Sfx.ui("ui/stamp_1", -4.0, 0.8)
 		"car", "map":
@@ -178,8 +176,6 @@ func _draw() -> void:
 	var f := clampf((_bottom() - _top() - 154.0) / 1126.0, 0.6, 1.0)  # (a short screen: all of it smaller, above the buttons)
 	draw_set_transform(Vector2(size.x * (1.0 - f) / 2.0, _top() * (1.0 - f)), 0.0, Vector2(f, f))
 	match cur["kind"]:
-		"medal":
-			_medal()
 		"duel":
 			_duel()
 		"car":
@@ -218,37 +214,6 @@ func _buttons(go: String, go_fn: Callable, col: Color, later := true) -> void:
 		Lino.block(self, lr, Lino.INK, 402, {"line": Lino.PAPER, "lw": 4, "n": 0})
 		Lino.text(self, "later", lr.get_center() + Vector2(0, 14), 40, Lino.PAPER, 0)
 		hits.append([lr, func(): Sfx.tap(); _next()])
-
-
-## A medal (only after a lap that opened something: the lap's own result is on the road).
-func _medal() -> void:
-	var v := size
-	draw_rect(Rect2(Vector2.ZERO, v), Lino.PAPER)
-	var n := int(cur.get("medal", 3))
-	var top := _top()
-	Lino.cap(self, String(cur.get("tag", "")), Vector2(v.x / 2, top + 70), 26, Lino.MUT, 0)
-	var a := Lino.pop(t, 0.3)
-	var c := Vector2(v.x / 2, top + 330)
-	if a > 0.0:
-		draw_set_transform(c, (1.0 - a) * 0.6, Vector2.ONE * a)
-		Lino.big_medal(self, n, Vector2.ZERO, 210)
-		draw_set_transform(Vector2.ZERO)
-	var b := _u(0.5, 0.4)
-	if b > 0.0:
-		Lino.text(self, String(cur.get("time", "")), Vector2(v.x / 2, top + 700 - (1.0 - b) * 40), 150, Color(Lino.INK, b), 0)
-	var gap := String(cur.get("gap", ""))
-	if gap != "" and t > 0.9:
-		var w := Lino.width(gap, 40) + 40
-		Lino.block(self, Rect2(v.x / 2 - w / 2, top + 740, w, 62), Lino.GOLD, 403, {"n": 0})
-		Lino.text(self, gap, Vector2(v.x / 2, top + 786), 40, Lino.INK, 0)
-	var got := int(cur.get("count", 0))
-	var fill := clampf((t - 1.2) / 0.6, 0.0, 1.0) * got
-	if t > 1.1:
-		Lino.cuts(self, v.x / 2 - 220, top + 850, 440, 40, Ladder.MEDALS, fill, Lino.GOLD, Lino.PALE)
-		Lino.cap(self, "%d of %d medals" % [got, Ladder.MEDALS], Vector2(v.x / 2, top + 932), 26, Lino.MUT, 0)
-	if n == 3:
-		Lino.chips(self, 11, c, v.x, 900.0, 40, clampf(t / 1.6, 0.0, 1.0), 1.0 - smoothstep(2.6, 4.0, t))
-	_buttons("next", func(): Sfx.tap(); _next(), Lino.RED, false)
 
 
 ## The duel opens: your car and theirs, thrown on ink and red.
@@ -411,6 +376,8 @@ func _map_quick() -> void:
 	var v := size
 	var map: String = cur["map"]
 	draw_rect(Rect2(Vector2.ZERO, v), Lino.PAPER)
+	var mid := Vector2(maxf(0.0, (v.x - 720.0) * 0.5), 0.0)  # (drawn 720 wide: in the middle of a wider screen)
+	draw_set_transform(mid)
 	var T := t + 1.85
 	var top := _top()
 	var dy := _bottom() - 1600.0
@@ -432,16 +399,17 @@ func _map_quick() -> void:
 			md_go = true
 		md.step(t - md_t)
 		md_t = t
-		md.draw(self, pr, kr)
+		md.draw(self, Rect2(pr.position + mid, pr.size), Rect2(kr.position + mid, kr.size))  # (it sets its own transforms)
+		draw_set_transform(mid)
 	var won := T >= 4.0
 	var nr := Rect2(34, 948 + dy, 652, 200)
 	var name := String({"city": "The city", "airport": "The airport", "mall": "The parking lot", "winter": "The winter village"}.get(map, map))
 	var k := Lino.pop(T - (4.0 if won else 1.9), 0.25)
 	if T >= 1.9:
-		draw_set_transform(nr.get_center() * (1.0 - k), 0.0, Vector2.ONE * k)
+		draw_set_transform(mid + nr.get_center() * (1.0 - k), 0.0, Vector2.ONE * k)
 		Lino.block(self, nr, Lino.GOLD if won else Lino.INK, 3)
 		Lino.text(self, name, Vector2(60, 1092 + dy), Lino.fit(name, 150, 600), Lino.INK if won else Lino.PAPER)
-		draw_set_transform(Vector2.ZERO)
+		draw_set_transform(mid)
 	if T > 4.2:  # what opened it
 		var i := Ladder.ORDER.find(map)
 		if i > 0:
@@ -449,25 +417,25 @@ func _map_quick() -> void:
 			if md_place < 0:
 				md_place = int(g._load().get_value("knockout", prev, 9))
 			var pl := md_place
-			if pl <= Ladder.THROUGH:
-				Lino.text(self, "came %d%s in %s" % [pl, Lino.ordinal(pl), Front._place_name(prev)], Vector2(38, top + 130), 34, Lino.INK)
+			var how := "came %d%s in %s" % [pl, Lino.ordinal(pl), Front._place_name(prev)] if pl <= Ladder.THROUGH else "%s drift points" % Lino.thousands(int(Ladder.GOAL[map]))
+			Lino.text(self, how, Vector2(38, top + 130), 34, Lino.INK)
 	if T > 4.5:
 		var c := Vector2(360, 1240 + dy)
 		var kk := Lino.pop(T - 4.5, 0.25)
-		draw_set_transform(c * (1.0 - kk), 0.0, Vector2.ONE * kk)
-		Front.ribbon(self, 0, Vector2(92, 1256 + dy), 1.1, Lino.INK)
-		Lino.text(self, "drift trial is open" if DriftPoints.ON else "time attack is open", Vector2(150, 1262 + dy), 56, Lino.INK)
-		draw_set_transform(Vector2.ZERO)
+		draw_set_transform(mid + c * (1.0 - kk), 0.0, Vector2.ONE * kk)
+		Lino.text(self, "drift trial is open" if DriftPoints.ON else "time attack is open", Vector2(360, 1262 + dy), 56, Lino.INK, 0)
+		draw_set_transform(mid)
 	if T < 3.3:  # the lock: rattled, then knocked off
 		var f := clampf((T - 2.8) / 0.5, 0.0, 1.0)
 		var rattle := sin(T * 75.0) * 9.0 if T > 2.3 and T < 2.8 else 0.0
 		var lk := lerpf(1.2, 1.0, 1.0 - pow(1.0 - clampf((T - 1.9) / 0.25, 0.0, 1.0), 3.0)) if T < 2.15 else 1.0
 		var la := clampf((T - 1.9) / 0.12, 0.0, 1.0)
 		if la > 0.0:
-			draw_set_transform(P.call(360.0, 500.0) + Vector2(rattle, 1500.0 * f * f * f), deg_to_rad(60.0 * f), Vector2.ONE * lk * s)
+			draw_set_transform(mid + P.call(360.0, 500.0) + Vector2(rattle, 1500.0 * f * f * f), deg_to_rad(60.0 * f), Vector2.ONE * lk * s)
 			Lino.block(self, Rect2(-80, -85, 160, 170), Color(Lino.INK, la), 8, {"line": Color(Lino.PAPER, la), "lw": 5, "n": 0})
 			Lino.icon(self, "lock", Vector2.ZERO, 3.0, Color(Lino.PAPER, la))
-			draw_set_transform(Vector2.ZERO)
+			draw_set_transform(mid)
+	draw_set_transform(Vector2.ZERO)
 	_buttons("go", func(): _go_map(map, "maps"), Lino.RED)
 
 

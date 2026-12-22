@@ -78,10 +78,6 @@ func _lines() -> String:
 	return "winter"
 
 
-func _gold() -> float:
-	return 112.0
-
-
 func _hint() -> String:
 	return "Follow the road round the village."
 
