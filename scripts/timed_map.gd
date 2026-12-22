@@ -5,6 +5,7 @@ extends "res://scripts/drift.gd"
 
 const Brush = preload("res://scripts/brush.gd")
 const Ink = preload("res://scripts/ink.gd")
+const Pages = preload("res://scripts/ui/pages.gd")
 const Kit = preload("res://scripts/street_kit.gd")
 const CONE_SECS := 1.0  # (a second of penalty is a second)
 ## Time attack scores drift points, not time (Raseel, 2026-12-21): the lap's points are the drifts banked in it; more is
@@ -21,7 +22,6 @@ var card_cfg: ConfigFile  # the save, read once for the start card
 var peeked := false  # your best here has been read for the start card
 var lap_limit := 0.0  # s the lap must be done in (drift_points.gd LIMIT); 0: none
 var hit_target := false  # this map's target has been reached, now or before, with any car
-var opened_map := ""  # a map this lap's points opened: where the page's button goes (city_map.gd see_it)
 var late_at := -9.0  # when the time ran out (the lap starts again a moment later)
 const RED_INK := Color(0.75, 0.16, 0.15, 0.9)
 const PEN := Color(0.15, 0.15, 0.19, 0.92)
@@ -31,13 +31,18 @@ const ROLL := 3.0  # s the car rolls to a stop after the lap that opened somethi
 const READY := 0.6  # a retry pulls away by itself after this long
 const FADE := 0.22
 const REC := 0.1
+const LINE := 5.0  # s the card over the line stands, the last 0.4 of them going
+const LINE_HIT := 3.7  # s after a line that opened the duel, the card grows into the page
 
 var load_line: Node2D  # on the cover: a pencil line filling while the land is drawn
 var fade_rect: ColorRect
 var event := ""  # what was chosen on the way here
 var gone := 0.0  # how far the car has driven since the map was opened
 var lap_long := 1.0  # once round the lap
-var first := true  # the first go waits for a hold
+var first := true  # the first go waits for a tap on "tap to start"
+var page_pics: Array = []  # (_page_pics)
+var start_tap := preload("res://scripts/ui/tap.gd").new()
+var start_r := Rect2()  # where that button is (nowhere until it is drawn)
 var ready_t := 0.0
 var lap_on := false
 var run_t := 0.0
@@ -61,6 +66,7 @@ var ghost := PackedVector3Array()  # the best run like it, driven beside you
 var ghost_layer: Node2D
 var over_t := -1.0  # s since the lap that opened something (-1: it hasn't): the car rolls to a stop, and it is written up
 var roll_from := 0.0
+var win := {}  # the page of the lap that opened the duel (_duel_page)
 var save_as := ""  # the name its times and ghosts are kept under
 
 
@@ -170,10 +176,33 @@ func _draw_load(n: Node2D) -> void:
 
 func _go() -> void:
 	first = false
+	earned0 = int(_load().get_value("points", "earned", 0))
 	card_cfg = null  # (read again the next time a card shows)
 	state = "play"
 	_play("start", -6.0, 1.0, false)
 	pause_btn.visible = true
+
+
+## The start: a tap on its button. Nothing touched before it steers.
+func _unhandled_input(event: InputEvent) -> void:
+	if state == "ready" and first:
+		var f := start_tap.event(event, [[start_r, _tapped]] if ready_t > 0.3 and start_r.has_area() else [])
+		if f.is_valid():
+			f.call()
+		return
+	super._unhandled_input(event)
+
+
+func _tapped() -> void:
+	touches.clear()
+	Sfx.tap()
+	_go()
+
+
+## "tap to start", at the foot of a start card.
+func _start_btn(n: Node2D) -> void:
+	start_r = Rect2(view.x * 0.5 - 264.0, view.y - Lino.safe_bottom(n) - 310.0, 528, 150)
+	Lino.button(n, start_r, "tap to start", {"c": Pages.PRESSED if start_tap.holds(start_r) else Lino.RED, "z": 88.0})
 
 
 func _process(delta: float) -> void:
@@ -195,9 +224,6 @@ func _process(delta: float) -> void:
 				ready_t += delta
 			if not first and ready_t >= READY:
 				_go()
-			elif first and ready_t > 0.3 and _input_side() != 0:
-				_go()
-				hold_lock = true  # (the hold that starts it doesn't steer)
 	super._process(delta)
 	_party_step(delta)
 	_gap_step(delta)
@@ -240,14 +266,20 @@ func _move(delta: float) -> void:
 	if lap_on and lap_limit > 0.0 and run_t >= lap_limit and over_t < 0.0:  # (out of time, after the line so a lap ending this frame still counts: it is no lap, but its points go to the total)
 		_bank_chain()
 		keep_run()
+		var late_pts := _live()
 		lap_on = false
 		late_at = clock
 		gap_on = false
 		_play("penalty", -4.0, 0.8)
 		Game.vibrate(30)
-	if late_at > 0.0 and clock - late_at > 1.6 and state == "play":
-		late_at = -9.0
-		_reset()
+		if overlay != null:  # (a pause still on its way back out: this takes its place)
+			overlay.queue_free()
+		var note := PauseNote.new()
+		overlay = note
+		ui.add_child(note)
+		note.setup(self, false, "late", {"lost": {"tag": "Drift trial, " + Front._place_name(_map_key()), "big": "out of time",
+			"sub": "%s of %s points" % [_val(late_pts), _val(_goal())], "bar": Pages.run_bar(_load(), earned0)}})
+		pause_btn.visible = false
 	if lap_on:
 		while rec.size() * REC <= run_t:
 			rec.append(Vector3(pos.x, pos.y, heading))
@@ -257,7 +289,7 @@ func _move(delta: float) -> void:
 	if over_t >= 0.0:
 		over_t += delta
 		speed = minf(speed, roll_from * (1.0 - smoothstep(0.0, ROLL, over_t)))
-		if over_t > 2.6 and overlay == null:
+		if overlay == null and clock - lap_done >= (LINE_HIT if win.has("a") else LINE - 0.4):
 			_write_up()
 
 
@@ -311,20 +343,6 @@ func _beats(a: float, b: float) -> bool:
 	if b <= 0.0:
 		return true
 	return a > b if POINTS else a < b
-
-
-## How much `a` beats `b` by, in words ("0.42 s faster", "1,200 more").
-func _by(a: float, b: float, d := 2) -> String:
-	if POINTS:
-		return "%s %s" % [Lino.thousands(roundi(absf(a - b))), "more" if a > b else "less"]
-	return ("%." + str(d) + "f s %s") % [absf(a - b), "faster" if a < b else "slower"]
-
-
-## How far a lap is from the target, with its unit ("0.4 s", "800 points").
-func _short_of(v: float, goal: float) -> String:
-	if POINTS:
-		return "%s points" % Lino.thousands(ceili(goal - v))
-	return "%.1f s" % absf(v - goal)
 
 
 func _hit(v: float) -> bool:
@@ -399,16 +417,19 @@ func _finish(kind: String) -> void:
 	if POINTS:
 		Ladder.add_points(cfg, maxi(0, int(final_t) - paid))
 		paid = maxi(paid, int(final_t))
-	var opens := Ladder.fresh(cfg, before)
-	var news := Ladder.news(cfg, before)
+	if hit and final_t >= DriftPoints.hard(_map_key()) and not Ladder.skin(cfg, car_id):
+		Ladder.win_skin(cfg, car_id)  # (its special paint: won now, given once there are paints)
+	Ladder.news(cfg, before)
 	cfg.save(SAVE)
-	res = {"t": final_t, "last": last_best, "hit": hit, "up": up, "left": left, "opens": opens, "news": news,
-		"near": "" if hit else "%s to go" % _short_of(final_t, _goal())}
+	win = {}
+	if hit:
+		win = _duel_page(cfg, left) if Ladder.fresh(cfg, before).has(_map_key() + "_duel") else _hit_page(cfg, left)
+	res = {"t": final_t, "last": last_best, "hit": hit, "up": up, "left": left}
 	gap_on = false
 	lap_done = clock
-	if last_best > 0.0 and _beats(final_t, last_best) and final_t != last_best or res["news"] != "":
+	if last_best > 0.0 and _beats(final_t, last_best) and final_t != last_best or hit:
 		_celebrate()
-	if res["news"] != "":  # (no next lap: there is something to see)
+	if hit:  # (no next lap: its page. A map the points opened waits for the end of the run)
 		over_t = 0.0
 		roll_from = speed
 		lap_on = false
@@ -417,33 +438,65 @@ func _finish(kind: String) -> void:
 	Game.vibrate(25)
 
 
-## The lap that opened something (the duel, or by its points a map), on the page a race ends with (end_page.gd). What it opened
-## has a page of its own over this one (moments.gd).
+## What the page of any lap that reached the target has.
+func _over(cfg: ConfigFile, left: int) -> Dictionary:
+	return {"a": LINE_HIT, "burst": [1.9 if left > 0 else 0.1, 470.0, 270.0], "line": [left, left * DriftPoints.LEFT_PTS], "tag": "Drift trial, " + Front._place_name(_map_key()),
+		"big": _val(final_t), "sub": "target reached", "bar": Pages.run_bar(cfg, earned0)}
+
+
+## The page of a lap that reached the target when the duel was open already: your car, your best, and the next thing to do.
+## What the page of a target reached shows, read while the loading cover is up: read at the line it was a jolt with the car still going.
+func _page_pics() -> void:
+	var map := _map_key()
+	page_pics = [Lino.car_pic(car_id), Lino.car_pic(String(Ladder.PRIZE.get(map, "")))]
+	for path: String in ["res://art/ui/win/paint_%s.webp" % car_id, "res://art/ui/win/duel_city.webp" if map == "city" else "res://art/ui/maps/m_%s.webp" % map]:
+		if ResourceLoader.exists(path):
+			page_pics.append(load(path))
+
+
+func _hit_page(cfg: ConfigFile, left: int) -> Dictionary:
+	var map := _map_key()
+	var mine := car_id
+	var says := ""
+	var paint: Texture2D
+	if POINTS and not Ladder.skin(cfg, mine):
+		says = "%s wins the %s paint" % [Lino.thousands(int(DriftPoints.hard(map))), DriftPoints.PAINT[mine]]
+		paint = load("res://art/ui/win/paint_%s.webp" % mine)
+	var better := last_best <= 0.0 or _beats(final_t, last_best)
+	var next := Pages.next_thing(cfg, map, mine)
+	return _over(cfg, left).merged({"hero": func(n: CanvasItem, a: float) -> void: Pages.hero_own(n, a, mine, says, paint),
+		"name": "new best" if better else "your best", "get": "first lap with this car" if last_best <= 0.0 else (_val(last_best) + " before" if better else _val(last_best)), "name_at": 0.9, "bar_at": 1.6,
+		"word": next["word"], "to": {"next": next["to"], "hero": {"car": mine}}})
+
+
+## The page of the lap that opened the duel: its card over the line grows into it (ui/pages.gd).
+func _duel_page(cfg: ConfigFile, left: int) -> Dictionary:
+	var map := _map_key()
+	var prize := String(Ladder.PRIZE[map])
+	var street: Texture2D = load("res://art/ui/win/duel_city.webp") if map == "city" else load("res://art/ui/maps/m_%s.webp" % map)
+	var tint := Color.WHITE if map == "city" else Color(0.5, 0.55, 0.78)  # (the city at night is drawn; the others: their map, dark)
+	var mine := car_id
+	return _over(cfg, left).merged({"prize": true,
+		"hero": func(n: CanvasItem, a: float) -> void: Pages.hero_duel(n, a, street, tint, mine, prize),
+		"name": "The duel", "get": "is now open", "name_at": 1.95, "y": 960.0, "cy": 620.0, "bar_at": 2.3,
+		"word": "duel", "to": {"next": {"race": map + "_duel"}, "hero": {"map": map}}, "shown": [map + "_duel"]})
+
+
+## A lap that reached the target, on its page.
 func _write_up() -> void:
-	var where: String = {"city": "The city", "airport": "The airport", "mall": "The parking lot", "winter": "The winter village"}.get(_map_key(), "")
-	var duel: bool = (res["opens"] as Array).any(func(id: String) -> bool: return id.ends_with("_duel"))
-	opened_map = "" if duel else String(res["opens"][0])
-	var d := {"tag": where, "title": _val(res["t"]), "next": "duel" if duel else Front._place_name(opened_map)}
-	var last: float = res["last"]
-	if bool(res["hit"]):
-		d["strip"] = ["target reached", "", Lino.GOLD]
-	elif last > 0.0 and _beats(float(res["t"]), last):
-		d["strip"] = ["new best", _by(float(res["t"]), last), Lino.GOLD]
-	else:
-		d["strip"] = [String(res["near"]), "", Lino.INK]
-	d["stats"] = [["before", _val(last) if last > 0.0 else "—"], ["target", _val(_goal(), true)], ["your best", _val(best_t) if best_t > 0.0 else "—"]]
 	var note := PauseNote.new()
 	overlay = note
 	ui.add_child(note)
-	note.setup(self, false, "race", {"page": d, "go": true})
 	pause_btn.visible = false
+	note.setup(self, false, "race", {"win": win})
 
 
 ## The pause's three numbers: the lap's points, how much of it is done, and the target.
 func pause_stats() -> Array:
 	if not lap_on and get("race") != null:  # (before the line)
 		return []
-	return [["points" if POINTS else "lap", _val(_live() if lap_on else 0.0)], ["done", "%d%%" % roundi(_lap_frac() * 100.0 if lap_on else 0.0)], ["target", _val(_goal(), true)]]
+	return [["points" if POINTS else "lap", _val(_live() if lap_on else 0.0)], ["target", _val(_goal(), true)],
+		["time left", Lino.clock(maxf(0.0, lap_limit - run_t) if lap_on else lap_limit, 0)] if lap_limit > 0.0 else ["done", "%d%%" % roundi(_lap_frac() * 100.0 if lap_on else 0.0)]]
 
 
 func _draw_ghost(n: Node2D) -> void:
@@ -505,11 +558,14 @@ func _draw_hud(n: Node2D) -> void:
 		return
 	hud_style = "lap"
 	super._draw_hud(n)  # (the stamps counted in, the lesson)
-	var stay := 6.0 if res.get("news", "") != "" else 4.0
-	var showing: bool = not res.is_empty() and clock - lap_done < stay - 0.4 and get("race") == null and not get("watching")
+	var showing: bool = not res.is_empty() and clock - lap_done < LINE and get("race") == null and not get("watching")
 	if not showing:  # (the result on the road stands alone, as drawn; the lap's numbers come back after it)
 		_own_hud(n)
-	_draw_result(n, _top() + 306.0)
+	elif overlay == null or overlay is PauseNote and overlay.kind == "pause":
+		var age := clock - lap_done
+		var left := int(res["left"])
+		Pages.line_card(n, age, roundi(res["t"]), left, left * DriftPoints.LEFT_PTS, int(_goal()), 1.0 - smoothstep(LINE - 0.4, LINE, age) if not bool(res["hit"]) else 1.0)
+	steer_hint.draw(n)
 
 
 func _laps() -> int:
@@ -559,91 +615,97 @@ func _gap_step(delta: float) -> void:
 	gap_on = true
 
 
-## The block at the top left: the points, your best, the target, the lap's row of cuts and the time left; below it the gap to
-## your best lap and the drift being driven.
+## The block at the top left: the points against the target, the lap's row of cuts, the time left and how much of the lap is
+## done. Under it the lap before this one, and the drift being driven. Nothing else (Raseel, 2026-12-22).
 func _lap_hud(n: Node2D) -> void:
 	var t0 := _top()
 	var lim := lap_limit > 0.0
-	Lino.block(n, Rect2(24, t0 + 24, 504, 190 if lim else 148), Lino.INK, 2)
-	var ct := _val(_live() if lap_on else 0.0)
+	Lino.block(n, Rect2(24, t0 + 24, 524, 184), Lino.INK, 2)
+	var v := _live() if lap_on else 0.0
+	var ct := _val(v)
 	var goal := _val(_goal(), true)
-	var gx := 508.0 - Lino.width(goal, 34) - 10.0
-	var room := gx - Lino.width("target", 26, true) - 18.0 - 42.0
-	Lino.text(n, ct, Vector2(42, t0 + 121), Lino.fit(ct, 104, room))
-	if best_t > 0.0:
-		Lino.cap(n, "best", Vector2(508, t0 + 54), 22, Lino.PALE, 1)
-		Lino.text(n, _val(best_t), Vector2(508, t0 + 86), 30, Lino.PAPER, 1)
-	Lino.cap(n, "target", Vector2(gx, t0 + 120), 26, Lino.PALE, 1)
-	Lino.text(n, goal, Vector2(508, t0 + 121), 34, Lino.GOLD, 1)
-	Lino.cuts(n, 42, t0 + 138, 468, 18, 16, _lap_frac() * 16.0)
-	var row := t0 + 184.0
-	if lim:  # the time left for the lap, red in its last 15 s
+	var there := v > 0.0 and _hit(v) and POINTS
+	Lino.text(n, ct, Vector2(42, t0 + 118), Lino.fit(ct, 100, 300), Lino.GOLD if there else Lino.PAPER)
+	Lino.cap(n, "target reached" if there else "target", Vector2(530, t0 + 62), 26, Lino.PALE, 1)
+	Lino.text(n, goal, Vector2(530, t0 + 116), Lino.fit(goal, 50, 180), Lino.GOLD, 1)
+	Lino.cuts(n, 42, t0 + 134, 488, 22, 16, 16.0 * clampf(v / maxf(1.0, _goal()), 0.0, 1.0) if POINTS else _lap_frac() * 16.0, Lino.GOLD)
+	if lim:  # the time left for the lap, light red in its last 15 s
 		var left := maxf(0.0, lap_limit - run_t) if lap_on else (0.0 if late_at > 0.0 else lap_limit)
 		var hot := left < 15.0
-		Lino.cap(n, "time left", Vector2(42, t0 + 198), 24, Lino.SOFT_RED if hot else Lino.PALE)
-		Lino.text(n, Lino.clock(left, 1), Vector2(508, t0 + 200), 34, Lino.SOFT_RED if hot else Lino.PAPER, 1)
-		row += 42.0
-	if clock - late_at < 1.6:
-		_warn(n, "out of time", smoothstep(0.0, 0.15, clock - late_at) * (1.0 - smoothstep(1.3, 1.6, clock - late_at)))
-	var x := 24.0
-	if gap_on and lap_on:
-		var gs := ("%s points" % Lino.thousands(roundi(absf(gap_shown)))) if POINTS else "%.2f s" % absf(gap_shown)  # (the size of the gap; the word over it says which side)
-		var ahead := gap_shown < 0.0
-		var word := "ahead of your best" if ahead else "behind your best"
-		var w := maxf(Lino.width(gs, 46), Lino.width(word, 27, true)) + 40
-		Lino.block(n, Rect2(x, row, w, 104), Lino.PAPER if ahead else Lino.RED, 3, {"line": Lino.INK, "n": 2} if ahead else {"n": 2})
-		Lino.cap(n, word, Vector2(x + 20, row + 36), 27, Lino.INK if ahead else Lino.PAPER)
-		Lino.text(n, gs, Vector2(x + 20, row + 88), 46, Lino.INK if ahead else Lino.PAPER)
-		x += w + 12
+		Lino.cap(n, "time left", Vector2(42, t0 + 192), 26, Pages.LIGHT_RED if hot else Lino.PALE)
+		Lino.text(n, Lino.clock(left, 1), Vector2(158, t0 + 193), 34, Pages.LIGHT_RED if hot else Lino.PAPER)
+	Lino.cap(n, "lap", Vector2(404, t0 + 192), 26, Lino.PALE)
+	Lino.text(n, "%d%%" % roundi(_lap_frac() * 100.0 if lap_on else 0.0), Vector2(530, t0 + 193), 34, Lino.PAPER, 1)
+	var row := t0 + 220.0
+	if POINTS and not res.is_empty():
+		var lt: float = res["t"]
+		Lino.block(n, Rect2(24, row, 500, 64), Lino.PAPER, 4, {"line": Lino.INK, "n": 0})
+		Lino.cap(n, "last lap", Vector2(42, row + 44), 30, Lino.MUT)
+		Lino.text(n, _val(lt), Vector2(160, row + 46), Lino.fit(_val(lt), 40, 130), Lino.INK)
+		var how := "target reached" if _hit(lt) else "%s to go" % _val(ceilf(_goal() - lt))
+		Lino.text(n, how, Vector2(508, row + 45), Lino.fit(how, 36, 200), Lino.INK if _hit(lt) else Lino.RED, 1)
+		row += 76.0
 	if chain_on and chain_pts >= 1.0 and lap_on:
 		var pt := "+" + Lino.thousands(int(chain_pts))
-		var w2 := Lino.width(pt, 50) + 102
-		Lino.block(n, Rect2(x, row, w2, 68), Lino.INK, 6, {"n": 3})
-		Lino.text(n, pt, Vector2(x + 18, row + 51), 50)
-		Lino.text(n, "×%d" % mult, Vector2(x + w2 - 16, row + 49), 36, Lino.PALE, 1)
+		var w2 := Lino.width(pt, 54) + 112
+		Lino.block(n, Rect2(24, row, w2, 72), Lino.INK, 6, {"n": 3})
+		Lino.text(n, pt, Vector2(42, row + 55), 54)
+		Lino.text(n, "×%d" % mult, Vector2(24 + w2 - 18, row + 53), 42, Pages.LIGHT_RED, 1)
 
 
-## The card before the first lap: the target, the time it has to be done in, your best, and while the duel is still to open,
-## a gold strip that says so. The hold-to-start button under it.
+## The card before the first lap: its sky, the target, the time it has to be done in, and while the duel is still to open, an
+## arrow to it and a gold strip that says so (after that, your best). The button under it.
 func _start_card(n: Node2D) -> void:
-	var vb := view.y - Lino.safe_bottom(self)
 	if card_cfg == null:  # (read once while the card is up: it was read from storage every frame)
 		card_cfg = _load()
-	var cfg := card_cfg
 	var map := _map_key()
 	var prize := String(Ladder.PRIZE.get(map, ""))
-	var duel_shut := prize != "" and not Ladder.is_open(cfg, map + "_duel")
+	var duel_shut := prize != "" and not Ladder.is_open(card_cfg, map + "_duel")
 	var h := 374.0 if duel_shut else 300.0
-	var y := vb - 336.0 - h
-	var x0 := view.x / 2 - 328
-	Lino.block(n, Rect2(x0, y, 656, h), Lino.INK, 7)
-	var laps_s := "one lap" if _laps() == 1 else "%d laps" % _laps()
-	Lino.cap(n, laps_s, Vector2(x0 + 24, y + 40), 24, Lino.PALE)
-	if best_t > 0.0:
-		Lino.text(n, _val(best_t), Vector2(x0 + 632, y + 44), 34, Lino.PAPER, 1)
-		Lino.cap(n, "your best", Vector2(x0 + 620 - Lino.width(_val(best_t), 34), y + 40), 24, Lino.PALE, 1)
-	var mid := x0 + (228.0 if duel_shut else 328.0)
+	var x := view.x * 0.5 - 328.0
+	var y := view.y - Lino.safe_bottom(self) - 342.0 - h
+	Lino.block(n, Rect2(x, y, 656, h), Lino.INK, 7)
+	Pages.window(n, "sun", Rect2(x + 24, y + 22, 72, 64), false, Lino.PAPER)
+	Lino.text(n, "drift trial", Vector2(x + 114, y + 70), 48)
+	Lino.text(n, "one lap" if _laps() == 1 else "%d laps" % _laps(), Vector2(x + 632, y + 68), 34, Lino.PALE, 1)
 	var goal := _val(_goal(), true)
-	Lino.text(n, goal, Vector2(mid, y + 186), Lino.fit(goal, 130, 370.0), Lino.GOLD, 0)
-	Lino.cap(n, "points in %s" % Lino.clock(DriftPoints.limit(map), 0) if POINTS else "to beat", Vector2(mid, y + 234), 32, Lino.PAPER, 0)
-	if hit_target:
-		Lino.block(n, Rect2(mid - 90, y + 250, 180, 40), Lino.GOLD, 11, {"n": 0})
-		Lino.text(n, "reached", Vector2(mid, y + 281), 32, Lino.INK, 0)
+	Lino.text(n, goal, Vector2(x + 22, y + 212), Lino.fit(goal, 138, 390.0), Lino.GOLD)
+	Lino.cap(n, "points in %s" % Lino.clock(DriftPoints.limit(map), 0) if POINTS else "to beat", Vector2(x + 26, y + 262), 34, Lino.PAPER)
 	if duel_shut:
-		var bx := Rect2(x0 + 488, y + 76, 140, 210)
-		for i in 4:  # the dashed arrow to the duel
-			n.draw_line(Vector2(x0 + 418 + i * 16, y + 152), Vector2(x0 + 428 + i * 16, y + 152), Lino.GOLD, 5.0)
-		n.draw_colored_polygon(PackedVector2Array([Vector2(x0 + 482, y + 152), Vector2(x0 + 468, y + 142), Vector2(x0 + 468, y + 162)]), Lino.GOLD)
-		Lino.block(n, bx, Lino.GOLD, 12, {"n": 0})
+		var p := sin(clock * 4.0) * 4.0
+		for i in 3:  # the dotted arrow to the duel
+			n.draw_rect(Rect2(x + 424 + i * 16 + p * 0.5, y + 180, 10, 6), Lino.GOLD)
+		n.draw_colored_polygon(PackedVector2Array([Vector2(x + 486 + p * 0.5, y + 183), Vector2(x + 470 + p * 0.5, y + 172), Vector2(x + 470 + p * 0.5, y + 194)]), Lino.GOLD)
+		Lino.block(n, Rect2(x + 496, y + 104, 140, 176), Lino.GOLD, 12, {"n": 0})
 		var pic := Lino.car_pic(prize, "ink")
 		if pic != null:
-			n.draw_texture_rect(pic, Rect2(bx.position + Vector2(4, 34), Vector2(132, 132 * 400.0 / 650.0)), false)
-		Lino.icon(n, "lock", bx.position + Vector2(70, 124), 1.1, Lino.INK)
-		Lino.text(n, "duel", Vector2(bx.position.x + 70, bx.end.y - 18), 40, Lino.INK, 0)
-		var st := "reach it and the duel opens"
-		Lino.block(n, Rect2(x0 + 14, y + h - 60, 628, 46), Lino.GOLD, 13, {"n": 0})
-		Lino.text(n, st, Vector2(view.x / 2, y + h - 26), Lino.fit(st, 30, 600), Lino.INK, 0)
-	Lino.button(n, Rect2(view.x / 2 - 264, vb - 310, 528, 150), "hold to start", {"c": Lino.RED, "hold": true})
+			n.draw_texture_rect(pic, Rect2(x + 500, y + 110, 132, 132.0 * 400.0 / 650.0), false)
+		Lino.icon(n, "lock", Vector2(x + 566, y + 206), 1.0, Lino.INK)
+		Lino.text(n, "duel", Vector2(x + 566, y + 266), 40, Lino.INK, 0)
+		Lino.block(n, Rect2(x + 14, y + 300, 628, 58), Lino.GOLD, 13, {"n": 0})
+		Lino.text(n, "reach it and the duel opens", Vector2(x + 328, y + 341), Lino.fit("reach it and the duel opens", 38, 600), Lino.INK, 0)
+	elif best_t > 0.0:
+		Lino.cap(n, "your best", Vector2(x + 632, y + 158), 30, Lino.PALE, 1)
+		Lino.text(n, _val(best_t), Vector2(x + 632, y + 212), Lino.fit(_val(best_t), 60, 200), Lino.PAPER, 1)
+	_start_btn(n)
+
+
+## Off the road: the sign, its arrow turning to the nearest road.
+func _warn_road(n: Node2D, a: float, road: Vector2) -> void:
+	var w := Lino.width("back to the road", 58) + 168.0
+	var r := Rect2(view.x * 0.5 - w * 0.5, _top() + 380.0, w, 112)
+	Lino.block(n, r, Color(Lino.RED, a), 5)
+	Lino.text(n, "back to the road", r.position + Vector2(30, 77), 58, Color(Lino.PAPER, a))
+	var d := (road - pos).rotated(-cam_rot)
+	if d.length() > 1.0:
+		road_turn = lerp_angle(road_turn, d.angle() + PI * 0.5, 1.0 - exp(-get_process_delta_time() * 8.0))
+	var p := PackedVector2Array()
+	for q: Vector2 in [Vector2(0, -40), Vector2(34, 4), Vector2(14, 4), Vector2(14, 38), Vector2(-14, 38), Vector2(-14, 4), Vector2(-34, 4)]:
+		p.append(Vector2(r.end.x - 68.0, r.position.y + 56.0) + q.rotated(road_turn))
+	n.draw_colored_polygon(p, Color(Lino.PAPER, a))
+
+
+var road_turn := 0.0
 
 
 ## A warning in red across the middle ("corner cut", "back to the road"), with a small line under it.
@@ -656,53 +718,6 @@ func _warn(n: Node2D, t: String, a: float, sub := "") -> void:
 		var sw := maxf(160.0, Lino.width(sub, 46) + 40.0)  # (points are wider than "+2 s")
 		Lino.block(n, Rect2(view.x / 2 - sw / 2, y + 112, sw, 66), Color(Lino.INK, a), 4, {"n": 2})
 		Lino.text(n, sub, Vector2(view.x / 2, y + 160), 46, Color(Lino.PAPER, a), 0)
-
-
-## The last lap's points, whether they reached the target, and how they compare. A new best: circled in red pen, on a patch of paper, and the paper
-## from the poppers over it all (_celebrate).
-func _draw_result(n: Node2D, h: float) -> void:
-	var stay := 6.0 if res.get("news", "") != "" else 4.0
-	var age := clock - lap_done
-	if age < stay and not (over_t >= 0.0 and overlay != null) and not res.is_empty():
-		var a := 1.0 - smoothstep(stay - 0.5, stay, age)
-		var lb: float = res["last"]
-		var t: float = res["t"]
-		var hit := bool(res["hit"])
-		var best_ := lb > 0.0 and _beats(t, lb) and t != lb
-		var gold := best_ or hit
-		if gold:
-			Lino.chips(n, int(t * 7.0), Vector2(view.x / 2, h + 110), 380, 250, 34, Lino.out3(age / 0.5) * 1.05, a)
-		var k := Lino.pop(age, 0.18, 0.25)
-		n.draw_set_transform(Vector2(view.x / 2, h + 103) * (1.0 - k), 0.0, Vector2(k, k))
-		var x0 := view.x / 2 - 308
-		Lino.block(n, Rect2(x0, h, 616, 206), Color(Lino.GOLD if gold else Lino.INK, a), 5)
-		var ts := _val(t)
-		Lino.text(n, ts, Vector2(view.x / 2, h + 152), 160, Color(Lino.INK if gold else Lino.PAPER, a), 0)
-		n.draw_set_transform(Vector2.ZERO)
-		var bits: Array = []
-		if hit:
-			bits.append(["target reached", Lino.GOLD])
-		if best_:
-			bits.append(["new best", Lino.GOLD])
-		if lb > 0.0 and t != lb:  # (a tie says nothing rather than "0 less")
-			bits.append([_by(t, lb), Lino.PAPER if _beats(t, lb) else Lino.INK])
-		if String(res.get("near", "")) != "":
-			bits.append([res["near"], Lino.INK])
-		var left := int(res["left"])
-		if left > 0:
-			bits.append(["%d s left, +%s" % [left, Lino.thousands(left * DriftPoints.LEFT_PTS)], Lino.PAPER])
-		var x := x0
-		var y := h + 222.0
-		for b in bits:
-			var w := Lino.width(b[0], 44) + 44
-			if x > x0 and x + w > x0 + 616.0:  # (no room left on the card's width: on a row under it, not off the screen)
-				x = x0
-				y += 82.0
-			var col: Color = b[1]
-			Lino.block(n, Rect2(x, y, w, 70), Color(col, a), 3, {"n": 2, "line": Color(Lino.INK, a)} if col == Lino.PAPER else {"n": 2})
-			Lino.text(n, b[0], Vector2(x + w / 2, y + 50), 44, Color(Lino.PAPER if col == Lino.INK else Lino.INK, a), 0)
-			x += w + 12
-	_draw_paper(n)
 
 
 # ---------------------------------------------------------------- a new best: party poppers

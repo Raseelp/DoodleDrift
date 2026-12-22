@@ -31,6 +31,8 @@ const Ladder = preload("res://scripts/ladder.gd")
 const Vehicles = preload("res://scripts/vehicles.gd")
 const HomeMenu = preload("res://scripts/home_menu.gd")
 const MapDraw = preload("res://scripts/ui/map_draw.gd")
+const Pages = preload("res://scripts/ui/pages.gd")
+const SteerHint = preload("res://scripts/ui/steer_hint.gd")
 
 ## The maps in their order on the page, then the coming-soon page. Names as in the design.
 ## Two parts (the design's V5.MO.p2, Raseel's pick B, 2026-12-21): a switch at the top of the map page, "maps" and
@@ -41,7 +43,7 @@ const ARC_PAGES := [
 	{"id": "free", "name": "just drive" if DriftPoints.JUST_DRIVE else "free run", "modes": ["endless"], "map": "open_road", "mi": 0, "pic": "res://art/ui/maps/m_open_road.webp", "kit": "open_road",
 		"desc": "One road with no end. No clock, no points. Leave whenever you like."},
 	{"id": "rush_run", "name": "checkpoint rush", "modes": ["rush"], "map": "open_road", "mi": 1, "pic": "res://art/ui/maps/m_rush_run.webp", "kit": "open_road", "pumps": RUSH_PUMPS,
-		"desc": "The tank is always running low. Make it to the next petrol station before it runs dry. Now and then a rival races you there."},
+		"desc": "Reach the next petrol station before the tank runs dry. A red line ends it too. Now and then a rival races you there."},
 ]
 static var part := 0  # 0 the maps, 1 the arcade
 static var part_i := [0, 0]  # each part's last page
@@ -65,14 +67,12 @@ const PAGES := [
 ]
 const MAP_PAGES := [PAGES[0], PAGES[1], PAGES[2], PAGES[3], PAGES[5]]  # (the maps' row: the open road is in the arcade)
 const LOCK_GREY := Color("4a4750")
-const SHUT := Color("e4ded2")
 
 ## The moments, to try from "jump to" (made-up wins: the save is not touched).
 const TRY := {
 	"duel": {"name": "the duel opens", "m": {"kind": "duel", "map": "city"}},
 	"car": {"name": "a car is yours", "m": {"kind": "car", "id": "pickup"}},
 	"map": {"name": "a map opens", "m": {"kind": "map", "map": "airport"}},
-	"all": {"name": "everything unlocked", "m": {"kind": "all"}},
 }
 
 static var map_i := 0
@@ -87,7 +87,7 @@ var under := ""  # the page the settings or the quit question came over
 var t := 0.0
 var slide := 0.0  # the map pages' swipe, px (eased back to 0)
 var press := Vector2.ZERO
-var press_t := 0.0
+var strayed := false  # the finger went too far for a tap
 var down := false
 var drag_dx := 0.0
 var scroll := 0.0  # the credits
@@ -158,7 +158,9 @@ func setup(game: Node) -> void:
 		film.size = Vector2(8, 8)
 		add_child(film)
 		film.play()
-	if PARTS:  # (the home menu's open road: the arcade, on its free run or checkpoint rush)
+	if not came:
+		_recall()
+	elif PARTS:  # (the home menu's open road: the arcade, on its free run or checkpoint rush)
 		part = 1 if String(HomeMenu.MAPS[clampi(HomeMenu.map_i, 0, HomeMenu.MAPS.size() - 1)]["id"]) == "open_road" else 0
 		map_i = clampi(HomeMenu.mode_i, 0, 1) if part == 1 else clampi(HomeMenu.map_i, 0, _pages().size() - 1)
 		part_i[part] = map_i
@@ -168,18 +170,25 @@ func setup(game: Node) -> void:
 	HomeMenu.arrive = ""
 	if arrive == "pit" and PICK:  # (a car just won, to drive: the maps, with it sliding into the row)
 		came = true
+		mode_of[_pages()[map_i]["id"]] = _newest(_pages()[map_i])  # (the newest there is to drive: never the duel it was just won in)
 		_sync()
 		open("maps")
 		car_in_at = 0.3
+	elif arrive.begins_with("car:"):  # (its picture on the page of the duel that won it)
+		came = true
+		_sync()
+		car_from = "maps"
+		car_i = maxi(0, Vehicles.ORDER.find(arrive.trim_prefix("car:")))
+		open("car")
 	elif arrive == "pit":
 		came = true
 		open("pit")
 	elif arrive != "":  # after a win: straight to the map that has something new, on the newest way to play it
 		came = true
-		var modes: Array = _pages()[map_i]["modes"]
-		for i in modes.size():
-			if _open(modes[i]):
-				mode_of[_pages()[map_i]["id"]] = i
+		var id: String = _pages()[map_i]["id"]
+		mode_of[id] = 0 if arrive == "hard" else _newest(_pages()[map_i])
+		if arrive == "hard":  # (sent to a harder target: its strip is there, seen before or not)
+			hard_on[id] = true
 		_sync()
 		open("maps")
 	elif came:
@@ -201,6 +210,44 @@ func setup(game: Node) -> void:
 				intro.setup(self, film.get_video_texture() if film != null else _pic("res://art/ui/home_still.webp"))
 			return  # (moments wait for the end of it: end_intro)
 	Moments.play(self, g)  # (anything won and not shown yet: the game was closed on it)
+
+
+## The app opens where it was left: the map page's part, page and way to play of the last run (_drive).
+func _recall() -> void:
+	part = clampi(int(cfg.get_value("ui", "last_part", 0)), 0, 1) if PARTS else 0
+	var id := String(cfg.get_value("ui", "last_map", ""))
+	map_i = 0
+	for i in _pages().size():
+		if _pages()[i]["id"] == id and _open(id):
+			map_i = i
+			var modes: Array = _pages()[i]["modes"]
+			var k := clampi(int(cfg.get_value("ui", "last_mode", 0)), 0, maxi(0, modes.size() - 1))
+			mode_of[id] = k if not modes.is_empty() and _open(modes[k]) else 0  # (shut again since, by the test switches: "drive" would do nothing)
+	part_i[part] = map_i
+	_sync()
+
+
+## A race begun from the page of the run before, not from here: the menu and the next start of the app know it as if it had been.
+static func went(game: Node, mode: String) -> void:
+	var map := mode.get_slice("_", 0)
+	for p: Dictionary in MAP_PAGES:
+		if p["id"] == map:
+			mode_of[map] = maxi(0, p["modes"].find(mode))
+			HomeMenu.go_to(map, "")  # (home opens at this map after it, wherever the menu stood)
+			var c: ConfigFile = game._load()
+			c.set_value("ui", "last_map", map)
+			c.set_value("ui", "last_part", 0)
+			c.set_value("ui", "last_mode", mode_of[map])
+			c.save(game.SAVE)
+
+
+## The newest way to play a map that is open.
+func _newest(p: Dictionary) -> int:
+	var at := 0
+	for i in p["modes"].size():
+		if _open(p["modes"][i]):
+			at = i
+	return at
 
 
 ## C1 is over (or was skipped with a touch): the road tears open, or is open at once.
@@ -227,7 +274,10 @@ func open(p: String) -> void:
 		under = page
 	page = p
 	t = 0.0
+	down = false  # (a finger still down from the page before presses nothing on this one)
 	maps_t = 0.0
+	lock_t0 = -9.0  # (nor is a lock or the tools of then still on their way)
+	tools_t0 = -9.0
 	sel_at.clear()  # (times of the page before: t starts again, and a row chosen at a later t showed as not chosen)
 	if p == "tests":
 		forget = 0
@@ -236,6 +286,9 @@ func open(p: String) -> void:
 	visible = true
 	mouse_filter = Control.MOUSE_FILTER_PASS if p == "pit" else Control.MOUSE_FILTER_STOP
 	if p == "maps":
+		for m: String in Ladder.KEPT:  # (known before a page slides in: _visit)
+			if not hard_on.has(m) and Ladder.reached(cfg, m):
+				hard_on[m] = bool(cfg.get_value(Ladder.KEPT[m], "hard_shown", false))
 		_start_drawing()
 	queue_redraw()
 
@@ -343,12 +396,6 @@ func _process(delta: float) -> void:
 	if choose_t >= 0.0 and t - choose_t >= 0.57:  # (pressed, and the car has driven out: the maps come)
 		_go("maps", 1)
 		car_in_at = 0.53
-	if hold_t >= 0.0 and down and page == "maps":
-		hold_t += delta
-		if hold_t >= DRIVE_HOLD:
-			hold_t = -1.0
-			down = false
-			_drive()
 	if draw_map != null:
 		draw_map.step(delta)
 		if draw_map.done:
@@ -363,12 +410,12 @@ func _process(delta: float) -> void:
 var maps_t := 0.0  # the map page: when something on it last moved (it was drawn again every frame while nothing on it moved)
 
 
-## Whether anything on the map page moves now: a hold filling, the parts switching, a drawing, the pages warming, the
+## Whether anything on the map page moves now: a finger on it, the parts switching, a drawing, the pages warming, the
 ## tools put down, a row growing or the car sliding into it, a moment over it.
 func _maps_moving() -> bool:
-	if hold_t >= 0.0 or down or _switching() or draw_map != null or warm_k < _pages().size() or _has_moment():
+	if down or _switching() or draw_map != null or warm_k < _pages().size() or _has_moment():
 		return true
-	if tools_for != "" and t - tools_t0 < 1.2 or t - car_in_at < 1.2:
+	if tools_for != "" and t - tools_t0 < 1.2 or t - car_in_at < 1.2 or t - lock_t0 < 1.6:
 		return true
 	for at: float in sel_at.values():
 		if t - at < 0.8:
@@ -383,7 +430,6 @@ func _gui_input(e: InputEvent) -> void:
 		return
 	if choose_t >= 0.0 or (tr_from != "" and _tr_e() < 1.0) or _switching():  # (a page on its way: touches wait for it)
 		down = false
-		hold_t = -1.0
 		accept_event()
 		return
 	var at := Vector2.ZERO
@@ -404,20 +450,19 @@ func _gui_input(e: InputEvent) -> void:
 		if on:
 			down = true
 			press = at
-			press_t = t
 			drag_dx = 0.0
+			strayed = false
 			if draw_map != null and page == "maps":
 				draw_map.hurry()  # (a touch finishes the drawing; a button still does its own job)
-			if page == "maps" and drive_r.has_point(at):
-				hold_t = 0.0  # (drive is held to start: _process)
+		elif down and e.canceled:
+			down = false  # (the phone took the touch away: no tap, no swipe)
+			drag_dx = 0.0
 		elif down:
 			down = false
-			hold_t = -1.0
-			var moved := at.distance_to(press)
 			if page in ["maps", "car"] and absf(drag_dx) > 90.0:
 				_swipe(-1 if drag_dx > 0.0 else 1)
-			elif moved < 30.0:
-				var f := _hit(at)
+			elif not strayed and at.distance_to(press) < TapS.MOVED:  # (down and up on the same button)
+				var f := _hit(at, press)
 				if f.is_valid():
 					f.call()
 		accept_event()
@@ -426,8 +471,8 @@ func _gui_input(e: InputEvent) -> void:
 		if page == "pit" or not down:
 			return
 		at = e.position
-		if at.distance_to(press) > 30.0:
-			hold_t = -1.0  # (a swipe is not a hold)
+		if at.distance_to(press) > TapS.MOVED:
+			strayed = true
 		if page in ["maps", "car"] and absf(at.x - press.x) > absf(at.y - press.y):
 			drag_dx = at.x - press.x
 			slide = drag_dx
@@ -443,14 +488,23 @@ func _has_moment() -> bool:
 	return false
 
 
+## Whether a finger is on this button now (drawn darker). r: as it is drawn.
+func _on_it(r: Rect2) -> bool:
+	return down and not strayed and Rect2(r.position + Vector2(mid_x, 0.0), r.size).grow(10.0).has_point(press)
+
+
+const TapS = preload("res://scripts/ui/tap.gd")
+
+
 ## Whether a touch here is the game's (a hold on the pit), not the pages'.
 func lets_through(at: Vector2) -> bool:
 	return page == "pit" and (modulate.a < 0.5 or not _hit(at).is_valid())  # (pieces still fading in: the pit's)
 
 
-func _hit(at: Vector2) -> Callable:
+func _hit(at: Vector2, from := Vector2.INF) -> Callable:
 	for i in range(hits.size() - 1, -1, -1):
-		if (hits[i][0] as Rect2).grow(10.0).has_point(at):
+		var r := (hits[i][0] as Rect2).grow(10.0)
+		if r.has_point(at) and (from == Vector2.INF or r.has_point(from)):
 			return hits[i][1]
 	return Callable()
 
@@ -508,20 +562,9 @@ func _open(id: String) -> bool:
 	return Ladder.is_open(cfg, id)
 
 
-## The best lap on a map with any car (0: none).
+## The most points in a lap on a map with the car chosen now (0: none).
 func _best_lap(map: String) -> float:
-	var kept: String = Ladder.KEPT[map]
-	var best := 0.0
-	if cfg.has_section(kept):
-		for key in cfg.get_section_keys(kept):
-			if DriftPoints.ON:  # (time attack scores drift points: the most of them)
-				if key.begins_with("pts2_run_"):
-					best = maxf(best, float(cfg.get_value(kept, key, 0.0)))
-			elif key.begins_with("run_") and not key.begins_with("run_t"):
-				var v := float(cfg.get_value(kept, key, 0.0))
-				if v > 0.0 and (best == 0.0 or v < best):
-					best = v
-	return best
+	return float(cfg.get_value(Ladder.KEPT[map], "pts2_run_" + _car(), 0.0))
 
 
 ## How far a map has been played, of 3: its target, the duel, the elimination.
@@ -599,13 +642,11 @@ func _tf(p: Vector2, r := 0.0, k := Vector2.ONE) -> void:
 func _in_middle(draw_it: Callable, v: Vector2) -> void:
 	mid_x = maxf(0.0, (v.x - 720.0) * 0.5)
 	_tf(Vector2.ZERO)
-	drive_r = Rect2()
 	var h0 := hits.size()
 	draw_it.call(v)
 	for i in range(h0, hits.size()):
 		var r: Rect2 = hits[i][0]
 		hits[i][0] = Rect2(r.position + Vector2(mid_x, 0.0), r.size)
-	drive_r.position.x += mid_x
 	mid_x = 0.0
 	_tf(Vector2.ZERO)
 
@@ -633,7 +674,7 @@ func _draw_page(pg: String, v: Vector2) -> void:
 		"maps":
 			_in_middle(_maps, v)
 		"sheet":
-			_sheet(v)
+			_in_middle(_sheet, v)
 		"car":
 			if SHOWROOM and PICK:
 				_in_middle(_show, v)
@@ -875,7 +916,7 @@ func _car_page(id: String, x: float, here: bool) -> void:
 			hits.append([br, func(): _choose(id)])
 		return
 	if own:
-		Lino.button(self, br, "drive", {"c": Lino.RED, "hold": true, "z": 110, "s": 310})
+		Lino.button(self, br, "drive", {"c": Lino.RED, "z": 110, "s": 310})
 		if here:
 			hits.append([br, func(): _choose(id)])
 		return
@@ -884,7 +925,7 @@ func _car_page(id: String, x: float, here: bool) -> void:
 		if Ladder.PRIZE[m] == id:
 			map = m
 	if PICK:  # a car not yet yours: its lock, and where to win it (the design's confirmed showroom)
-		var say := "win it in " + _place_name(map) if map != "" else "on a coming map"
+		var say: String = "win it " + Ladder.PLACE[map] if map != "" else "on a coming map"
 		Lino.block(self, br, Lino.PAPER, 312, {"line": Lino.INK, "lw": 5, "n": 0})
 		Lino.icon(self, "lock", Vector2(br.position.x + 58, br.get_center().y - 2), 2.0, Lino.INK)
 		Lino.text(self, say, Vector2(br.position.x + 106, br.get_center().y + 20), Lino.fit(say, 60, br.size.x - 106 - (84.0 if map != "" else 24.0)), Lino.INK)
@@ -917,7 +958,7 @@ func _car_page(id: String, x: float, here: bool) -> void:
 			_sync()
 			open("maps")
 	if _open(map):
-		var s := "win it in " + _place_name(map)
+		var s: String = "win it " + Ladder.PLACE[map]
 		Lino.block(self, br, Lino.PAPER, 312, {"line": Lino.INK, "lw": 5, "n": 0})
 		Lino.text(self, s, Vector2(br.position.x + 26, br.get_center().y + 18), Lino.fit(s, 54, br.size.x - 110), Lino.INK)
 		_arrow(Vector2(br.end.x - 50, br.get_center().y), Lino.INK)
@@ -1028,9 +1069,14 @@ func _show(v: Vector2) -> void:
 	# back, and where this car is among them
 	Lino.icon(self, "back", Vector2(58 - mid_x, top + 86), 1.35, Lino.PAPER)
 	hits.append([Rect2(-mid_x, top, 150, 160), func(): back()])
-	for k in ids.size():
+	for k in ids.size():  # (the ones there are to win, and after a gap the ones that come later, only outlined)
 		var on := k == car_i
-		draw_rect(Rect2(466 + k * 25, top + 104 - (4 if on else 0), 15, 18 if on else 10), Color("ff5a3c") if on else (Lino.GOLD if Vehicles.owns(cfg, ids[k]) else Color("6b6573")))
+		var later := _comes_later(ids[k])
+		var dot := Rect2((592.0 - LADDER_CARS * 25.0 if later else 452.0) + k * 25.0, top + 104 - (4 if on else 0), 15, 18 if on else 10)
+		if on or not later or Vehicles.owns(cfg, ids[k]):
+			draw_rect(dot, Color("ff5a3c") if on else (Lino.GOLD if Vehicles.owns(cfg, ids[k]) else Color("6b6573")))
+		else:
+			draw_rect(dot, Color("6b6573"), false, 3.0)
 	# the dials, and the figures
 	var h: Dictionary = Vehicles.handling(id)
 	var st := [float(h["SPEED"]) / 400.0, float(h["ACCEL"]) / 200.0, float(h["GRIP"]) / 10.0, float(h["FLOW_ANGLE"][1]) / 70.0]
@@ -1054,21 +1100,31 @@ func _show(v: Vector2) -> void:
 	for m: String in Ladder.PRIZE:
 		if Ladder.PRIZE[m] == id:
 			map = m
-	var say := "win it in " + _place_name(map) if map != "" else "on a coming map"
+	if map == "":  # (no lock: it isn't there to be won yet)
+		Lino.block(self, br, STAGE, 4, {"line": Lino.PALE, "n": 0})
+		Lino.text(self, "later", Vector2(360, br.position.y + 124), 96, Lino.PALE, 0)
+		return
+	var say: String = "win it " + Ladder.PLACE[map]
 	Lino.block(self, br, Lino.PAPER, 4, {"n": 0})
 	Lino.icon(self, "lock", Vector2(92, br.position.y + 86), 2.0, Lino.INK)
 	Lino.text(self, say, Vector2(140, br.position.y + 110), Lino.fit(say, 60, 470), Lino.INK)
-	if map != "":
-		_arrow(Vector2(648, br.position.y + 89), Lino.INK)
-		hits.append([br, func():
-			_tap()
-			part = 0
-			for i in _pages().size():
-				if _pages()[i]["id"] == map:
-					map_i = i
-			mode_of[map] = 1 if _open(map + "_duel") else 0
-			_sync()
-			_go("maps", 1)])
+	_arrow(Vector2(648, br.position.y + 89), Lino.INK)
+	hits.append([br, func():
+		_tap()
+		part = 0
+		for i in _pages().size():
+			if _pages()[i]["id"] == map:
+				map_i = i
+		mode_of[map] = 1 if _open(map + "_duel") else 0
+		_sync()
+		_go("maps", 1)])
+
+
+const LADDER_CARS := 5  # the starter and the four won in duels, first in Vehicles.ORDER
+
+
+func _comes_later(id: String) -> bool:
+	return id != Vehicles.STARTER and not Ladder.PRIZE.values().has(id)
 
 
 ## One of the people along the showroom's wall (the design's person()).
@@ -1552,11 +1608,8 @@ const SHUT_LINE := Color("b9b3a6")
 const SHUT_TEXT := Color("857f73")
 const RUBBER := Color("77727c")
 const STEP_GREY := Color("cfc8b8")
-const DRIVE_HOLD := 0.5  # s the drive button is held to start (a tap alone does nothing)
 var sel_from := {}  # map id -> the row chosen before (its block shrinks back)
 var sel_at := {}  # map id -> when the chosen row last changed (the car slides in)
-var drive_r := Rect2()
-var hold_t := -1.0  # s the drive button has been held (-1: not held)
 
 
 ## How far the design's lower half is moved (0 on a 720 x 1600 screen), and the picture's scale.
@@ -1570,7 +1623,6 @@ func _pic_k() -> float:
 
 func _maps(v: Vector2) -> void:
 	draw_rect(Rect2(Vector2(-mid_x, 0.0), v), Lino.PAPER)
-	drive_r = Rect2()
 	if _switching():  # (maps <-> arcade: only the middle slides; the bar and the button stay)
 		var e := _ten((t - sw_t0) / SW_LEN)
 		var dir := 1.0 if part == 1 else -1.0
@@ -1598,8 +1650,7 @@ func _maps(v: Vector2) -> void:
 	if _switching() and _ten((t - sw_t0) / SW_LEN) < 0.5:
 		part = sw_from
 		map_i = int(part_i[sw_from])
-	if FIXED_BTN:
-		_fixed_btn(v)
+	_fixed_btn(v)
 	# the dots
 	var n := _pages().size()
 	var by := _bottom() - 34.0
@@ -1616,7 +1667,6 @@ func _maps(v: Vector2) -> void:
 	_bar_maps()
 
 
-const FIXED_BTN := true  # the big button at the foot of the map page stays put while the pages move under it; only its words change (false: each page's own)
 const SW_LEN := 0.5  # s the middle takes to slide over to the other part
 var sw_t0 := -9.0
 
@@ -1658,32 +1708,34 @@ func _fixed_btn(v: Vector2) -> void:
 	var here := c == map_i and absf(slide) < 1.0 and not _switching()
 	var pg: Dictionary = _pages()[c]
 	var id: String = pg["id"]
-	var dr := Rect2(34, 1384 + _dy(), 652, 158)
+	var dr := Rect2(34, 1384 + _dy(), 652, 158) if not _hard(id) else Rect2(34, 1392 + _dy(), 652, 150)
 	if id == "soon":
 		var line := "more maps are on the way" if SOON_DATE == "" else "next map, " + SOON_DATE
 		Lino.block(self, dr, Lino.GOLD, 5, {"n": 4})
 		Lino.text(self, line, Vector2(360, dr.position.y + 102), Lino.fit(line, 72, 600), Lino.INK, 0)
 	elif not _open(id):
-		var the := _place_name(_prev_of(id))
-		Lino.button(self, dr, "go to " + the, {"c": Lino.RED, "z": 108})
+		Lino.button(self, dr, "go to " + _place_name(_last_open()), {"c": Pages.PRESSED if here and _on_it(dr) else Lino.RED, "z": 84})
 		if here:
-			hits.append([dr, func(): _go_prev(id)])
+			hits.append([dr, _go_open])
 	else:
-		var fill := clampf(hold_t / DRIVE_HOLD, 0.0, 1.0) if here and hold_t > 0.0 else 0.0
-		Lino.button(self, dr, "drive", {"c": Lino.RED, "z": 108, "fill": fill, "hold": true})
+		Lino.button(self, dr, "drive", {"c": Pages.PRESSED if here and _on_it(dr) else Lino.RED, "z": 108})
 		if here:
-			drive_r = dr
-			hits.append([dr, func(): pass])  # (held, not tapped: _process starts it)
+			hits.append([dr, _drive])
 
 
-func _prev_of(id: String) -> String:
-	return Ladder.ORDER[maxi(0, Ladder.ORDER.find(id) - 1)]
+## The newest map that is open.
+func _last_open() -> String:
+	var at: String = Ladder.ORDER[0]
+	for m: String in Ladder.ORDER:
+		if _open(m):
+			at = m
+	return at
 
 
-## A locked map's button: the map before it, where it is opened.
-func _go_prev(id: String) -> void:
+## A locked map's button: to the newest open one.
+func _go_open() -> void:
 	_tap()
-	var prev := _prev_of(id)
+	var prev := _last_open()
 	var to_i := 0
 	for i in _pages().size():
 		if _pages()[i]["id"] == prev:
@@ -1810,7 +1862,6 @@ func _part_to(np: int) -> void:
 	part = np
 	map_i = clampi(int(part_i[np]), 0, _pages().size() - 1)
 	slide = 0.0
-	hold_t = -1.0
 	_sync()
 	sw_from = was
 	sw_t0 = t
@@ -1841,7 +1892,7 @@ func _map_page(k: int, x: float, here: bool) -> void:
 		_soon(x, dy)
 		return
 	if not _open(id):
-		_locked(k, x, dy, here)
+		_locked(k, x, dy)
 		return
 	var pr := _pic_rect(x)
 	var kr := _kit_rect(x)
@@ -1857,22 +1908,22 @@ func _map_page(k: int, x: float, here: bool) -> void:
 	# the name, and the best
 	var gold := drawing and draw_map.gold > 0.0
 	Lino.block(self, Rect2(x + 34, 740 + dy, 652, 160), Lino.INK, 3)
-	var best := ""
-	var best_cap := "best"
 	if id == "rush_run":
 		var st := _stations()
-		best = str(st) if st > 0 else ""
-		best_cap = "stations"
-	elif id == "open_road" or id == "free":
-		var s := _free_best()
-		best = Lino.thousands(s) if s > 0 else ""
-	else:
-		var bl := _best_lap(id)
-		best = (Lino.thousands(roundi(bl)) if DriftPoints.ON else Lino.clock(bl)) if bl > 0.0 else ""
-	Lino.text(self, p["name"], Vector2(x + 58, 850 + dy), Lino.fit(p["name"], 108, 392.0 if best != "" else 596.0), Lino.GOLD if gold else Lino.PAPER)
-	if best != "":
-		Lino.cap(self, best_cap, Vector2(x + 660, 790 + dy), 27, Lino.PALE, 1)
-		Lino.text(self, best, Vector2(x + 660, 856 + dy), Lino.fit(best, 60, 172), Lino.GOLD, 1)
+		Lino.text(self, p["name"], Vector2(x + 58, 850 + dy), Lino.fit(p["name"], 108, 410.0 if st > 0 else 596.0), Lino.PAPER)
+		if st > 0:
+			Lino.cap(self, "best", Vector2(x + 660, 790 + dy), 27, Lino.PALE, 1)
+			Lino.text(self, str(st), Vector2(x + 660, 856 + dy), 60, Lino.GOLD, 1)
+	elif p.has("desc"):
+		Lino.text(self, p["name"], Vector2(x + 66, 850 + dy), Lino.fit(p["name"], 104, 596.0), Lino.PAPER)
+	else:  # (three gold cuts: its target, its duel, its elimination; a tap: everything so far)
+		Lino.text(self, p["name"], Vector2(x + 58, 850 + dy), Lino.fit(p["name"], 108, 392.0), Lino.GOLD if gold else Lino.PAPER)
+		Lino.cuts(self, x + 512, 800 + dy, 150, 34, 3, float(_done(id)), Lino.GOLD)
+		if here:
+			hits.append([Rect2(x + 480, 746 + dy, 206, 148), func(): _tap(); open("sheet")])
+		var pl := int(cfg.get_value("knockout", id, 9))
+		if pl <= Ladder.THROUGH and not drawing:
+			_stamp(str(pl) + Lino.ordinal(pl), Vector2(x + 360, pr.position.y) + Vector2(200, 560.0 - PY) * _pic_k(), maxf(0.6, _pic_k()))
 	# the ways to play
 	var modes: Array = p["modes"]
 	var chosen := int(mode_of.get(id, 0))
@@ -1890,24 +1941,23 @@ func _map_page(k: int, x: float, here: bool) -> void:
 			w = f
 		elif i == was and f < 1.0:
 			w = 1.0 - f
-		var h := (168.0 if p.has("desc") else 260.0) if n == 1 else (lerpf(168.0, 204.0, w) if n == 2 else lerpf(118.0, 158.0, w))  # (one row: an arcade page)
+		var hard := i == 0 and _hard(id)
+		var h := lerpf(96.0, 146.0, w) if _hard(id) else (168.0 if p.has("desc") else 260.0) if n == 1 else (lerpf(168.0, 204.0, w) if n == 2 else lerpf(118.0, 158.0, w))  # (one row: an arcade page)
 		var u := minf(clampf((t - at - 0.06) / 0.6, 0.0, 1.0), clampf((t - car_in_at) / 0.65, 0.0, 1.0)) if i == chosen else 1.0
 		_row(id, String(modes[i]), i, Rect2(x + 34, y, 652, h), w, u, i == chosen, here)
-		y += h + (22.0 if n == 2 else 16.0)
-	# drive: held to start
+		if hard:  # (the harder target, in gold under the trial's row, while the car driven hasn't its special paint)
+			_hard_strip(id, x, y + h - 6.0)
+			y += h + 92.0
+		elif _hard(id):
+			y += h + 10.0
+		else:
+			y += h + (22.0 if n == 2 else 16.0)
 	if p.has("desc"):  # (an arcade page: a small drawing, and what the mode is)
 		_desc_pic(id, Vector2(x + 34, 1128 + dy))
-		var ls := _wrap(Lino.small(), String(p["desc"]), 29, 400.0)
+		var z := 33 if id == "free" else 29
+		var ls := _wrap(Lino.small(), String(p["desc"]), z, 400.0)
 		for li in ls.size():
-			Lino.cap(self, ls[li], Vector2(x + 282, 1158 + dy + li * 38), 29, Lino.INK)
-	if FIXED_BTN:
-		return
-	var dr := Rect2(x + 34, 1384 + dy, 652, 158)
-	var fill := clampf(hold_t / DRIVE_HOLD, 0.0, 1.0) if here and hold_t > 0.0 else 0.0
-	Lino.button(self, dr, "drive", {"c": Lino.RED, "z": 108, "fill": fill, "hold": true})
-	if here:
-		drive_r = dr
-		hits.append([dr, func(): pass])  # (held, not tapped: _process starts it)
+			Lino.cap(self, ls[li], Vector2(x + 282, (1164 if id == "free" else 1156) + dy + li * (z + 9)), z, Lino.INK)
 
 
 ## An arcade page's still drawing, 220 x 232 framed (the design's pic0 and pic1). Free run: a roll of paper unrolling into
@@ -2026,6 +2076,7 @@ func _row(map: String, mode: String, i: int, r: Rect2, w: float, u: float, chose
 	var y := r.position.y
 	var h := r.size.y
 	var x0 := r.position.x - 34.0  # (the page's left edge: the design's numbers are from there)
+	var low := h < 110.0  # (the lower rows beside the harder target)
 	if not open_:
 		draw_rect(Rect2(x0 + 36, y + 2, 648, h - 4), SHUT_FILL)
 		_dashed(Rect2(x0 + 36, y + 2, 648, h - 4), SHUT_LINE, 3.0, 13.0, 9.0)
@@ -2044,34 +2095,29 @@ func _row(map: String, mode: String, i: int, r: Rect2, w: float, u: float, chose
 	var gc: Color = Lino.PALE if on else (Lino.MUT if open_ else SHUT_TEXT)
 	var tx := x0 + (lerpf(62.0, 204.0, w) if open_ else 62.0)
 	var cy := y + h / 2.0
-	Lino.text(self, name, Vector2(tx, cy + 4), Lino.fit(name, lerpf(50.0, 60.0, w), lerpf(440.0, 350.0, w) if open_ else 440.0), tc)
-	Lino.cap(self, ("one road, no end" if kind == "free" else "get to the next petrol") if arc else _sub(map, kind, open_), Vector2(tx, cy + 42), 27, gc)
-	# on the right
-	var c := Vector2(x0 + 618, cy)
-	if not open_:
-		Lino.icon(self, "lock", c + Vector2(0, -2), 1.9, Color("8a857b"))
+	if low:
+		Lino.text(self, name, Vector2(tx, cy), Lino.fit(name, 44, 360.0), tc)
 	else:
-		match kind:
-			"time":
-				if Ladder.reached(cfg, map):
-					Lino.block(self, Rect2(c + Vector2(-38, -38), Vector2(76, 76)), Lino.GOLD, 4, {"n": 2, "line": Lino.INK, "lw": 3.0})
-					Lino.icon(self, "check", c, 1.6, Lino.INK)
-			"duel":
-				var pic := Lino.car_pic(Ladder.PRIZE[map])
-				if pic != null:
-					draw_texture_rect(pic, Rect2(c + Vector2(-92, -50), Vector2(160, 160.0 * pic.get_height() / pic.get_width())), false)
-			"knockout":
-				var pl := int(cfg.get_value("knockout", map, 9))
-				if pl <= 5:
-					var through := pl <= Ladder.THROUGH
-					Lino.block(self, Rect2(c + Vector2(-58, -34), Vector2(104, 66)), Lino.GOLD if through else STEP_GREY, 4, {"n": 2, "line": Lino.INK, "lw": 3.0})
-					Lino.text(self, str(pl) + Lino.ordinal(pl), c + Vector2(-6, 17), 48, Lino.INK, 0)
-				else:
-					_podium(c + Vector2(-22, 32), 0.4)
-			"free":
-				_road_icon(c, Lino.PAPER if on else Lino.INK, Lino.INK if on else Lino.PAPER)
-			"rush":
-				Lino.icon(self, "pump", c, 2.1, Lino.PAPER if on else Lino.INK)
+		Lino.text(self, name, Vector2(tx, cy + 4), Lino.fit(name, lerpf(50.0, 60.0, w), lerpf(360.0, 330.0, w)), tc)
+	var sub := ("day, evening, night" if kind == "free" else "get to the next petrol") if arc else _sub(map, kind, open_)
+	Lino.cap(self, sub, Vector2(tx, cy + (34 if low else 42)), Lino.fit(sub, 26 if low else 27, 330.0 if on else 380.0, true), gc)
+	# on the right: the sky it is driven under; beside it the lock, or the car won in the duel
+	if kind == "free":
+		for q in 3:
+			Pages.window(self, ["sun", "dusk", "moon"][q], Rect2(x0 + 548 + q * 46, cy - 50, 42, 100), false, Lino.PAPER if on else Lino.INK)
+	elif kind == "rush":
+		Lino.icon(self, "pump", Vector2(x0 + 618, cy), 2.1, Lino.PAPER if on else Lino.INK)
+	else:
+		var wz := h - 28.0
+		var wx := x0 + 686.0 - 14.0 - wz * 1.02
+		Pages.window(self, Pages.sky_of(mode), Rect2(wx, y + 14, wz * 1.02, wz), not open_, Lino.PAPER if on else (Lino.INK if open_ else Color("8a857b")))
+		if not open_:
+			Lino.icon(self, "lock", Vector2(x0 + 538, cy - 4), 1.35 if low else 1.6, Color("8a857b"))
+		elif kind == "duel" and Vehicles.won(cfg, Ladder.PRIZE[map]):
+			var pic := Lino.car_pic(Ladder.PRIZE[map])
+			if pic != null:
+				var pw := lerpf(100.0 if low else 136.0, 108.0, w)
+				draw_texture_rect(pic, Rect2(wx - lerpf(62.0, 46.0, w) - pw * 0.5 - 8.0, cy - pw * 0.32, pw, pw * pic.get_height() / pic.get_width()), false)
 	if here:
 		if not open_:
 			hits.append([r, func(): Sfx.ui("ui/reject", -10.0); shake = 0.4; shake_row = i])
@@ -2084,7 +2130,7 @@ func _row(map: String, mode: String, i: int, r: Rect2, w: float, u: float, chose
 				_sync()
 				queue_redraw()])
 		else:
-			hits.append([r, func(): pass])  # (chosen already: a second tap does nothing; drive starts it)
+			hits.append([r, func(): pass])  # (chosen already; drive starts it)
 
 
 ## Your car slides into the chosen row and leaves two black lines of rubber behind it (the design's slideIn).
@@ -2107,27 +2153,40 @@ func _slide_in(x0: float, y: float, h: float, u: float) -> void:
 		_tf(Vector2.ZERO)
 
 
-## A medal on its ribbon (the design's rib): the one you have, or a grey one when there is none yet.
-func _ribbon(m: int, c: Vector2, k: float, line: Color) -> void:
-	ribbon(self, m, c, k, line)
+## The gold stamp of a map that is won: the place, in a tilted block.
+func _stamp(s: String, c: Vector2, k: float) -> void:
+	_tf(c, deg_to_rad(-9.0), Vector2.ONE * k)
+	Lino.block(self, Rect2(-78, -46, 156, 92), Lino.GOLD, 5, {"line": Lino.INK, "lw": 5.0, "n": 2})
+	Lino.text(self, s, Vector2(0, 23), 66, Lino.INK, 0)
+	_tf(Vector2.ZERO)
 
 
-static func ribbon(ci: CanvasItem, m: int, c: Vector2, k: float, line: Color) -> void:
-	var off := m <= 0
-	var L := func(pts: Array) -> PackedVector2Array:
-		var o := PackedVector2Array()
-		for q: Vector2 in pts:
-			o.append(c + q * k)
-		return o
-	ci.draw_colored_polygon(L.call([Vector2(-24, -62), Vector2(-6, -62), Vector2(10, -22), Vector2(-8, -16)]), Color("b9b3a6") if off else Lino.RED)
-	ci.draw_colored_polygon(L.call([Vector2(24, -62), Vector2(6, -62), Vector2(-10, -22), Vector2(8, -16)]), STEP_GREY if off else Lino.DEEP_RED)
-	if off:
-		ci.draw_circle(c, 27.0 * k, STEP_GREY)
-		ci.draw_arc(c, 20.0 * k, 0.0, TAU, 32, Lino.PAPER, 3.0 * k, true)
-		Lino.text(ci, "1", c + Vector2(0, 12 * k), 32 * k, Lino.PAPER, 0)
-	else:
-		ci.draw_circle(c, 30.0 * k, line)
-		Lino.medal(ci, m, c, 27.0 * k)
+## Whether the strip of the harder target stands on this map's page.
+func _hard(map: String) -> bool:
+	return hard_on.get(map, false) and not Ladder.skin(cfg, _car())
+
+
+var hard_on := {}  # map -> its strip is there on this visit
+
+
+## The harder target comes on the visit after the first target was reached (kept in the save: hard_shown).
+func _visit(map: String) -> void:
+	if not Ladder.KEPT.has(map) or not DriftPoints.ON or not Ladder.reached(cfg, map):
+		return
+	var kept: String = Ladder.KEPT[map]
+	if not bool(cfg.get_value(kept, "hard_shown", false)):
+		cfg = g._load()
+		cfg.set_value(kept, "hard_shown", true)
+		cfg.save(g.SAVE)
+
+
+func _hard_strip(map: String, x: float, y: float) -> void:
+	Lino.block(self, Rect2(x + 34, y, 652, 84), Lino.GOLD, 12, {"line": Lino.INK, "lw": 4.0, "n": 2})
+	var pic := _pic("res://art/ui/win/paint_%s.webp" % _car())
+	if pic != null:
+		draw_texture_rect(pic, Rect2(x + 44, y + 2, 128, 128.0 * pic.get_height() / pic.get_width()), false)
+	var s := "%s wins the %s paint" % [Lino.thousands(int(DriftPoints.hard(map))), DriftPoints.PAINT[_car()]]
+	Lino.text(self, s, Vector2(x + 184, y + 55), Lino.fit(s, 40, 484), Lino.INK)
 
 
 ## The podium: 1 and 2 in gold, because those are what you need (the design's podium).
@@ -2140,16 +2199,6 @@ func _podium(at: Vector2, k: float) -> void:
 	Lino.text(self, "1", at + Vector2(-1, -22) * k, 72 * k, Lino.INK, 0)
 	Lino.text(self, "2", at + Vector2(-123, -10) * k, 52 * k, Lino.INK, 0)
 	Lino.text(self, "3", at + Vector2(121, -6) * k, 30 * k, Color("7a7468"), 0)
-
-
-## The free run's mark: a bend of road with a dashed middle line.
-func _road_icon(c: Vector2, road: Color, mid: Color) -> void:
-	var pts := PackedVector2Array()
-	for s in 21:
-		pts.append(c + _bez([Vector2(-34, 34), Vector2(-40, -6), Vector2(34, 4), Vector2(26, -38)], s / 20.0))
-	draw_polyline(pts, road, 20.0, true)
-	for s in range(0, 20, 2):
-		draw_line(pts[s], pts[s + 1], mid, 3.4, true)
 
 
 func _dashed(r: Rect2, col: Color, w: float, on: float, off: float) -> void:
@@ -2167,21 +2216,20 @@ func _dashed(r: Rect2, col: Color, w: float, on: float, off: float) -> void:
 func _sub(map: String, kind: String, open_: bool) -> String:
 	match kind:
 		"time":
-			if not DriftPoints.ON:
-				return "one lap in %s" % Lino.clock(DriftPoints.target(map), 0)
+			var mine := _best_lap(map)
+			if mine > 0.0 and Ladder.reached(cfg, map):
+				return "your best " + Lino.thousands(roundi(mine))
 			return "%s points in %s" % [Lino.thousands(int(DriftPoints.target(map))), Lino.clock(DriftPoints.limit(map), 0)]
 		"duel":
 			if not open_:
 				return "reach the target to open it"
 			var prize: String = Ladder.PRIZE[map]
-			return ("the %s is yours" if Vehicles.won(cfg, prize) else "two laps, win the %s") % Lino.car_name(prize)
+			return ("the %s is yours" if Vehicles.won(cfg, prize) else "win the %s") % Lino.car_name(prize)
 		"knockout":
 			if not open_:
 				return "win the duel to open it"
-			var k := Ladder.ORDER.find(map)
-			if k >= 0 and k < Ladder.ORDER.size() - 1:
-				return "1st or 2nd opens " + _place_name(Ladder.ORDER[k + 1])
-			return "three laps, the last one is out"
+			var pl := int(cfg.get_value("knockout", map, 9))
+			return "your best place: %d%s" % [pl, Lino.ordinal(pl)] if pl <= 5 else "1st or 2nd, five cars"
 		"free":
 			var s := _free_best()
 			return "your best is " + Lino.thousands(s) if s > 0 else "one road, no end"
@@ -2223,6 +2271,11 @@ func _drive() -> void:
 	_sync()
 	if picked != "" and String(g._load().get_value("dev", "car", "")) != picked:
 		sp._set_dev("car", picked, false)  # (the run is the chosen car's, even if the pit's swap has not saved it yet)
+	var c: ConfigFile = g._load()  # (the app opens here the next time: _recall)
+	c.set_value("ui", "last_map", p["id"])
+	c.set_value("ui", "last_part", part)
+	c.set_value("ui", "last_mode", int(mode_of.get(p["id"], 0)))
+	c.save(g.SAVE)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if mode == "endless":
 		g.again_requested.emit()  # (main.gd: a fresh run, the page rubbed away over it)
@@ -2232,52 +2285,46 @@ func _drive() -> void:
 
 ## A map still shut (the design's M8 to M10, third round): its picture in faded colour with a lock, what opens it, a
 ## podium with an arrow to this map, and a button to the map where it is won.
-func _locked(k: int, x: float, dy: float, here: bool) -> void:
+func _locked(k: int, x: float, dy: float) -> void:
 	var p: Dictionary = _pages()[k]
 	var id: String = p["id"]
 	var kr := _kit_rect(x)
 	var kit: Texture2D = _pic("res://art/ui/maps/kit_%s.webp" % id)
 	draw_texture_rect(kit, kr, false, Color(1, 1, 1, 0.35))
 	var pr := _pic_rect(x)
-	var lr := Rect2(x + 304, pr.end.y - 46, 112, 116)
+	var lr := Rect2(x + 304, minf(pr.end.y - 46, 602.0 + dy), 112, 116)
 	Lino.block(self, lr, Lino.INK, 8, {"line": Lino.PAPER, "lw": 6.0})
 	Lino.icon(self, "lock", lr.position + Vector2(56, 62), 2.15, Lino.PAPER)
 	Lino.block(self, Rect2(x + 34, 740 + dy, 652, 160), LOCK_GREY, 3)
 	Lino.text(self, p["name"], Vector2(x + 58, 850 + dy), Lino.fit(p["name"], 108, 596), Lino.PAPER)
 	var prev: String = Ladder.ORDER[maxi(0, Ladder.ORDER.find(id) - 1)]
-	var the := _place_name(prev)
-	var line := "in the elimination %s %s" % ["at" if prev == "airport" else "in", the]
+	var line: String = "in the elimination " + Ladder.PLACE[prev]
 	var far := Ladder.toward(cfg, id)
 	var pts := "%s drift points" % Lino.thousands(far.y)
-	Lino.cap(self, "to open it", Vector2(x + 38, 968 + dy), 32, Lino.MUT)
+	# (the bar fills the first time the page is come to; before that, at the side, it is empty)
+	var u := 1.0 if lock_seen.has(id) and lock_for != id else (Lino.ss(0.3, 1.4, t - lock_t0) if lock_for == id else 0.0)
+	Lino.cap(self, "to open it", Vector2(x + 38, 968 + dy), 31, Lino.MUT)
 	Lino.text(self, pts, Vector2(x + 36, 1036 + dy), Lino.fit(pts, 76, 648), Lino.INK)
-	Lino.cuts(self, x + 38, 1060 + dy, 644, 30, 26, 26.0 * clampf(float(far.x) / far.y, 0.0, 1.0), Lino.INK, Lino.PALE)
-	Lino.cap(self, "%s so far" % Lino.thousands(far.x), Vector2(x + 38, 1124 + dy), 28, Lino.MUT)
-	Lino.cap(self, "%s to go" % Lino.thousands(maxi(0, far.y - far.x)), Vector2(x + 682, 1124 + dy), 28, Lino.MUT, 1)
-	Lino.cap(self, "or", Vector2(x + 38, 1186 + dy), 32, Lino.MUT)
-	Lino.text(self, "come 1st or 2nd", Vector2(x + 36, 1254 + dy), Lino.fit("come 1st or 2nd", 76, 648), Lino.INK)
-	Lino.text(self, line, Vector2(x + 36, 1310 + dy), Lino.fit(line, 48, 648), Lino.RED)
-	if FIXED_BTN:
-		return
-	var dr := Rect2(x + 34, 1376 + dy, 652, 164)
-	Lino.button(self, dr, "go to " + the, {"c": Lino.RED, "z": 84})
-	if here:
-		hits.append([dr, func():
-			_tap()
-			var to_i := 0
-			for i in _pages().size():
-				if _pages()[i]["id"] == prev:
-					to_i = i
-			slide = (map_i - to_i) * -size.x
-			map_i = to_i
-			_sync()
-			_start_drawing()])
+	Lino.cuts(self, x + 36, 1062 + dy, 648, 50, 20, 20.0 * u * clampf(float(far.x) / far.y, 0.0, 1.0), Lino.GOLD, Pages.DIM_PAPER)
+	Lino.cap(self, "%s so far" % Lino.thousands(far.x), Vector2(x + 38, 1150 + dy), 31, Lino.INK)
+	Lino.cap(self, "%s to go" % Lino.thousands(maxi(0, far.y - far.x)), Vector2(x + 684, 1150 + dy), 31, Lino.MUT, 1)
+	Lino.rule(self, x + 36, 1212 + dy, 250, Color("b9b3a6"))
+	Lino.rule(self, x + 434, 1212 + dy, 250, Color("b9b3a6"))
+	Lino.text(self, "or", Vector2(x + 360, 1226 + dy), 46, Lino.MUT, 0)
+	_podium(Vector2(x + 132, 1336 + dy), 0.5)
+	Lino.text(self, "come 1st or 2nd", Vector2(x + 248, 1298 + dy), Lino.fit("come 1st or 2nd", 58, 436), Lino.INK)
+	Lino.cap(self, line, Vector2(x + 250, 1338 + dy), Lino.fit(line, 29, 430, true), Lino.RED)
+
+
+var lock_seen := {}  # the locked maps come to so far,
+var lock_for := ""  # the one whose bar is filling
+var lock_t0 := -9.0
 
 
 ## After the last map (the design's soon3): the same page as a map, but nothing on it is real yet.
 func _soon(x: float, dy: float) -> void:
 	var pr := _pic_rect(x)
-	var lr := Rect2(x + 304, pr.end.y - 46, 112, 116)
+	var lr := Rect2(x + 304, minf(pr.end.y - 46, 602.0 + dy), 112, 116)
 	Lino.block(self, lr, Lino.INK, 8, {"line": Lino.PAPER, "lw": 6.0})
 	var pc := lr.position + Vector2(54, 60)
 	var P := func(pts: Array) -> PackedVector2Array:
@@ -2300,24 +2347,22 @@ func _soon(x: float, dy: float) -> void:
 		match n:
 			0:
 				draw_colored_polygon(PackedVector2Array([c + Vector2(-30, 20), c + Vector2(-8, -22), c + Vector2(10, 4), c + Vector2(20, -10), c + Vector2(36, 20)]), STEP_GREY)
-			1:
-				_ribbon(0, c + Vector2(0, 13), 0.9, Lino.INK)
 			2:
 				var ink := Lino.car_pic("mustang", "ink")
 				if ink != null:
 					draw_texture_rect(ink, Rect2(x + 530, y + 8, 150, 150.0 * ink.get_height() / ink.get_width()), false, Color(1, 1, 1, 0.3))
-	if FIXED_BTN:
-		return
-	var line := "more maps are on the way" if SOON_DATE == "" else "next map, " + SOON_DATE
-	Lino.block(self, Rect2(x + 34, 1384 + dy, 652, 158), Lino.GOLD, 5, {"n": 4})
-	Lino.text(self, line, Vector2(x + 360, 1486 + dy), Lino.fit(line, 72, 600), Lino.INK, 0)
-
 
 func _start_drawing() -> void:
 	draw_map = null
 	if page != "maps":
 		return
 	var id: String = _pages()[map_i]["id"]
+	_visit(id)
+	lock_for = ""
+	if not lock_seen.has(id) and not _open(id):
+		lock_seen[id] = true
+		lock_for = id
+		lock_t0 = t
 	if _pages()[map_i].has("pic") or id == "soon" or not _open(id) or bool(cfg.get_value("drawn", id, false)):
 		return
 	if FIRST_VISIT == "tools":
@@ -2336,55 +2381,66 @@ func _drawn(id: String) -> void:
 
 # ---------------------------------------------------------------- the whole sheet
 
+## Everything so far: three things a map (its target, its duel, its elimination), the cars, the drift points. On a lower
+## screen only the maps' pictures give way.
 func _sheet(v: Vector2) -> void:
-	draw_rect(Rect2(Vector2.ZERO, v), Lino.PAPER)
-	var y := _top() + 20.0
+	draw_rect(Rect2(Vector2(-mid_x, 0.0), v), Lino.PAPER)
+	var top := _top()
+	var d := maxf(0.0, 1600.0 - (_bottom() - top))
+	var ps := maxf(96.0, 250.0 - d * 0.5)  # a map's picture,
+	var wh := clampf(58.0 - (d - 2.0 * (250.0 - ps)) * 0.5, 40.0, 58.0)  # and its windows
+	var step := 170.0 + ps - (58.0 - wh)
 	var total := 0
-	var all := 0
 	for m: String in Ladder.ORDER:
 		total += _done(m)
-		all += 3
-	Lino.icon(self, "back", Vector2(44, y + 48), 1.0, Lino.INK)
-	hits.append([Rect2(0, y, 120, 100), func(): _tap(); open("maps")])
-	Lino.text(self, str(total), Vector2(84, y + 92), 110, Lino.INK)
-	Lino.text(self, "of %d" % all, Vector2(94 + Lino.width(str(total), 110), y + 88), 40, Lino.INK)
-	var s := _free_best()
-	if s > 0:
-		Lino.cap(self, "open road, best", Vector2(v.x - 28, y + 40), 22, Lino.MUT, 1)
-		Lino.text(self, Lino.thousands(s), Vector2(v.x - 28, y + 86), 44, Lino.INK, 1)
-	Lino.cuts(self, 28, y + 112, v.x - 56, 22, all, float(total), Lino.GOLD, Lino.PALE)
-	y += 160.0
-	var cw := (v.x - 56 - 20) / 2.0
-	var ph := minf(cw, (_bottom() - y - 470.0) / 2.0 - 70.0)
-	for i in 4:
+	Lino.icon(self, "back", Vector2(52 - mid_x, top + 86), 1.3, Lino.INK)
+	hits.append([Rect2(-mid_x, top + 20, 96, 130), func(): _tap(); open("maps")])
+	Lino.text(self, str(total), Vector2(100, top + 122), 120, Lino.INK)
+	Lino.text(self, "of %d" % (Ladder.ORDER.size() * 3), Vector2(112 + Lino.width(str(total), 120), top + 120), 54, Lino.MUT)
+	Lino.cuts(self, 36, top + 150, 648, 30, Ladder.ORDER.size() * 3, float(total), Lino.GOLD, Pages.DIM_PAPER)
+	for i in Ladder.ORDER.size():
 		var id: String = Ladder.ORDER[i]
-		var r := Rect2(28 + (i % 2) * (cw + 20), y + (i / 2) * (ph + 90), cw, ph)
+		var x := 36.0 + (i % 2) * 334.0
+		var y := top + 206.0 + (i / 2) * step
 		var open_ := _open(id)
-		var pic: Texture2D = _pic("res://art/ui/maps/m_%s%s.webp" % [id, "" if open_ else "_grey"])
-		draw_texture_rect(pic, Rect2(r.get_center().x - ph / 2, r.position.y, ph, ph), false, Color(1, 1, 1, 1.0 if open_ else 0.6))
-		var tag := Rect2(r.position.x, r.end.y - 10, cw, 52)
-		var done := _done(id) >= 3
-		Lino.block(self, tag, Lino.GOLD if done else Lino.INK, 180 + i, {"n": 0})
-		Lino.text(self, PAGES[i]["name"], tag.position + Vector2(10, 38), Lino.fit(PAGES[i]["name"], 34, cw - 20), Lino.INK if done else Lino.PAPER)
-		Lino.cuts(self, r.position.x, tag.end.y + 8, cw, 12, 3, float(_done(id)), Lino.GOLD, Lino.PALE)
-		hits.append([Rect2(r.position, Vector2(cw, ph + 70)), func(): _tap(); part = 0; map_i = i; _sync(); open("maps")])
-	y += 2.0 * (ph + 90) + 10.0
-	var ids: Array = Vehicles.ORDER
-	var mine := ids.filter(func(id: String) -> bool: return Vehicles.owns(cfg, id))
-	Lino.text(self, "cars", Vector2(28, y + 50), 52, Lino.INK)
-	Lino.text(self, str(mine.size()), Vector2(v.x - 100, y + 50), 52, Lino.INK, 1)
-	Lino.cap(self, "of %d" % ids.size(), Vector2(v.x - 90, y + 48), 24, Lino.MUT)
-	draw_rect(Rect2(28, y + 64, v.x - 56, 3), Lino.INK)
-	y += 80.0
-	var gw := (v.x - 56) / 3.0
-	var gh := minf(gw * 0.62, (_bottom() - y - 20.0) / 3.0 - 30.0)
-	for i in ids.size():
-		var id: String = ids[i]
-		var c := Vector2(28 + (i % 3 + 0.5) * gw, y + (i / 3) * (gh + 34) + gh / 2)
-		var pic := Lino.car_pic(id, "" if mine.has(id) else "ink")
+		var got := [Ladder.reached(cfg, id), Vehicles.won(cfg, Ladder.PRIZE[id]), int(cfg.get_value("knockout", id, 9)) <= Ladder.THROUGH]
+		var all := not got.has(false)
+		draw_texture_rect(_pic("res://art/ui/maps/m_%s.webp" % id if open_ else _fade_of(id)), Rect2(x + 157.0 - ps * 0.5, y, ps, ps), false)
+		if got[2]:
+			var pl := int(cfg.get_value("knockout", id, 9))
+			_stamp(str(pl) + Lino.ordinal(pl), Vector2(x + 127.0 + ps * 0.5, y + ps - 44.0), 0.62)
+		if not open_:
+			Lino.block(self, Rect2(x + 129, y + ps * 0.5 - 37.0, 56, 58), Lino.INK, i + 3, {"n": 0})
+			Lino.icon(self, "lock", Vector2(x + 157, y + ps * 0.5 - 6.0), 1.0, Lino.PAPER)
+		var nm: String = PAGES[i]["name"]
+		Lino.block(self, Rect2(x, y + ps - 4.0, 314, 60), Lino.GOLD if all else (Lino.INK if open_ else LOCK_GREY), i + 3, {"n": 2})
+		Lino.text(self, nm, Vector2(x + 16, y + ps + 40.0), Lino.fit(nm, 38, 282), Lino.INK if all else Lino.PAPER)
+		var modes: Array = PAGES[i]["modes"]
+		for q in 3:
+			Pages.window(self, Pages.sky_of(modes[q]), Rect2(x + q * 108, y + ps + 66.0, 98, wh), not got[q])
+			if got[q]:
+				var tk := Rect2(x + q * 108 + 58, y + ps + 42.0 + wh, 40, 34)
+				Lino.block(self, tk, Lino.GOLD, q + 2, {"n": 0, "line": Lino.INK, "lw": 3.0})
+				draw_polyline(PackedVector2Array([tk.position + Vector2(9, 17), tk.position + Vector2(17, 25), tk.position + Vector2(31, 9)]), Lino.INK, 6.0, true)
+		hits.append([Rect2(x, y, 314, ps + 66.0 + wh), func(): _tap(); part = 0; map_i = i; _sync(); open("maps")])
+	var b := _bottom() - 1600.0
+	var cars: Array = [Vehicles.STARTER] + Ladder.PRIZE.values()  # (the ones there are to win; the others come later)
+	var mine := cars.filter(func(id: String) -> bool: return id == Vehicles.STARTER or Vehicles.won(cfg, id))
+	Lino.text(self, "cars", Vector2(36, 1106 + b), 60, Lino.INK)
+	Lino.text(self, "%d of %d" % [mine.size(), cars.size()], Vector2(684, 1106 + b), 50, Lino.INK, 1)
+	Lino.rule(self, 36, 1122 + b, 648)
+	for i in cars.size():
+		var x := 36.0 + i * 131.0
+		var has := mine.has(cars[i])
+		var pic := Lino.car_pic(cars[i], "" if has else "ink")
 		if pic != null:
-			draw_texture_rect(pic, Rect2(c - Vector2(gh * 0.81, gh / 2), Vector2(gh * 1.62, gh)), false)
-		Lino.cap(self, Lino.car_name(id), c + Vector2(0, gh / 2 + 24), 24, Lino.MUT, 0)
+			draw_texture_rect(pic, Rect2(x - 6, 1140 + b, 140, 140.0 * pic.get_height() / pic.get_width()), false)
+		Lino.cap(self, Lino.car_name(cars[i]), Vector2(x + 62, 1254 + b), 26, Lino.INK if has else Lino.LOCKED, 0)
+	Lino.text(self, "drift points", Vector2(36, 1346 + b), 46, Lino.INK)
+	Lino.text(self, Lino.thousands(int(cfg.get_value("points", "earned", 0))), Vector2(684, 1346 + b), 52, Color("8a6410"), 1)
+	var r := Rect2(34, 1396 + b, 652, 150)
+	Lino.button(self, r, "done", {"c": Lino.DIM if _on_it(r) else Lino.INK, "z": 88})
+	hits.append([r, func(): _tap(); open("maps")])
 
 
 # ---------------------------------------------------------------- settings
@@ -2395,7 +2451,7 @@ func _settings(v: Vector2) -> void:
 	var y := _top() + 130.0
 	var rh := 84.0
 	var rows := [["sound", "sound"], ["music", "music"], ["vibration", "vibration"], ["track", "music_pick"], ["paper", "paper"],
-		["camera height", "depth"], ["graphics", "graphics"], ["credits", "credits"]]
+		["camera height", "depth"], ["graphics", "graphics"], ["credits", "credits"], ["how to steer", "steer"]]
 	if TESTS:
 		rows.append(["test switches", "tests"])
 	for e: Array in rows:
@@ -2446,6 +2502,18 @@ func _settings(v: Vector2) -> void:
 					Lino.block(self, br, Lino.INK if cur == id else Lino.PAPER, 191 + k, {"line": Lino.INK, "n": 0})
 					Lino.text(self, Graphics.LABELS[id], br.get_center() + Vector2(0, 12), 32, Lino.PAPER if cur == id else Lino.INK, 0)
 					hits.append([br, func(): _tap(); _put("graphics", id)])
+			"steer":  # (the hint of the first lap, once more)
+				if hint_again:
+					Lino.text(self, "on the next lap", Vector2(v.x - 32, y + 54), 34, Lino.MUT, 1)
+				else:
+					Lino.icon(self, "go", Vector2(v.x - 56, y + 42), 1.1, Lino.INK)
+				hits.append([r, func():
+					_tap()
+					hint_again = true
+					cfg = g._load()
+					SteerHint.again(cfg)
+					cfg.save(g.SAVE)
+					queue_redraw()])
 			"credits", "tests":
 				_arrow(Vector2(v.x - 48, y + 42), Lino.INK)
 				hits.append([r, func(): _tap(); open(key)])
@@ -2453,6 +2521,9 @@ func _settings(v: Vector2) -> void:
 	var done := Rect2(24, _bottom() - 24 - 120, v.x - 48, 120)
 	Lino.button(self, done, "done", {"c": Lino.INK, "z": 80, "s": 199})
 	hits.append([done, func(): back()])
+
+
+var hint_again := false  # "how to steer" was tapped
 
 
 func _switch(right_mid: Vector2, on: bool) -> void:

@@ -136,10 +136,10 @@ static func gone(n: CanvasItem, a: float, top: float, view: Vector2, id: String,
 	n.draw_set_transform(Vector2.ZERO)
 	if A >= LAST_AT and A < 4.3:  # who is last now
 		var s := "now the %s is last" % next if next != "" else "now you are last"
-		var c := Vector2(lx + 163, top + 208)
+		var c := Vector2(lx + 163, top + 188)
 		_scaled(n, c, pop_at(A, LAST_AT))
-		Lino.block(n, Rect2(lx, top + 170, 326, 76), Lino.RED, 5, {"n": 3})
-		Lino.text(n, s, Vector2(lx + 163, top + 221), Lino.fit(s, 44, 294), Lino.PAPER, 0)
+		Lino.block(n, Rect2(lx, top + 150, 326, 74), Lino.RED, 5, {"n": 3})
+		Lino.text(n, s, Vector2(lx + 163, top + 201), Lino.fit(s, 44, 294), Lino.PAPER, 0)
 		n.draw_set_transform(Vector2.ZERO)
 	return Vector2(sh, sh * 0.6) * (SHAKE_K if SMALL_OUT else 1.0)
 

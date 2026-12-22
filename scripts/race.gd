@@ -39,6 +39,7 @@ const CARRY := 1.45  # most of it won on the straights (driver.gd CARRY)
 const HARDER := {"winter": 2.0}  # s a lap you lose to them on a map where the road is slippery
 const BLUE := Color(0.15, 0.25, 0.65, 0.95)  # the rivals' ink
 const Ladder = preload("res://scripts/ladder.gd")
+const Pages = preload("res://scripts/ui/pages.gd")
 const THROUGH := Ladder.THROUGH  # an elimination: this place or better gets you through
 const PLACES := ["1st", "2nd", "3rd", "4th", "5th"]
 
@@ -67,7 +68,7 @@ var laps := LAPS
 var you := Racer.new()
 var rivals: Array[Racer] = []
 var all: Array[Racer] = []  # everyone still in it, the first first
-var phase := "wait"  # wait (for a hold), count, race, over (you are in, or out: rolling to a stop)
+var phase := "wait"  # wait (for a tap), count, race, over (you are in, or out: rolling to a stop)
 var t := 0.0  # s in this phase
 var cut_lap := 1  # the lap whose last car goes next
 var news := ""
@@ -83,14 +84,15 @@ var won := false
 var place := 1  # at the end
 var through := false  # and good enough
 var fell := 0  # the lap you went out on (0: you didn't)
-var opens := ""  # what it opened, in a line
-var leads := false  # and the menu has it to show
+var opens := ""  # the map it opened
+var all_four := false  # it was the last elimination of the four to get through
 var prize := false  # the rival's car is won with it, for the first time
 var beaten := false  # and whether it was won before this go
 var my_time := 0.0
 var lap_from := 0.0  # when this lap of yours began
 var best_lap := INF
-var gap := 0.0  # at the end, s
+var gap := 0.0  # at the end, s: to the one behind when you won, to the winner as 2nd, to the 2nd from there on
+var page_it := false  # won, or through: the banner over the line, growing into its page (ui/pages.gd)
 var noted := false
 var back_t := -1.0  # s since a corner was cut (-1: none): the car is put back where it left the road
 var air: Array[Wash.Car] = []  # yours, then the rivals': what hangs in the air makes way for them
@@ -204,13 +206,14 @@ func reset() -> void:
 	best_lap = INF
 	lap_from = 0.0
 	noted = false
+	page_it = false
 	back_t = -1.0
 	fell = 0
 	beaten = g.Vehicles.won(g._load(), rivals[0].id)
 	g.knocks.clear()
 
 
-## The hold, or the retry, sets the count going; true once it is over.
+## The tap, or the retry, sets the count going; true once it is over.
 func may_go() -> bool:
 	if phase == "wait":
 		phase = "count"
@@ -231,7 +234,7 @@ func stand(delta: float) -> void:
 	for one in rivals:
 		one.rival._voice(delta)
 	if phase == "count":
-		g._input_side()  # (the hold that started it is let go of meanwhile)
+		g._input_side()  # (what is held since before the count is let go of meanwhile)
 		var was := ceili(COUNT - t)
 		t += delta
 		if ceili(COUNT - t) != was and t < COUNT:
@@ -272,7 +275,7 @@ func step(delta: float) -> void:
 	if phase == "over":
 		_roll_on()
 		g.speed = minf(g.speed, roll_from * (1.0 - smoothstep(0.0, ROLL, t)))
-		if not noted and t > (2.4 if won else 1.6) and g.overlay == null:
+		if not noted and (page_it or t > 1.6) and g.overlay == null:
 			noted = true
 			_write_up()
 		return
@@ -407,30 +410,30 @@ func lap_done() -> void:
 func mine_done() -> void:
 	lap_done()
 	you.far = laps * _round()
-	place = 1
-	var first := INF
+	var before: Array[float] = []  # (when those in front of you came in)
 	var next := INF
 	for one in rivals:
 		if one.out:
 			continue
 		if one.in_t >= 0.0:
-			place += 1
-			first = minf(first, one.in_t)
+			before.append(one.in_t)
 		else:
 			next = minf(next, _between(you, one))
-	gap = next if place == 1 else t - first
+	before.sort()
+	place = before.size() + 1
+	gap = next if place == 1 else t - before[mini(before.size(), 2) - 1]
 	_finish(place == 1)
 
 
 func _finish(first: bool) -> void:
 	won = first
 	opens = ""
-	leads = false
+	all_four = false
 	through = knocks and fell == 0 and place <= THROUGH
 	var cfg: ConfigFile = g._load()  # (all of it in one write: the car is still going)
 	var placed := through and _keep_place(cfg)
 	prize = won and not knocks and _take_car(cfg)
-	leads = leads or prize
+	page_it = through or won
 	g._bank_chain()
 	if g._keep(cfg, _bonus()) or placed or prize:
 		cfg.save(g.SAVE)
@@ -628,7 +631,7 @@ func _take_car(cfg: ConfigFile) -> bool:
 	var mine_now: Array = (cfg.get_value("garage", "won", []) as Array).duplicate()
 	mine_now.append(id)
 	cfg.set_value("garage", "won", mine_now)
-	opens = Ladder.news(cfg, before)
+	Ladder.news(cfg, before)
 	cfg.set_value("news", "cars", Ladder.due(cfg, "cars") + [id])  # (it comes to the pit the next time you are there: garage.gd)
 	return true
 
@@ -637,68 +640,108 @@ func _take_car(cfg: ConfigFile) -> bool:
 func _keep_place(cfg: ConfigFile) -> bool:
 	if place < int(cfg.get_value("knockout", g._lines(), 9)):
 		var before := Ladder.opened(cfg)
-		var new_map := int(cfg.get_value("knockout", g._lines(), 9)) > THROUGH
+		var new_one := int(cfg.get_value("knockout", g._lines(), 9)) > THROUGH
 		cfg.set_value("knockout", g._lines(), place)
-		opens = Ladder.news(cfg, before)
-		leads = opens != ""
-		if new_map and g._lines() == Ladder.ORDER[-1]:
-			opens = "That was the last map."
+		for id: String in Ladder.fresh(cfg, before):
+			if Ladder.GOAL.has(id):
+				opens = id
+		Ladder.news(cfg, before)
+		all_four = new_one and Ladder.ORDER.all(func(m: String) -> bool: return int(cfg.get_value("knockout", m, 9)) <= THROUGH)
 		return true
 	return false
 
 
-func _write_up() -> void:
-	var map: String = g._map_key()
-	var where := _map_name(map)
-	var d := {"tag": ("Elimination, " if knocks else "Duel, ") + where}
-	var lap := Lino.clock(best_lap, 1) if best_lap < INF else "—"
-	var mine := Lino.clock(my_time)
-	var k := Ladder.ORDER.find(map)
-	var nxt := String(Ladder.ORDER[k + 1]) if k >= 0 and k < Ladder.ORDER.size() - 1 else ""
+## Everyone in the order it ended: over the line, still on the way, out (the last one out first).
+func _order() -> Array:
+	var others := rivals.duplicate()
+	var rank := func(one: Racer) -> float:
+		if one.out:
+			return 2e6 - one.out_t  # (out_t counts back from the end by now)
+		return one.in_t if one.in_t >= 0.0 else 1e6 - one.far
+	others.sort_custom(func(a: Racer, b: Racer) -> bool: return rank.call(a) < rank.call(b))
+	var ids := others.map(func(one: Racer) -> String: return one.id)
+	ids.insert(place - 1, g.car_id)
+	return ids
+
+
+## The page of a race won, or got through: the car of the duel, the next map, all four once the last of them is passed, or
+## (when it was yours already) what the run was worth.
+func _win_page(cfg: ConfigFile, map: String) -> Dictionary:
+	var o := {"from": 0.0, "a": 3.4, "burst": [0.6, 450.0, 250.0], "bar": Pages.run_bar(cfg, g.earned0, opens), "tag": ("Elimination, " if knocks else "Duel, ") + _map_name(map)}
+	var mine: String = g.car_id
+	var next := Pages.next_thing(cfg, map, mine)
+	var worth := {"name": "+" + Lino.thousands(int(cfg.get_value("points", "earned", 0)) - g.earned0), "get": "drift points", "word": next["word"], "to": {"next": next["to"]}}
 	if not knocks:
 		var r := rivals[0]
-		var theirs := Lino.clock(my_time + gap if won else my_time - gap)
-		d["title"] = "won" if won else "2nd"
-		d["stats"] = [["your time", mine], [r.title, theirs], ["best lap", lap]]
-		if won:
-			d["strip"] = ["the " + r.title, "by %.2f s" % gap, Lino.GOLD]
-			if prize:
-				d["wins"] = [["car:" + r.id, r.title], ["lock", "elimination"]]
+		var id := r.id
+		var by := gap
+		o.merge({"big": "won", "sub": "by %.2f s" % gap, "card": ["winning", "+" + Lino.thousands(_bonus())],
+			"art": func(n: CanvasItem, a: float, al: float) -> void: Pages.art_duel(n, a, al, mine, id, by)})
+		if prize:
+			o.merge({"prize": true, "hero": func(n: CanvasItem, a: float) -> void: Pages.hero_car(n, a, id),
+				"name": r.title, "get": "is yours", "name_at": 0.9, "bar_at": 1.8, "word": "elimination",
+				"to": {"next": {"race": map + "_knockout"}, "hero": {"car": id}}, "shown": [map + "_knockout", id]})
 		else:
-			d["strip"] = ["%.2f s behind the %s" % [gap, r.title], "", Lino.INK]
-			d["row"] = {"n": 24, "u": 24.0 * clampf((my_time - gap) / maxf(my_time, 0.01), 0.0, 1.0), "col": Lino.INK, "cap": "to the " + r.title}
-	else:
-		var placed := str(place) + Lino.ordinal(place)
-		if fell > 0:
-			d["title"] = "out"
-			d["strip"] = ["last on lap %d" % fell, placed, Lino.INK]
-			d["stats"] = [["your time", mine], ["behind", "%.1f s" % gap], ["needed", "2nd"]]
-		elif through:
-			d["title"] = "won" if place == 1 else placed
-			d["stats"] = [["your time", mine], ["ahead" if place == 1 else "behind", "%.2f s" % gap if place > 1 else "%.1f s" % gap], ["best lap", lap]]
-			if opens != "" and nxt != "":
-				d["strip"] = [_map_name(nxt).substr(0, 1).to_upper() + _map_name(nxt).substr(1), "opens", Lino.GOLD]
-			elif opens != "":
-				d["strip"] = ["everything", "unlocked", Lino.GOLD]
-			else:
-				d["strip"] = ["through", placed, Lino.GOLD]
-			if opens != "":
-				d["wins"] = [["car:" + String(Ladder.PRIZE.get(map, "")), Lino.car_name(Ladder.PRIZE.get(map, ""))], ["podium%d" % place, placed + " place"]]
-		else:
-			d["title"] = placed
-			d["strip"] = ["%.1f s behind 2nd" % gap, "", Lino.INK]
-			d["stats"] = [["your time", mine], ["needed", "2nd"], ["best lap", lap]]
-	if leads:
-		d["next"] = "elimination" if not knocks else (_map_name(nxt).substr(0, 1).to_upper() + _map_name(nxt).substr(1) if nxt != "" else "drive")
-	elif won or through:
-		d["hold_col"] = Lino.RED
+			o.merge(worth)
+			o.merge({"hero": func(n: CanvasItem, a: float) -> void: Pages.hero_both(n, a, mine, id), "name_at": 1.0, "bar_at": 1.6})
+			o["to"]["hero"] = {"car": mine}
+		return o
+	var placed := str(place) + Lino.ordinal(place)
+	var order := _order()
+	var me := place - 1
+	var first := place == 1
+	o.merge({"big": placed, "sub": ("%.2f s in front" if first else "%.2f s behind") % gap, "first": first, "card": [placed + " place", "+" + Lino.thousands(_bonus())],
+		"art": func(n: CanvasItem, a: float, al: float) -> void: Pages.art_elim(n, a, al, order, me, [0.8, 1.15])})
+	if opens != "":
+		var pale: Texture2D = load("res://art/ui/maps/m_%s_fade.webp" % opens)
+		var full: Texture2D = load("res://art/ui/maps/m_%s.webp" % opens)
+		o.merge({"prize": true, "hero": func(n: CanvasItem, a: float) -> void:
+				Pages.hero_map(n, a, pale, full)
+				if first:
+					Pages.burst(n, a - 1.7, 12, Vector2(360, 630), 440, 360, 46, 2.4),
+			"name": Pages.NAMES[opens], "get": "is now open", "name_at": 1.7, "bar_at": 2.4, "word": _map_name(opens),
+			"to": {"next": {"map": opens}, "hero": {"map": opens}}, "shown": [opens]})
+		return o
+	o.merge(worth)
+	o["to"]["hero"] = {"map": map}
+	if all_four:
+		var maps := Ladder.ORDER.map(func(m: String) -> Array: return [load("res://art/ui/maps/m_%s.webp" % m), _best_place(cfg, m)])
+		o.merge({"prize": true, "hero": func(n: CanvasItem, a: float) -> void: Pages.hero_all(n, a, maps), "name": "All four maps", "get": "are won", "name_at": 1.9, "y": 1000.0, "bar_at": 2.5}, true)
+		return o
+	var here: Texture2D = load("res://art/ui/maps/m_%s.webp" % map)
+	var best := _best_place(cfg, map)
+	o.merge({"hero": func(n: CanvasItem, a: float) -> void: Pages.hero_stamp(n, a, here, best), "name_at": 1.2, "bar_at": 1.7})
+	return o
+
+
+static func _best_place(cfg: ConfigFile, map: String) -> String:
+	var p := int(cfg.get_value("knockout", map, 1))
+	return str(p) + Lino.ordinal(p)
+
+
+## The page of a race lost: 2nd in the duel, 3rd, or out after a lap.
+func _lost_page(cfg: ConfigFile, map: String) -> Dictionary:
+	var o := {"tag": ("Elimination, " if knocks else "Duel, ") + _map_name(map), "bar": Pages.run_bar(cfg, g.earned0)}
+	if not knocks:
+		o.merge({"big": "2nd", "sub": "%.2f s behind the %s" % [gap, rivals[0].title]})
+		return o
+	var placed := str(place) + Lino.ordinal(place)
+	var order := _order()
+	var me := place - 1
+	var out: Array = [[0.8, 1.1], [0.9], [0.7, 1.1]][fell]
+	o.merge({"big": "out" if fell > 0 else placed, "sub": "%s after lap %d" % [placed, fell] if fell > 0 else "%.2f s behind 2nd" % gap, "bar_at": 1.3,
+		"over": func(n: CanvasItem, a: float, low: float) -> void: Pages.art_elim(n, a, 1.0, order, me, out, 794.0 - low, true)})
+	return o
+
+
+func _write_up() -> void:
+	var map: String = g._map_key()
+	var cfg: ConfigFile = g._load()
 	var note := PauseNote.new()
 	g.overlay = note
 	g.ui.add_child(note)
-	note.setup(g, false, "race", {"page": d, "go": leads})
-	if prize:
-		g._play("stamp", -4.0)
 	g.pause_btn.visible = false
+	note.setup(g, false, "race", {"win": _win_page(cfg, map)} if page_it else {"lost": _lost_page(cfg, map)})
 
 
 ## The pause's three numbers: your place, the lap, and the gap to the one in front (or behind, when you lead).
@@ -721,9 +764,10 @@ static func _gap_word(at: int) -> String:
 
 func draw(n: Node2D) -> void:
 	var top: float = g._top()
+	var clear: bool = g.overlay == null or g.overlay is PauseNote and g.overlay.phase in ["counting", "resuming"]
 	if PLACE_ALONE:
-		_place_alone(n, top, phase == "race" and g.overlay == null or phase == "count")
-	elif phase == "race" and g.overlay == null:
+		_place_alone(n, top, phase == "race" and clear or phase == "count")
+	elif phase == "race" and clear:
 		_draw_place(n, top)
 	match phase:
 		"wait":
@@ -752,7 +796,7 @@ func draw(n: Node2D) -> void:
 			if back_t >= 0.0:
 				g._warn(n, "corner cut", smoothstep(0.0, 0.15, back_t) * (1.0 - smoothstep(1.8, 2.2, back_t)))
 			elif g.lost > 0.5:
-				g._warn(n, "back to the road", smoothstep(0.5, 0.7, g.lost))
+				g._warn_road(n, smoothstep(0.5, 0.7, g.lost), g.city.way[g.at_i % _round()])
 			for one in rivals:
 				_draw_mark(n, one)
 		"over":
@@ -767,20 +811,21 @@ func _start_card(n: Node2D) -> void:
 	var map: String = g._map_key()
 	if not knocks:
 		var r := rivals[0]
-		var y := vb - 330.0 - 300.0 - (70.0 if not beaten else 0.0)
+		var y := vb - 330.0 - 300.0 - (70.0 if not beaten else 0.0)  # (the drawing: 900 of 1600)
 		var box := Rect2(cx - 320, y, 640, 300)
 		Lino.block(n, box, Lino.INK, 7)
 		n.draw_colored_polygon(PackedVector2Array([box.position + Vector2(300, 2), box.position + Vector2(638, 2), box.end - Vector2(2, 2), box.position + Vector2(240, 298)]), Lino.RED)
 		Lino.text(n, Lino.car_name(g.car_id), box.position + Vector2(24, 62), 56)
-		Lino.cap(n, "you", box.position + Vector2(26, 92), 24, Lino.PALE)
+		Lino.cap(n, "you", box.position + Vector2(26, 98), 27, Lino.PALE)
+		Pages.window(n, "moon", Rect2(box.position + Vector2(168, 18), Vector2(84, 70)), false, Lino.PAPER)
 		var mine := Lino.car_pic(g.car_id)
 		if mine != null:
-			n.draw_texture_rect(mine, Rect2(box.position + Vector2(10, 120), Vector2(250, 154)), false)
+			n.draw_texture_rect(mine, Rect2(box.position + Vector2(6, 118), Vector2(262, 161)), false)
 		var theirs := Lino.car_pic(r.id)
 		if theirs != null:
-			n.draw_texture_rect(theirs, Rect2(box.position + Vector2(370, 30), Vector2(250, 154)), false)
+			n.draw_texture_rect(theirs, Rect2(box.position + Vector2(366, 26), Vector2(254, 156)), false)
 		Lino.text(n, r.title, box.end - Vector2(24, 26), Lino.fit(r.title, 66, 300), Lino.PAPER, 1)
-		Lino.cap(n, "%d laps" % laps, box.end - Vector2(24, 96), 24, Color("ffd9cf"), 1)
+		Lino.cap(n, "%d laps" % laps, box.end - Vector2(24, 94), 27, Color("ffd9cf"), 1)
 		var star := PackedVector2Array()
 		for i in 16:
 			var ang := i * TAU / 16.0
@@ -794,28 +839,27 @@ func _start_card(n: Node2D) -> void:
 	else:
 		var k_map := Ladder.ORDER.find(map)
 		var nxt := "" if k_map < 0 or k_map >= Ladder.ORDER.size() - 1 else String(Ladder.ORDER[k_map + 1])
-		var y := vb - 330.0 - 360.0 - 70.0
-		var box := Rect2(cx - 320, y, 640, 360)
+		var y := vb - 754.0
+		var box := Rect2(cx - 320, y, 640, 356)
 		Lino.block(n, box, Lino.INK, 7)
 		Lino.text(n, "elimination", box.position + Vector2(24, 70), 62)
-		Lino.cap(n, "three laps" if laps == 3 else "%d laps" % laps, box.position + Vector2(616, 62), 24, Lino.PALE, 1)
+		Lino.cap(n, "three laps" if laps == 3 else "%d laps" % laps, box.position + Vector2(616, 66), 27, Lino.PALE, 1)
 		var field := all.size()
 		for k in laps:
-			var bx := Rect2(box.position.x + 40 + k * 200, y + 104, 150, 140)
+			var bx := Rect2(box.position.x + 30 + k * 204, y + 96, 172, 132)
 			Lino.block(n, bx, Lino.PAPER, 20 + k, {"n": 0})
-			Lino.text(n, str(field - k), bx.position + Vector2(75, 120), 124, Lino.INK, 0)
-			Lino.cap(n, "lap %d" % (k + 1), bx.position + Vector2(75, 172), 22, Lino.PALE, 0)
+			Lino.text(n, str(field - k), bx.position + Vector2(86, 114), 124, Lino.INK, 0)
+			Pages.window(n, (["dusk", "snowy", "snownight"] if map == "winter" else ["dusk", "wet", "wild"])[mini(k, 2)], Rect2(bx.position.x, y + 236, 172, 66), false, Lino.PAPER)
+			Lino.cap(n, "lap %d" % (k + 1), Vector2(bx.position.x + 86, y + 334), 27, Lino.PALE, 0)
 			if k < laps - 1:
-				var mk := Rect2(bx.end.x + 6, y + 150, 38, 48)
+				var mk := Rect2(box.position.x + 203 + k * 204, y + 138, 30, 46)
 				Lino.block(n, mk, Lino.RED, 30 + k, {"n": 0})
-				Lino.text(n, "−1", mk.position + Vector2(19, 34), 26, Lino.PAPER, 0)
-		var rule := "after every lap the last one is out"
-		Lino.text(n, rule, Vector2(cx, y + 330), Lino.fit(rule, 38, 600), Lino.PAPER, 0)
-		var st := "three laps, stay in" if nxt == "" else "1st or 2nd opens " + _map_name(nxt)
-		Lino.block(n, Rect2(cx - 320, y + 372, 640, 58), Lino.GOLD, 13, {"n": 0})
-		_podium(n, Vector2(cx - 300, y + 418), 0.9)
-		Lino.text(n, st, Vector2(cx + 40, y + 414), Lino.fit(st, 34, 470), Lino.INK, 0)
-	Lino.button(n, Rect2(cx - 264, vb - 310, 528, 150), "hold to start", {"c": Lino.RED, "hold": true})
+				Lino.text(n, "−1", mk.position + Vector2(15, 32), 25, Lino.PAPER, 0)
+		var st := "1st or 2nd wins the winter village" if nxt == "" else "1st or 2nd opens " + _map_name(nxt)
+		Lino.block(n, Rect2(cx - 320, vb - 388, 640, 58), Lino.GOLD, 13, {"n": 0})
+		_podium(n, Vector2(cx - 300, vb - 344), 0.9)
+		Lino.text(n, st, Vector2(cx + 58, vb - 347), Lino.fit(st, 36, 490), Lino.INK, 0)
+	g._start_btn(n)
 
 
 static func _map_name(id: String) -> String:
@@ -837,24 +881,19 @@ static func _podium(n: CanvasItem, at: Vector2, k: float) -> void:
 func _draw_over(n: Node2D, top: float) -> void:
 	var a := smoothstep(0.0, 0.2, t)
 	var p := place
-	var txt := "won" if won else ("out" if fell > 0 else str(p) + Lino.ordinal(p))
-	var good := (won or (knocks and through)) and fell == 0
+	var txt := "out" if fell > 0 else str(p) + Lino.ordinal(p)
 	var cx: float = g.view.x / 2
-	if good:
-		Lino.chips(n, p * 13 + 5, Vector2(cx, top + 426), 370, 280, 34, Lino.out3(t / 0.5) * 1.05, a)
 	var k := Lino.pop(t, 0.18, 0.25)
 	n.draw_set_transform(Vector2(cx, top + 421) * (1.0 - k), 0.0, Vector2(k, k))
-	Lino.block(n, Rect2(cx - 270, top + 276, 540, 290), Color(Lino.GOLD if good else Lino.INK, a), 5)
-	Lino.text(n, txt, Vector2(cx, top + 496), Lino.fit(txt, 270, 470), Color(Lino.INK if good else Lino.PAPER, a), 0)
+	Lino.block(n, Rect2(cx - 270, top + 276, 540, 290), Color(Lino.INK, a), 5)
+	Lino.text(n, txt, Vector2(cx, top + 496), Lino.fit(txt, 270, 470), Color(Lino.PAPER, a), 0)
 	n.draw_set_transform(Vector2.ZERO)
 	var d := ""
 	if fell > 0:
 		d = str(place) + Lino.ordinal(place)
-	elif won:
-		d = "by %.2f s" % gap
 	else:
-		d = "%.2f s behind" % gap
-	var col := Lino.INK if good else Lino.RED
+		d = "%.2f s behind%s" % [gap, " 2nd" if place > 2 else ""]
+	var col := Lino.RED
 	var dw := Lino.width(d, 50) + 60
 	Lino.block(n, Rect2(cx - dw / 2, top + 550, dw, 74), Color(col, a), 3, {"n": 2})
 	Lino.text(n, d, Vector2(cx, top + 604), 50, Color(Lino.PAPER, a), 0)
@@ -869,7 +908,7 @@ func _draw_place(n: Node2D, top: float, part := -1) -> void:
 	var last := p == of and of > 1 and phase == "race" and t > 2.0
 	var dw := Lino.width(str(p), 164)
 	if part != 1:
-		Lino.block(n, Rect2(24, top + 24, maxf(178.0, dw + 96), 172), Lino.RED if last else Lino.INK, 2)
+		Lino.block(n, Rect2(24, top + 24, maxf(178.0, dw + 96), 172), Lino.RED if last else Lino.INK, 2, {"line": Lino.PAPER})
 		Lino.text(n, str(p), Vector2(42, top + 166), 164)
 		Lino.text(n, Lino.ordinal(p), Vector2(50 + dw, top + 84), 44)
 		Lino.cap(n, "of %d" % of, Vector2(50 + dw, top + 164), 28, Lino.PAPER if last else Lino.PALE)
@@ -877,31 +916,27 @@ func _draw_place(n: Node2D, top: float, part := -1) -> void:
 		g.fx_shake = Vector2.ZERO
 		return
 	var lx := maxf(214.0, dw + 132)
-	var lw := 326.0 if knocks else 280.0
+	var lw := 330.0 if knocks else 290.0
 	if part != 1:
-		Lino.block(n, Rect2(lx, top + 24, lw, 134 if knocks else 74), Lino.PAPER, 3, {"line": Lino.INK})
-		Lino.text(n, "lap %d/%d" % [g.lap_no, laps], Vector2(lx + 18, top + 72), 38, Lino.INK)
+		Lino.block(n, Rect2(lx, top + 24, lw, 116 if knocks else 64), Lino.PAPER, 3, {"line": Lino.INK})
+		Lino.text(n, "lap %d/%d" % [g.lap_no, laps], Vector2(lx + 18, top + 68), 38, Lino.INK)
 	if knocks and part != 1:
 		var order: Array = all.duplicate()
 		if not RaceFx.ON:
 			for one in rivals:
 				if one.out:
 					order.append(one)
-		elif order.size() > 2:  # (whoever is last stands on red, so everyone sees who goes next)
-			Lino.block(n, Rect2(lx + 22 + (order.size() - 1) * 56 - 5, top + 77, 58, 66), Lino.RED, 4, {"n": 0})
 		for i in order.size():
 			var one: Racer = order[i]
 			var pic := Lino.top_pic(g.car_id if one == you else one.id)
-			var px := Vector2(lx + 22 + i * 56, top + 82)
-			if one == you and RaceFx.ON and order.size() > 2 and i == order.size() - 1:  # (you, last, on the red: on a paper box so you still see yourself)
-				Lino.block(n, Rect2(px - Vector2(2, 2), Vector2(52, 61)), Lino.PAPER, 8, {"n": 0})
+			var px := Vector2(lx + 18 + i * 60, top + 82)
 			if pic != null:
 				n.draw_texture_rect(pic, Rect2(px, Vector2(48, 48)), false, Color(1, 1, 1, 0.22 if one.out else 1.0))
 			if one == you:
-				n.draw_rect(Rect2(px + Vector2(0, 52), Vector2(48, 7)), Lino.INK)
+				n.draw_rect(Rect2(px - Vector2(2, 3), Vector2(52, 54)), Lino.RED, false, 5.0)
 			if one.out:
 				Lino.icon(n, "x", px + Vector2(24, 24), 1.0, Lino.RED)
-	var y := top + (168.0 if knocks else 92.0)
+	var y := top + (152.0 if knocks else 92.0)
 	var ga := t - gone_t
 	var moment := RaceFx.ON and ga <= RaceFx.GONE_LEN
 	var slot := knocks and (last and cut_lap < laps or moment and ga >= RaceFx.CUT + RaceFx.LAST_AT)  # (RaceFx.gone's card takes the same place)
@@ -914,9 +949,9 @@ func _draw_place(n: Node2D, top: float, part := -1) -> void:
 	y += slot_y
 	if t > 2.0 and all.size() > 1:  # (the gap: a word for which side, the number only its size; red behind)
 		var gp := _between(you, all[1]) if at == 0 else _between(all[at - 1], you)
-		Lino.block(n, Rect2(lx, y, 280, 104), Lino.PAPER, 7, {"line": Lino.INK})
-		Lino.cap(n, _gap_word(at), Vector2(lx + 18, y + 36), 27, Lino.INK)
-		Lino.text(n, "%.1f s" % gp, Vector2(lx + 18, y + 86), 42, Lino.INK if at == 0 else Lino.RED)
+		Lino.block(n, Rect2(lx, y, 290, 104), Lino.PAPER, 7, {"line": Lino.INK})
+		Lino.cap(n, _gap_word(at), Vector2(lx + 18, y + 38), 28, Lino.INK)
+		Lino.text(n, "%.1f s" % gp, Vector2(lx + 18, y + 90), 46, Lino.INK if at == 0 else Lino.RED)
 		y += 116.0
 	hud_low = y
 	var s := ""
@@ -928,7 +963,7 @@ func _draw_place(n: Node2D, top: float, part := -1) -> void:
 		s = "%s is in" % all[0].title
 	if moment:
 		if knocks:  # (it stands in its place in the row until the knife, then falls out of it)
-			RaceFx.falling(n, ga - RaceFx.CUT, Vector2(lx + 22 + gone_slot * 56, top + 82), Lino.top_pic(gone_id))
+			RaceFx.falling(n, ga - RaceFx.CUT, Vector2(lx + 18 + gone_slot * 60, top + 82), Lino.top_pic(gone_id))
 		var nxt: Racer = all[-1] if not all.is_empty() else null
 		var nm := "" if nxt == null or nxt == you else String(nxt.title)
 		g.fx_shake = RaceFx.gone(n, ga, top, g.view, gone_id, gone_title, nm, lx)

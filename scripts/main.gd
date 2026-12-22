@@ -79,6 +79,7 @@ func start_map(event: String, again := false) -> void:
 	var s: Node = load("res://scripts/%s.gd" % {"mall": "mall_map", "airport": "air_map", "winter": "winter_map", "rush": "rush"}.get(event.get_slice("_", 0), "city_map")).new()
 	s.event = event
 	s.home_requested.connect(show_home)
+	s.map_requested.connect(start_map)  # (a win's button goes straight into the race it opened)
 	if event == "rush":  # (a new road each time: a new scene)
 		s.again = again
 		s.again_requested.connect(_again.bind(event))
@@ -298,6 +299,7 @@ func prepare(event: String, car: String) -> void:
 	var s: Node = load("res://scripts/%s.gd" % {"mall": "mall_map", "airport": "air_map", "winter": "winter_map"}.get(event.get_slice("_", 0), "city_map")).new()
 	s.event = event
 	s.home_requested.connect(show_home)
+	s.map_requested.connect(start_map)
 	pre = s
 	pre_event = event
 	pre_car = car

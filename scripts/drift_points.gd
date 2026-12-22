@@ -18,7 +18,7 @@ const JUST_DRIVE := true
 ## One target for each map, the same for every car (Raseel, 2026-12-22): a bit hard with the car a player has by then (city
 ## Kumo, airport Doro, parking lot Inazuma, winter village Kaze S2). Reaching it opens the duel.
 const TARGET := {"city": 8500, "airport": 9500, "mall": 10500, "winter": 12500}
-const HARD := {"city": 11500, "airport": 13000, "mall": 14500, "winter": 17000}  # for the special paints, later: a first guess, nothing reads it yet
+const HARD := {"city": 11500, "airport": 13000, "mall": 14500, "winter": 17000}  # beating it wins the special paint of the car you drive (ladder.gd skin): a first guess
 ## What a drift is worth on each map. As driven, the parking lot's few bends gave the least of all and the village's ice three
 ## times the city's; so the targets rise from map to map, and no map is the one to earn points on.
 const WORTH := {"city": 1.0, "airport": 1.0, "mall": 1.5, "winter": 0.5}
@@ -34,3 +34,12 @@ static func target(map: String) -> float:
 ## The seconds a lap may take (0: no limit).
 static func limit(map: String) -> float:
 	return float(LIMIT.get(map, 0)) if ON else 0.0
+
+
+static func hard(map: String) -> float:
+	return float(HARD.get(map, INF)) if ON else INF
+
+
+## Each car's special paint (the pictures: art/ui/win/paint_*).
+const PAINT := {"datsun": "web", "pickup": "flames", "evo": "tiger", "s14": "blossom", "r34": "eclipse", "mustang": "hot steel", "buggy": "hornet",
+	"polestar": "dragon", "shelby": "northern lights"}

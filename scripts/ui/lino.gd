@@ -276,6 +276,9 @@ static func torn_edge(ci: CanvasItem, x0: float, x1: float, y: float, col: Color
 
 # ---------------------------------------------------------------- progress: a row of cuts
 
+const QUAD := [0, 1, 2, 0, 2, 3]
+
+
 static func _quad(X: float, y: float, q: float, h: float) -> PackedVector2Array:
 	return PackedVector2Array([Vector2(X, y + h), Vector2(X + q * 0.16, y + 1), Vector2(X + q, y), Vector2(X + q * 0.86, y + h - 1)])
 
@@ -286,22 +289,31 @@ static func cuts(ci: CanvasItem, x: float, y: float, w: float, h: float, n: int,
 		return
 	var st := w / n
 	var q := st * 0.78
+	var pts := PackedVector2Array()  # (all of them in one drawing: each was one of its own, or two)
+	var idx := PackedInt32Array()
+	var cols := PackedColorArray()
+	var add := func(p: PackedVector2Array, tri: PackedInt32Array, c: Color) -> void:
+		for t in tri:
+			idx.append(pts.size() + t)
+		pts.append_array(p)
+		for t in p.size():
+			cols.append(c)
 	for i in n:
 		var X := x + i * st + st * 0.1
 		var f := clampf(u - i, 0.0, 1.0)
 		var k: Color = col[i] if col is Array else col
 		var quad := _quad(X, y, q, h)
 		if f < 1.0:
-			ci.draw_colored_polygon(quad, dim)
+			add.call(quad, QUAD, dim)
 		if f > 0.03:
 			if f < 1.0:
 				var clip := PackedVector2Array([Vector2(X - 1, y - 1), Vector2(X - 1 + (q + 2) * f, y - 1),
 					Vector2(X - 1 + (q + 2) * f, y + h + 1), Vector2(X - 1, y + h + 1)])
 				for part in Geometry2D.intersect_polygons(quad, clip):
-					if part.size() >= 3 and not Geometry2D.triangulate_polygon(part).is_empty():
-						ci.draw_colored_polygon(part, k)
+					add.call(part, Geometry2D.triangulate_polygon(part), k)
 			else:
-				ci.draw_colored_polygon(quad, k)
+				add.call(quad, QUAD, k)
+	RenderingServer.canvas_item_add_triangle_array(ci.get_canvas_item(), idx, pts, cols)
 
 
 ## The five marks of a map: three for the medals, one for the duel, one for the elimination.

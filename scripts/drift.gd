@@ -68,8 +68,9 @@ const PAPERS := {
 const WATCH := {"off": {"name": "Off"}, "pickup": {"name": "Doro"}}
 ## Graphics: how sharp the game is drawn (graphics.gd).
 const GRAPHICS := {"1080": {"name": "1080p"}, "720": {"name": "720p"}}
-## Dev: how high the camera sits above the car (lower: the hills, bridges and decks feel stronger).
-const DEPTHS := {"off": {"name": "Off (flat)", "d": 0.0}, "gentle": {"name": "Gentle", "d": 1600.0}, "normal": {"name": "Normal", "d": 1100.0}, "strong": {"name": "Strong", "d": 750.0}}
+## Dev: how high the camera sits above the car (lower: the hills, bridges and decks feel stronger). In
+## the order of their heights: the settings show one bar more for each.
+const DEPTHS := {"off": {"name": "Off (flat)", "d": 0.0}, "strong": {"name": "Strong", "d": 750.0}, "normal": {"name": "Normal", "d": 1100.0}, "gentle": {"name": "Gentle", "d": 1600.0}}
 ## Dev: start the run where something new is, so it can be seen at once. The run is held in that district,
 ## and the thing turns up early and often (every time it's due). Applies when the settings close.
 const JUMPS := {
@@ -267,6 +268,9 @@ var state := "play"  # home, play, crashed, summary
 var start_home := false  # set before adding: begin parked at the start line, the home screen (start_page.gd)
 var start_page: StartPage
 var no_road: Array = []  # world rects the road must not run through (the start page's gear and settings)
+var steer_hint := preload("res://scripts/ui/steer_hint.gd").new(self)  # how to steer, on the first drive of all
+var hud_foot := 0.0  # what stands at the foot of the screen already (the rush's dial): lessons keep above it
+var earned0 := 0  # the points earned in all before this run
 var hold_lock := false  # the start hold is being ignored (see _input_side)
 var carry_hold := false  # a finger still down from holding DRIVE in the garage: it counts as a hold to start
 var map_cover: ColorRect  # the paper coming over the pit as the car leaves for another map
@@ -1962,7 +1966,7 @@ func _notification(what: int) -> void:
 		fingers.clear()
 		if state == "play" and overlay == null:
 			_pause(true)
-		elif state == "play" and overlay is PauseNote and overlay.phase in ["slowing", "resuming"]:
+		elif state == "play" and overlay is PauseNote and overlay.phase in ["slowing", "counting", "resuming"]:
 			overlay._freeze()  # leaving mid-way: frozen there and then, not left running
 		if scrib:
 			scrib.save_seen()  # the app may be closed from here
@@ -3505,6 +3509,7 @@ func _draw_hud(n: Node2D) -> void:
 		return
 	if _just_drive():
 		_draw_lesson(n)
+		steer_hint.draw(n)
 		return
 	if hud_best < 0:
 		hud_best = int(_load().get_value("best", "score", 0))
@@ -3626,18 +3631,20 @@ func _draw_lesson(n: Node2D) -> void:
 	if t == "":
 		return
 	var a: float = inks.guide_a
+	if a > 0.5:
+		inks.taught[kind] = true  # (seen: not said again)
 	var w := Lino.width(t, 40) + 170.0
-	var y := view.y - 270.0 - _low_safe()
+	var y := view.y - 270.0 - _low_safe() - hud_foot
 	var x := view.x * 0.5 - w * 0.5
 	Lino.block(n, Rect2(x, y, w, 104), Color(Lino.INK, a), 8)
 	var c := Vector2(x + 68, y + 52)
-	if kind == "red":
+	if kind in ["red", "over"]:
 		n.draw_polyline(PackedVector2Array([c + Vector2(-26, 30), c + Vector2(-23, 0), c + Vector2(-30, -32)]), Color(Lino.PAPER, a), 4.0, true)
 		n.draw_polyline(PackedVector2Array([c + Vector2(14, 32), c + Vector2(19, 0), c + Vector2(10, -32)]), Color(Lino.SOFT_RED, a), 9.0, true)
 	else:
 		n.draw_colored_polygon(PackedVector2Array([c + Vector2(22, 26), c + Vector2(10, -22), c + Vector2(4, -22), c + Vector2(-8, 26)]), Color(Lino.GOLD, a))
 		n.draw_rect(Rect2(c + Vector2(-14, 22), Vector2(42, 8)), Color(Lino.GOLD, a))
-	n.draw_set_transform(c + Vector2(-8 if kind == "red" else -24, 2), deg_to_rad(10 if kind == "red" else -12))
+	n.draw_set_transform(c + Vector2(-8 if kind in ["red", "over"] else -24, 2), deg_to_rad(10 if kind in ["red", "over"] else -12))
 	Lino.icon(n, "car", Vector2.ZERO, 0.95, Color(Lino.PAPER, a))
 	n.draw_set_transform(Vector2.ZERO)
 	Lino.text(n, t, Vector2(x + 126, y + 66), 40, Color(Lino.PAPER, a))
@@ -3820,8 +3827,9 @@ class PauseSign extends Button:
 
 func pause_done(note: Node) -> void:
 	note.queue_free()
-	overlay = null
-	pause_btn.visible = true
+	if overlay == note:  # (not when the end of the run has taken its place meanwhile)
+		overlay = null
+		pause_btn.visible = true
 
 
 func pause_start_over() -> void:

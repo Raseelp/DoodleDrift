@@ -12,11 +12,11 @@ const PRIZE := {"city": "pickup", "airport": "evo", "mall": "s14", "winter": "r3
 const GOAL := {"airport": 350000, "mall": 850000, "winter": 1700000}  # the points earned in all that open each map
 const MEDALS := 3  # the target reached is kept as this many (it was a gold medal); an older save's bronze and silver still add up to it
 const THROUGH := 2  # an elimination: this place or better opens the next map
-const TEXT := {"airport": "The airport is open now.", "mall": "The parking lot is open now.", "winter": "The winter village is open now.",
-	"city_duel": "The duel is open now.", "city_knockout": "The elimination is open now.",
-	"airport_duel": "The duel is open now.", "airport_knockout": "The elimination is open now.",
-	"mall_duel": "The duel is open now.", "mall_knockout": "The elimination is open now.",
-	"winter_duel": "The duel is open now.", "winter_knockout": "The elimination is open now."}
+const TEXT := {"airport": "The airport is now open.", "mall": "The parking lot is now open.", "winter": "The winter village is now open.",
+	"city_duel": "The duel is now open.", "city_knockout": "The elimination is now open.",
+	"airport_duel": "The duel is now open.", "airport_knockout": "The elimination is now open.",
+	"mall_duel": "The duel is now open.", "mall_knockout": "The elimination is now open.",
+	"winter_duel": "The duel is now open.", "winter_knockout": "The elimination is now open."}
 const PLACE := {"city": "in the city", "airport": "at the airport", "mall": "in the parking lot", "winter": "in the village"}
 
 
@@ -113,14 +113,32 @@ static func due(cfg: ConfigFile, kind: String) -> Array:
 	return (cfg.get_value("news", kind, []) as Array).duplicate()
 
 
+## A car's special paint: won by beating any map's hard target with it.
+static func skin(cfg: ConfigFile, car: String) -> bool:
+	return bool(cfg.get_value("skins", "won_" + car, false))
+
+
+static func win_skin(cfg: ConfigFile, car: String) -> void:
+	cfg.set_value("skins", "won_" + car, true)
+
+
+## These have been shown on the page of the run that won them (a map or a way to play as "open" keeps it, a car by its id).
+static func shown(cfg: ConfigFile, ids: Array) -> void:
+	for kind: String in ["open", "cars"]:
+		var had := due(cfg, kind)
+		var keep := had.filter(func(id: String) -> bool: return not ids.has(id))
+		if keep.size() != had.size():
+			cfg.set_value("news", kind, keep)
+
+
 ## Dev: as if nothing had been won yet (the targets, the points, the cars, the places). The times and the ghosts stay.
 static func forget(cfg: ConfigFile) -> void:
 	for section: String in KEPT.values():
 		if cfg.has_section(section):
 			for key in cfg.get_section_keys(section):
-				if key.begins_with("medal_"):
+				if key.begins_with("medal_") or key.begins_with("hard_"):
 					cfg.erase_section_key(section, key)
-	for section in ["knockout", "news", "points", "ladder"]:
+	for section in ["knockout", "news", "points", "ladder", "skins"]:
 		if cfg.has_section(section):
 			cfg.erase_section(section)
 	cfg.set_value("garage", "won", [])

@@ -113,6 +113,8 @@ func _ready() -> void:
 	had = int(cfg.get_value("rush", "stations_" + car_id, 0))
 	had_m = int(cfg.get_value("rush", "metres_" + car_id, 0))
 	quiet = true
+	hud_foot = Gauge.ROOM
+	earned0 = int(cfg.get_value("points", "earned", 0))
 	if cans != null:
 		cans.setup(self)
 	if WITH["night"]:
@@ -429,6 +431,8 @@ func _draw_hud(n: Node2D) -> void:
 	if state == "rest" or state == "play":
 		heat.draw(n)
 		gauge.draw(n)
+		_draw_lesson(n)
+		steer_hint.draw(n)
 
 
 func _follow(delta: float) -> void:

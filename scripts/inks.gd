@@ -22,6 +22,7 @@ const RED := Color(0.74, 0.1, 0.12, 0.92)
 const CRAYONS := [Color(0.93, 0.36, 0.2), Color(0.3, 0.62, 0.92), Color(0.98, 0.78, 0.18), Color(0.45, 0.78, 0.35), Color(0.82, 0.42, 0.85)]
 const INKS := [Color(0.08, 0.12, 0.42), Color(0.06, 0.06, 0.08), Color(0.05, 0.25, 0.2)]
 const TEACH := {
+	"over": ["Red lines are walls.\nIf your car goes fully over one, the run ends."],
 	"red": ["Red lines are walls.\nIf your car goes fully over one, the run ends."],
 	"marked": ["Cones and boxes give bonus points.\nDrift past them as close as you can."],
 	"wax": ["crayon is slippery.\nyou'll slide further. enjoy it.", "someone coloured in here.\nwax. no grip. very fun."],
@@ -84,7 +85,7 @@ func save() -> void:
 ## A new page has started at road length `at`: pick its pen (a saved deck, so the order never feels set).
 func new_page(at: float) -> void:
 	if g.walls:  # (every page is a red one: explained once, on the first)
-		_teach("red", at)
+		_teach("over", at)
 		return
 	var kind: String = g.scrib._cycle("chapter", ["plain", "red", "marked", "plain"])
 	if kind == "marked" and g._just_drive():  # (its cones and marks are there for points)
@@ -273,7 +274,7 @@ const TEACH_SIZE := 34
 ## Redesign: the lesson is a block at the bottom of the screen with a small picture, not writing on the paper.
 ## false brings back the old note written in the bend.
 const LESSON_ON_SCREEN := true
-const LESSON := {"red": "red lines are walls", "marked": "close gives points", "wax": "crayon is slippery", "puddle": "ink makes you slide"}
+const LESSON := {"over": "cross a red line and it's over", "red": "red lines are walls", "marked": "close gives points", "wax": "crayon is slippery", "puddle": "ink makes you slide"}
 var guide_a := 0.0
 const TEACH_LINE := 38.0
 
@@ -321,7 +322,8 @@ func _draw_guide(c: Node2D) -> void:
 		if here < l - 1100.0:
 			return
 		guide["t"] = g.clock
-		taught[guide.get("kind", "")] = true  # only counts as taught once it has actually been shown
+		if not LESSON_ON_SCREEN:
+			taught[guide.get("kind", "")] = true  # (only counts as taught once it has actually been shown: drift._draw_lesson)
 	if here > l + 900.0:
 		guide = {}
 		return

@@ -61,7 +61,16 @@ const SPRUNG := 0.45  # (the rattle before it)
 const DROPS := 0.72
 const INKS := [0.8, 1.7]
 const SHOWN := 1.8
-static var arrive := ""  # the part to open at, sent there by a win (city_map.gd see_it)
+static var arrive := ""  # the part to open at, sent there by a win (pause_note.gd _on_to)
+## The next time home opens, it is at this map.
+static func go_to(map: String, at: String) -> void:
+	for i in MAPS.size():
+		if MAPS[i]["id"] == map:
+			map_i = i
+			last_map = i
+	arrive = at
+
+
 var due: Array = []  # what is still to be shown (ladder.gd news)
 var show := {}  # {id, part, i, t, cfg}: what is being shown now
 var lock_node: Node2D  # the lock coming off

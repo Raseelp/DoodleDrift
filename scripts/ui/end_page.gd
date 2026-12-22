@@ -5,14 +5,15 @@ class_name EndPage
 ##
 ## d: tag, title, title_col, medal (0-3), strip [left, right, colour], stats [[caption, value, colour?]],
 ##    row {n, u, col, cap, mark (index of the cut the gold mark is under, -1: none)}, wins [[kind, caption]],
-##    next (label of the red hold button; "" for the plain "again"), hold_col, ink_top (the frame filled with ink)
-## Returns the frame's inside (to draw a map in), and fills `taps` with [Rect2, name] for home, again (when next is set),
+##    next (label of the red button; "" for the plain "again"), hold_col (the colour of "again"), ink_top (the frame filled with ink)
+## Returns the frame's inside (to draw a map in), and fills `taps` with [Rect2, name] for home, again, next,
 ## start over, continue.
 
 const M := 24.0
+const Pages = preload("res://scripts/ui/pages.gd")
 
 
-static func draw(n: CanvasItem, view: Vector2, d: Dictionary, tt: float, held: float, taps: Array) -> Rect2:
+static func draw(n: CanvasItem, view: Vector2, d: Dictionary, tt: float, tap: Variant, taps: Array) -> Rect2:
 	var W := view.x
 	var st := Lino.safe_top(n)
 	var vb := view.y - Lino.safe_bottom(n)
@@ -134,14 +135,17 @@ static func draw(n: CanvasItem, view: Vector2, d: Dictionary, tt: float, held: f
 	taps.append([home, "home"])
 	var nxt: String = d.get("next", "")
 	var hold_col: Color = d.get("hold_col", Lino.INK)
-	var fc := Lino.RED if hold_col == Lino.INK else Lino.DEEP_RED
 	if nxt == "":
-		Lino.button(n, Rect2(M + 166.0, by + off, W - 2.0 * M - 166.0, btn_h), "again", {"c": hold_col, "hold": true, "fill": held, "fc": fc, "s": 62})
+		var ar := Rect2(M + 166.0, by + off, W - 2.0 * M - 166.0, btn_h)
+		Lino.button(n, ar, "again", {"c": _down(hold_col, ar, tap), "s": 62})
+		taps.append([ar, "again"])
 	else:
 		var again := Rect2(M + 166.0, by + off, 124.0, btn_h)
 		Lino.button(n, again, "", {"c": Lino.PAPER, "icon": "again", "s": 63})
 		taps.append([again, "again"])
-		Lino.button(n, Rect2(M + 306.0, by + off, W - 2.0 * M - 306.0, btn_h), nxt, {"c": Lino.RED, "fill": held, "fc": Lino.DEEP_RED, "s": 64})
+		var nr := Rect2(M + 306.0, by + off, W - 2.0 * M - 306.0, btn_h)
+		Lino.button(n, nr, nxt, {"c": _down(Lino.RED, nr, tap), "s": 64})
+		taps.append([nr, "next"])
 	if d.get("continue", false):
 		var cr := Rect2(W - M - 330.0, frame.position.y + 20.0, 200.0, 72.0)  # (left of the settings gear: pause_note.gd)
 		Lino.button(n, cr, "continue", {"c": Lino.PAPER, "s": 65})
@@ -149,38 +153,42 @@ static func draw(n: CanvasItem, view: Vector2, d: Dictionary, tt: float, held: f
 	return frame
 
 
-## The pause: the game stays as it is above (greyed); on paper below "paused", three numbers of the run, the red hold button to
-## go on, and start over and home.
-static func pause(n: CanvasItem, view: Vector2, stats: Array, tt: float, held: float, fade: float, taps: Array) -> void:
-	var W := view.x
-	var vb := view.y - Lino.safe_bottom(n)
-	var bh := 104.0
-	var y_small := vb - M - bh
-	var y_go := y_small - 16.0 - 128.0
-	var y_stats := y_go - 26.0
-	var y_title := y_stats - 92.0
-	var top := y_title - 110.0
+## A button's colour, darker while a finger is on it.
+static func _down(col: Color, r: Rect2, tap: Variant) -> Color:
+	if tap == null or not tap.holds(r):
+		return col
+	return Pages.PRESSED if col == Lino.RED else (Lino.DIM if col == Lino.INK else Lino.PALE)
+
+
+## The pause: the game stays as it is above (greyed); on paper below "paused", three numbers of the run, the red "go on", and
+## start over and home, which ask once more (asked: the one that does).
+static func pause(n: CanvasItem, stats: Array, tt: float, fade: float, taps: Array, tap: Variant, asked: String) -> void:
+	var s := Pages.sheet(n)
+	var m: float = s["m"]
+	var up := (1.0 - Lino.out3(smoothstep(0.0, 0.3, tt))) * 80.0 + (1.0 - fade) * 200.0 - float(s["d"])
 	var a := smoothstep(0.0, 0.2, tt) * fade
-	var slide := (1.0 - Lino.out3(smoothstep(0.0, 0.3, tt))) * 80.0
-	n.draw_set_transform(Vector2(0, slide))
-	n.draw_rect(Rect2(0, top, W, view.y - top + 100.0), Color(Lino.PAPER, a))
-	n.draw_rect(Rect2(0, top - 6.0, W, 6.0), Color(Lino.INK, a))
-	Lino.text(n, "paused", Vector2(M, y_title), 104, Color(Lino.INK, a))
+	n.draw_rect(Rect2(-m, 930.0 + up, s["w"], 1000.0), Color(Lino.PAPER, a))
+	n.draw_rect(Rect2(-m, 924.0 + up, s["w"], 6.0), Color(Lino.INK, a))
+	Lino.text(n, "paused", Vector2(36, 1062.0 + up), 118, Color(Lino.INK, a))
 	for i in stats.size():
 		var e: Array = stats[i]
-		var x: float = [M, W * 0.5 - 80.0, W - M][i]
+		var x: float = [38.0, 290.0, 684.0][i]
 		var al := 1 if i == 2 else -1
-		Lino.cap(n, e[0], Vector2(x, y_stats - 48.0), 24, Color(Lino.MUT, a), al)
-		Lino.text(n, e[1], Vector2(x, y_stats), 42, Color(e[2] if e.size() > 2 else Lino.INK, a), al)
-	n.draw_set_transform(Vector2.ZERO)
-	Lino.button(n, Rect2(M, y_go + slide, W - 2.0 * M, 128.0), "go on", {"c": Lino.RED, "hold": true, "fill": held, "s": 71})
-	var hw := (W - 2.0 * M - 16.0) * 0.5
-	var so := Rect2(M, y_small + slide, hw, bh)
-	var ho := Rect2(M + hw + 16.0, y_small + slide, hw, bh)
-	Lino.button(n, so, "start over", {"c": Lino.PAPER, "s": 72, "z": 48})
-	Lino.button(n, ho, "home", {"c": Lino.PAPER, "s": 73, "z": 48})
-	taps.append([so, "start over"])
-	taps.append([ho, "home"])
+		Lino.cap(n, e[0], Vector2(x, 1120.0 + up), 29, Color(Lino.MUT, a), al)
+		Lino.text(n, e[1], Vector2(x, 1170.0 + up), Lino.fit(e[1], 48.0, 230.0), Color(e[2] if e.size() > 2 else Lino.INK, a), al)
+	var go := Rect2(34, 1204.0 + up, 652, 164)
+	Lino.button(n, go, "go on", {"c": Color(_down(Lino.RED, Pages.on_screen(go), tap), a), "z": 100.0, "s": 71})
+	taps.append([Pages.on_screen(go), "go on"])
+	for i in 2:
+		var what: String = ["start over", "home"][i]
+		var r := Rect2(34.0 + i * 334.0, 1386.0 + up, 318, 140)
+		if asked == what:
+			Lino.button(n, r, "leave?", {"c": Color(_down(Lino.INK, Pages.on_screen(r), tap), a), "s": 74, "z": 72.0})
+		else:
+			Lino.block(n, r, Color(_down(Lino.PAPER, Pages.on_screen(r), tap), a), 72 + i, {"line": Color(Lino.INK, a), "n": 0})
+			Lino.text(n, what, r.get_center() + Vector2(0, 21), Lino.fit(what, 58.0, 278.0), Color(Lino.INK, a), 0)
+		taps.append([Pages.on_screen(r), what])
+	Pages.done(n)
 
 
 ## A small podium: 2, 1, 3, with the place that was won in gold.

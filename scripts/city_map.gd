@@ -144,6 +144,7 @@ func _ready() -> void:
 			race = null
 	else:
 		_watch(String(cfg.get_value("dev", "watch", "off")))
+		_page_pics()
 	_reset()
 
 
@@ -232,7 +233,7 @@ func _reset() -> void:
 	lap_on = false
 	if over_t >= 0.0:
 		over_t = -1.0
-		lap_done = -9.0  # (it has been written up)
+	lap_done = -9.0  # (the card of the lap before doesn't stand over a new start)
 	lap_no = 1
 	run_t = 0.0
 	cones_hit = 0
@@ -306,24 +307,13 @@ func _go() -> void:
 		race.off()
 
 
-## The app left during 3, 2, 1: the race waits for a hold again, it doesn't go off without you.
+## The app left during 3, 2, 1: the race waits for a tap again, it doesn't go off without you.
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED] and race != null and race.phase == "count":
 		race.phase = "wait"
 		first = true
+		start_tap.drop()
 		touches.clear()
-
-
-## Home, at what has just been opened: an elimination opens a map, the rest a way to play this one.
-func see_it() -> void:
-	var menu: GDScript = StartPage.HomeMenu
-	var to := opened_map if opened_map != "" else _lines()
-	for i in menu.MAPS.size():
-		if menu.MAPS[i]["id"] == to:
-			menu.map_i = i
-			menu.last_map = i
-	menu.arrive = "maps" if race != null and race.knocks else "modes"
-	_home()
 
 
 ## Who the duel on this map is against.
@@ -622,12 +612,12 @@ func _own_hud(n: Node2D) -> void:
 			Lino.block(n, Rect2(24, y + 88, 300, 56), Lino.PAPER, 3, {"line": Lino.INK})
 			Lino.text(n, "last " + Lino.clock(seen_lap[2]), Vector2(44, y + 128), 34, Lino.INK)
 		if state == "ready" and first and city.todo.is_empty():
-			Lino.button(n, Rect2(view.x / 2 - 264, view.y - Lino.safe_bottom(n) - 310, 528, 150), "hold to start", {"c": Lino.RED, "hold": true})
+			_start_btn(n)
 		return
-	if lap_on or state == "play" or state == "ready" and not first:  # (not on the loading cover, nor before "hold to start" is held; a retry keeps it)
+	if lap_on or state == "play" or state == "ready" and not first:  # (not on the loading cover, nor before "tap to start" is tapped; a retry keeps it)
 		_lap_hud(n)
 	if lap_on and lost > 0.5 and state == "play":
-		_warn(n, "back to the road", smoothstep(0.5, 0.7, lost))
+		_warn_road(n, smoothstep(0.5, 0.7, lost), city.way[at_i])
 	if clock - cut_at < 2.6:
 		var a := smoothstep(0.0, 0.15, clock - cut_at) * (1.0 - smoothstep(2.1, 2.6, clock - cut_at))
 		_warn(n, "corner cut", a, ("-" + Lino.thousands(roundi(cut_n * CUT_PTS))) if POINTS else "+%d s" % cut_n)

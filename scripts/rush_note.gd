@@ -1,6 +1,6 @@
 extends "res://scripts/pause_note.gd"
 ## The end of a checkpoint rush: how it ended, the stations reached, the whole way driven as one line with each stop on it, the
-## distance and the time, the best. Holding goes again, as after any run (pause_note.gd).
+## distance and the time, the best. "again" goes again, as after any run (pause_note.gd).
 
 const WAY := Vector2(430.0, 250.0)
 
@@ -9,6 +9,7 @@ var stops: Array = []  # [place on the line, name]
 
 
 func setup(game: Node, instant: bool, what := "pause", details := {}) -> void:
+	details["lost"] = _lost(game, details)
 	super.setup(game, instant, what, details)
 	var way: PackedVector2Array = g.whole
 	if way.size() < 2:
@@ -33,10 +34,8 @@ func setup(game: Node, instant: bool, what := "pause", details := {}) -> void:
 func _carry_on() -> void:
 	if phase != "frozen" or t < CRASH_WAIT:
 		return
-	fingers.clear()
 	g.carry_on()
-	_resume()
-	g.hold_lock = true
+	_count()
 
 
 func _tap(what: String) -> Callable:
@@ -45,36 +44,38 @@ func _tap(what: String) -> Callable:
 	return super._tap(what)
 
 
-## The page (end_page.gd) with the whole way drawn in the ink frame: from its start to where it ended, each station on it.
-func _draw_page(n: Node2D, tt: float, u: float, taps: Array) -> void:
-	n.modulate.a = 1.0 - smoothstep(0.0, 0.25, t) if phase == "resuming" else 1.0  # (going on)
+## The page (ui/pages.gd lost) with the whole way drawn in the ink frame: from its start to where it ended, each station on it.
+func _draw_page(n: Node2D, tt: float, taps: Array) -> void:
+	if info.has("win"):  # (its points opened a map, and this page has grown into that map's)
+		super._draw_page(n, tt, taps)
+		return
+	var frame := Pages.lost(n, tt, info["lost"], taps, tap)
+	_draw_way(n, frame.grow(-40.0), tt)
+	if g.WITH["continue"]:  # (a test switch)
+		var cr := Rect2(frame.end.x - 330.0, frame.position.y + 14.0, 200.0, 72.0)
+		Lino.button(n, cr, "continue", {"c": Lino.PAPER, "s": 65})
+		taps.append([cr, "continue"])
+
+
+static func _lost(g: Node, info: Dictionary) -> Dictionary:
 	var many: int = info["stations"]
 	var best: int = info["best"]
-	var nb: bool = info["new_best"] or best + int(info["best_m"]) == 0 and many > 0
 	var why := String(info["why"])
-	var secs: float = info["t"]
-	var d := {"ink_top": true, "continue": g.WITH["continue"],
-		"title": "%d station%s" % [many, "" if many == 1 else "s"]}
-	d["tag"] = why.substr(0, 1).to_upper() + why.substr(1)
-	var dist := Lino.thousands(int(info["m"])) + " m"
-	var time := "%d:%02d" % [int(secs / 60.0), int(secs) % 60]
-	var short := int(round(g.gauge.far / 10.0)) * 10 if why == "out of petrol" and g.gauge.far < 400.0 else 0
-	if nb:
-		d["strip"] = ["new best", ("+%d" % (many - best)) if best > 0 and many > best else ("first one" if best == 0 else "+" + Lino.thousands(int(info["m"]) - int(info["best_m"])) + " m"), Lino.GOLD]
-		d["stats"] = [["distance", dist], ["time", time], ["before", str(best)]]
-		d["hold_col"] = Lino.RED
-	elif short > 0:
-		d["strip"] = ["%d m short" % short, "", Lino.RED]
-		d["stats"] = [["distance", dist], ["time", time], ["best", str(best)]]
+	var m := int(info["m"])
+	var d := {"ink": true, "tag": why.substr(0, 1).to_upper() + why.substr(1), "bar": Pages.run_bar(g._load(), g.earned0)}
+	var far: float = g.gauge.far
+	if many == 0:
+		d["big"] = "%s m" % Lino.thousands(m)
+		d["sub"] = "first station at %s m" % Lino.thousands(int(round((m + far) / 10.0)) * 10) if far < 1e6 else "no station yet"
+		return d
+	d["big"] = "%d station%s" % [many, "" if many == 1 else "s"]
+	if info["new_best"] or best + int(info["best_m"]) == 0:
+		d["sub"] = "new best, %s m" % Lino.thousands(m)
+	elif why == "out of petrol" and far < 400.0:
+		d["sub"] = "%d m short of the next one" % (int(round(far / 10.0)) * 10)
 	else:
-		var off := best - many
-		d["strip"] = [("%d to your best" % off) if off > 0 else ("no station yet" if many == 0 else "as far as your best"), "", Lino.INK]
-		d["stats"] = [["distance", dist], ["time", time], ["best", str(best)]]
-	var cn := clampi(maxi(best, many) + 1, 4, 12)
-	d["row"] = {"n": cn, "u": float(mini(many, cn)), "col": Lino.INK, "mark": best - 1 if best > many and best <= cn else -1,
-		"cap": "best %d station%s" % [best, "" if best == 1 else "s"] if best > 0 else "stations"}
-	var frame: Rect2 = EndPage.draw(n, size, d, tt, u, taps)
-	_draw_way(n, frame.grow(-40.0), tt)
+		d["sub"] = "your best is %d station%s" % [best, "" if best == 1 else "s"]
+	return d
 
 
 func _draw_way(n: Node2D, box: Rect2, tt: float) -> void:
@@ -91,13 +92,13 @@ func _draw_way(n: Node2D, box: Rect2, tt: float) -> void:
 	for i in int(line.size() * u):
 		p.append(o + line[i] * k)
 	if p.size() > 1:
-		n.draw_polyline(p, Lino.PAPER, 26.0, true)
-		n.draw_polyline(p, Lino.INK, 18.0, true)
+		n.draw_polyline(p, Lino.PAPER, 34.0, true)
+		n.draw_polyline(p, Lino.INK, 26.0, true)
 		var dash := PackedVector2Array()  # the middle line, dashed
 		var run := 0.0
 		for i in range(1, p.size()):
 			run += p[i].distance_to(p[i - 1])
-			if fposmod(run, 26.0) < 14.0:
+			if fposmod(run, 30.0) < 16.0:
 				dash.append(p[i - 1])
 				dash.append(p[i])
 		if dash.size() >= 2:

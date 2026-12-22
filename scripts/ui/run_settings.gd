@@ -7,6 +7,7 @@ const Graphics = preload("res://scripts/graphics.gd")
 
 var g: Node  # drift.gd, or a map built on it
 var hits: Array = []  # [Rect2, Callable]
+var tap := preload("res://scripts/ui/tap.gd").new()
 var t := 0.0
 
 
@@ -121,13 +122,7 @@ func _gui_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton or e is InputEventMouseMotion:
 		accept_event()  # (a touch comes as a mouse click as well: only the touch is used, or each tap would count twice)
 		return
-	var at := Vector2.INF
-	if e is InputEventScreenTouch and e.pressed and e.index == 0:
-		at = e.position
 	accept_event()
-	if at == Vector2.INF:
-		return
-	for h: Array in hits:
-		if (h[0] as Rect2).has_point(at):
-			h[1].call()
-			return
+	var f := tap.event(e, hits, 0.0)
+	if f.is_valid():
+		f.call()
