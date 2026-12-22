@@ -207,8 +207,8 @@ func _laying() -> bool:
 	street._paint_next()
 	if not home_view:
 		street._paint_next()
-	for w: Array in street._waiting:
-		if (w[2] as Rect2).grow(900.0).has_point(pos):
+	for w: Variant in street._waiting:
+		if ((w["rect"] if w is Dictionary else w[2]) as Rect2).grow(900.0).has_point(pos):
 			return true
 	return not street._paint_queue.is_empty()
 
@@ -264,7 +264,8 @@ func _reset() -> void:
 	_found()
 	for p: Dictionary in roadside.put_back():  # (whatever was knocked over stands again)
 		p.erase("down")
-		crowd.people.append(p)
+		if not crowd.people.any(func(o: Dictionary) -> bool: return is_same(o, p)):  # (hit a moment ago: not taken out yet)
+			crowd.people.append(p)
 
 
 ## Where every run sets off from, and which way: up the screen.
@@ -341,6 +342,7 @@ func _lines() -> String:
 func _drive(delta: float) -> void:
 	if not watching:
 		super._drive(delta)
+		FpsMeter.end("drive_me")
 		if race != null:
 			race.step(delta)
 		return
@@ -355,15 +357,20 @@ func _drive(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
-	if race != null and state == "ready" and not _laying():
+	if race != null and state == "ready" and not _laying_now():
 		race.stand(delta)
 	super._process(delta)
+	if state == "play" and Front.TESTS:  # (never in a shop version without the test switches, whatever the save says)
+		PerfDrive.step(self, delta)  # (a test tool: off unless switched on)
 	if race != null and state == "play":
 		fade_rect.color.a = race.cover()
+		_under_cover()
+	FpsMeter.begin()
 	if race != null:
 		race.drift_on(delta)
 	elif rival != null:
 		rival.drift_on(delta)
+	FpsMeter.end("rivals_fx")
 
 
 func _marks() -> void:

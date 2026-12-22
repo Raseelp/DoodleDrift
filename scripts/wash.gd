@@ -18,6 +18,9 @@ class Car:
 	var v := 0.0
 	var long := LONG  # half of what it sweeps: along the way it goes, and across it (more in a drift)
 	var wide := WIDE
+	var cx := INF  # the middle of what it sweeps, and how far from it something can be touched (squared, for
+	var cy := INF  # something up to 20 px big): a quick test before part(), which costs a call a particle a car
+	var reach2 := 0.0
 
 	func set_to(at: Vector2, heading: float, vdir: float, speed: float) -> void:
 		p = at
@@ -28,6 +31,9 @@ class Car:
 		v = speed
 		long = absf(f.dot(t)) * LONG + absf(s.dot(t)) * WIDE
 		wide = absf(f.dot(n)) * LONG + absf(s.dot(n)) * WIDE
+		cx = at.x + t.x * speed * 0.04
+		cy = at.y + t.y * speed * 0.04
+		reach2 = (long + wide + 48.0) * (long + wide + 48.0)
 
 	## How far a place is outside the car itself, px (less than 0: in it).
 	func gap(at: Vector2) -> float:

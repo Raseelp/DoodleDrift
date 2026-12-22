@@ -39,6 +39,12 @@ func emit(_delta: float, vdir: float, speed: float, slip: float, top: float, tyr
 		_on(vdir, tyres, minf(1.0, drift * 4.0), 0.34)  # (thinner as it straightens up)
 
 
+## Speed switch (docs/perf-60fps-plan.md): a place away from either end is put in whole (its picture rows and
+## colours in a call each). False: point by point, as the ends are.
+const PACKED := true
+static var _uv_row := PackedVector2Array()
+
+
 func _lay(item: RID, row: Array) -> void:
 	var pts := PackedVector2Array()
 	var cols := PackedColorArray()
@@ -71,6 +77,17 @@ func _lay(item: RID, row: Array) -> void:
 		var tone := [Color.WHITE, Color.WHITE, Color.WHITE]
 		for part in 3:
 			tone[part].a = float(s["w"]) * (1.0 - smoothstep(GOES[part], GOES[part] + GOING, t))
+		if PACKED and whole:  # (the same as below, in three calls instead of fifty-four)
+			if _uv_row.is_empty():
+				for e in 9:
+					_uv_row.append(Vector2(0.0, tops[e]))
+					_uv_row.append(Vector2(0.0, tops[e] + (SMEAR if e < 3 else TREAD) / TALL))
+			uvs.append_array(Transform2D(0.0, Vector2(u, 0.0)) * _uv_row)
+			var t0: Color = tone[0]
+			var t1: Color = tone[1]
+			var t2: Color = tone[2]
+			cols.append_array([t0, t0, t1, t1, t2, t2, t0, t0, t1, t1, t2, t2, t0, t0, t1, t1, t2, t2])
+			continue
 		for e in 9:
 			var v0 := tops[e]
 			uvs.append(Vector2(u, v0))

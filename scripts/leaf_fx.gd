@@ -63,7 +63,10 @@ func step(delta: float) -> void:
 			continue
 		l["p"] += l["v"] * delta
 		for c: Wash.Car in near:
-			var way := c.part(l["p"], 4.0) if c.v > 60.0 else Vector2.ZERO
+			var lp: Vector2 = l["p"]
+			if c.v <= 60.0 or (lp.x - c.cx) * (lp.x - c.cx) + (lp.y - c.cy) * (lp.y - c.cy) > c.reach2:
+				continue  # (too slow to stir it, or clearly too far to touch it)
+			var way := c.part(lp, 4.0)
 			if way != Vector2.ZERO:  # (a car comes through: blown aside, and up off the road again)
 				var k := c.firm(delta)
 				l["p"] += way * k

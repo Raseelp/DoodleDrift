@@ -7,6 +7,7 @@ const Rival = preload("res://scripts/rival.gd")
 const Hands = preload("res://scripts/rush_driver.gd")
 const Roadside = preload("res://scripts/roadside.gd")
 const Vehicles = preload("res://scripts/vehicles.gd")
+const SafetyNet = preload("res://scripts/safety_net.gd")
 const WIN := 0.2  # of a tank more than full for beating one car,
 const PRIZES := [0.3, 0.1, 0.1]  # and for the first three of a race
 const FIRST := 2  # the first stretch that can have anyone
@@ -278,6 +279,7 @@ func _drive(one: One, nth: int, seen: Array, my: float, delta: float) -> void:
 	if gone:
 		h.ease = 1.15 + 0.45 * smoothstep(0.0, 5.0, over)  # (and away, until it is out of sight: never gone while it can be seen)
 	one.car.step(delta)
+	_puffs(one.car)
 	one.car.drift_on(delta)
 	one.lost = one.lost + delta if absf(h.wide()) > 130.0 else 0.0
 	if one.lost > 1.6 and not _in_view(h.pos) and not _in_view(h.way["p"][posmod(h.k, h.n)]):
@@ -340,6 +342,7 @@ func _park(one: One, delta: float) -> bool:
 	h.slip = absf(one.park_body)
 	h.shove = Vector2.ZERO
 	one.car.coast(delta)
+	_puffs(one.car)
 	one.car.drift_on(delta)
 	if g.state == "play" and not _in_view(h.pos) and (g._progress_len() - h.at_length() > 1300.0 or h.pos.distance_to(g.pos) > 1600.0):
 		if parked.has(one):
@@ -408,3 +411,14 @@ func _touch(a: Variant, b: Variant, one: One) -> void:
 		Game.vibrate(int(lerpf(8.0, 45.0, heavy)))
 		g.jolt_t = g.clock
 		g.jolt_k = lerpf(0.05, 0.45, heavy)
+
+
+## Fewer puffs while the frames run late, as in a race (safety_net.gd; race.gd sets its rivals' the same way).
+func _puffs(car: Rival) -> void:
+	if car.haze == null:
+		return
+	var d: float = car.fx_base * SafetyNet.puffs()
+	if car.haze.density != d:
+		car.haze.density = d
+		if car.trail != null:
+			car.trail.set("density", d)

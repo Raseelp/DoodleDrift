@@ -8,6 +8,7 @@ extends Node2D
 const StartPage = preload("res://scripts/start_page.gd")
 const KINDS := ["stick", "blob", "cap", "hoodie", "stick", "hips", "cheer", "drink", "phone", "camera", "blob", "stick", "kid"]
 const Brush = preload("res://scripts/brush.gd")
+const FpsMeter = preload("res://scripts/ui/fps_meter.gd")
 const SEE := 650.0  # people this close to the car turn to watch it
 const DRAW := 1500.0  # only people this close are drawn (and only those on the page: as far as its corner reaches when the camera is drawn back)
 
@@ -16,6 +17,24 @@ var rng := RandomNumberGenerator.new()
 var people: Array = []  # {p, look, rate, segs, cheer, len, walk (px/s along the road, 0 = standing), side, off, jump}
 var corner_done := 0
 var drew := false
+## Speed switch (docs/perf-60fps-plan.md): only the people near the car are looked at each frame, from a list made
+## again when the car has gone a little way (every person in the city was gone through every frame: 1 to 2 ms on
+## the phone). Far off they stand still until the car comes (none of it is on the screen then). False: the old way.
+const NEAR_LIST := true
+## Speed switch (docs/perf-60fps-plan.md): the people's strokes drawn as one set of triangles. False: draw_multiline,
+## one item for the renderer per stroke.
+const QUAD_LINES := false  # (tried: ~1200 renderer items fewer, but its extra script time cost as much as it saved)
+## Speed switch: the people worked out and drawn again every other frame, the time of both frames at once (they move
+## with the page every frame all the same; their bounce, turning and walking go at 30 a second). False: every frame.
+const HALF_RATE := true
+var _waited := 0.0
+var _skip := false
+const REFRESH := 400.0  # px the car goes before the list is made again
+var near: Array = []
+var near_from := Vector2.INF
+var near_count := -1
+var near_src: Array = []  # (the list it was made from: the city swaps in a filtered one at times)
+var near_dirty := false
 
 
 func setup(game: Node) -> void:
@@ -85,20 +104,30 @@ func _spot(l: float, side: float, off: float) -> Vector2:
 
 
 func update(delta: float) -> void:
+	if HALF_RATE:
+		_waited += delta
+		_skip = not _skip
+		if _skip:
+			return
+		delta = _waited
+		_waited = 0.0
 	var car: Vector2 = g.pos
 	var close := false
-	var keep: Array = []
 	var behind: float = g.lens[0]
-	for p in people:
+	if not NEAR_LIST or near_dirty or people.size() != near_count or not is_same(people, near_src) or near_from.distance_squared_to(car) > REFRESH * REFRESH:
+		_refresh_near(car, behind)
+	var gone := false
+	for p: Dictionary in (near if NEAR_LIST else people):
 		if float(p["len"]) < behind:
+			gone = true
 			continue  # the road behind has gone: so have they
 		var at: Vector2 = p["p"]
 		var d2 := at.distance_squared_to(car)
 		if d2 < 3000.0 and g.roadside.person(p):
 			close = true
 			p["down"] = true
+			gone = true
 			continue  # (hit: a doll now, roadside.gd)
-		keep.append(p)
 		if p.has("to"):  # there and back again (mall_map.gd), near or far: the cars wait for them
 			p["p"] = at.move_toward(p["to"], float(p["pace"]) * delta)
 			if at.distance_squared_to(p["to"]) < 4.0:
@@ -140,10 +169,20 @@ func update(delta: float) -> void:
 		var near: bool = d2 < 280.0 * 280.0 and g.chain_on
 		p["jump"] = float(p["jump"]) + delta * (11.0 if near else 0.0)
 		p["hype"] = clampf(float(p.get("hype", 0.0)) + (delta * 3.0 if near else -delta * 1.2), 0.0, 1.0)
-	people = keep
+	near_dirty = gone
 	if close or drew:
 		queue_redraw()  # (once more after the last one leaves, to clear them)
 	drew = close
+
+
+func _refresh_near(car: Vector2, behind: float) -> void:
+	people = people.filter(func(p: Dictionary) -> bool: return float(p["len"]) >= behind and not p.get("down", false))
+	var reach := (DRAW + REFRESH + 200.0) * (DRAW + REFRESH + 200.0)
+	near = people.filter(func(p: Dictionary) -> bool: return p.has("to") or (p["p"] as Vector2).distance_squared_to(car) < reach)  # (those going there and back always: the cars wait for them)
+	near_from = car
+	near_count = people.size()
+	near_src = people
+	near_dirty = false
 
 
 ## Whether anyone is watching within r of at (for the crowd's "ooh!").
@@ -155,9 +194,17 @@ func watching(at: Vector2, r: float) -> bool:
 
 
 func _draw() -> void:
+	FpsMeter.begin()
+	_draw_people()
+	FpsMeter.end("draw:crowd")
+
+
+func _draw_people() -> void:
 	var car: Vector2 = g.pos
 	var list: Array = []
-	for p in people:
+	for p in (near if NEAR_LIST else people):
+		if p.get("down", false):
+			continue
 		var at: Vector2 = p["p"]
 		if at.distance_squared_to(car) > DRAW * DRAW or p.get("hid", false) or not g.on_page(at):  # (off the page: need not be drawn)
 			continue
@@ -165,5 +212,12 @@ func _draw() -> void:
 		var fx := signf(c) * maxf(0.75, minf(1.0, absf(c) * 2.2)) if c != 0.0 else 1.0  # never thinner than this
 		var hype := float(p.get("hype", 0.0))
 		at += Vector2(0, -absf(sin(float(p["jump"]))) * 5.0 * hype).rotated(g.cam_rot)  # a little bounce
-		list.append([at, fx, p["cheer"] if hype > 0.5 and (p["cheer"] as PackedVector2Array).size() > 0 else p["segs"], int(float(p["rate"]) * 100.0)])
+		var cheer: bool = hype > 0.5 and (p["cheer"] as PackedVector2Array).size() > 0
+		if QUAD_LINES:  # (its strokes as triangles, made once: Brush.line_quads)
+			var qk := "qc" if cheer else "q"
+			if not p.has(qk):
+				p[qk] = Brush.line_quads(p["cheer"] if cheer else p["segs"])
+			list.append([at, fx, PackedVector2Array(), int(float(p["rate"]) * 100.0), p[qk]])
+		else:
+			list.append([at, fx, p["cheer"] if cheer else p["segs"], int(float(p["rate"]) * 100.0)])
 	Brush.people(self, list, g.cam_rot)  # (upright, however the place is turned)

@@ -295,23 +295,39 @@ func _send(it: Dictionary) -> void:
 	it["gone"] = true
 	if g.roams:
 		sent.append(it)
-	var tw: Dictionary = it["tw"]
-	if not tw.has("ready") or not is_instance_valid(tw["node"]) or (tw["node"] as Node).get_child_count() == 0:
+	var held := _mesh_of(it["tw"])
+	if held.is_empty():
 		return
 	# out of the street's own mesh: its corners all drawn together to one point
-	var mesh: ArrayMesh = ((tw["node"] as Node).get_child(0) as MeshInstance2D).mesh
+	var mesh: ArrayMesh = held[0]
+	var off: int = held[1]
 	var n: int = int(it["v1"]) - int(it["v0"])
 	if n <= 0:
 		return
 	var none := PackedByteArray()
 	none.resize(n * 8)
-	mesh.surface_update_vertex_region(0, int(it["v0"]) * 8, none)
+	mesh.surface_update_vertex_region(0, (int(it["v0"]) + off) * 8, none)
 	for e: Array in it.get("also", []):  # (what hung from it goes too)
 		none.resize((int(e[1]) - int(e[0])) * 8)
-		mesh.surface_update_vertex_region(0, int(e[0]) * 8, none)
+		mesh.surface_update_vertex_region(0, (int(e[0]) + off) * 8, none)
 	if it.has("then"):
 		(it["then"] as Callable).call()
 	_launch(it)
+
+
+## The mesh a thing's points are in, and where they start in it: its own, or the patch it was joined into
+## (towers.gd MERGE). Empty when there is none.
+func _mesh_of(tw: Dictionary) -> Array:
+	if not tw.has("ready"):
+		return []
+	if tw.has("merged"):
+		var mi: Variant = tw.get("merged_in")
+		if is_instance_valid(mi) and (mi as MeshInstance2D).mesh is ArrayMesh:
+			return [(mi as MeshInstance2D).mesh, int(tw.get("merged_at", 0))]
+		return []
+	if not is_instance_valid(tw["node"]) or (tw["node"] as Node).get_child_count() == 0:
+		return []
+	return [((tw["node"] as Node).get_child(0) as MeshInstance2D).mesh, 0]
 
 
 ## All that was knocked over where it stood before: each drawn again as it was (the same seed), into the street's own mesh.
@@ -324,14 +340,14 @@ func put_back() -> Array:
 	air_dolls.queue_redraw()
 	for it: Dictionary in sent:
 		it.erase("gone")
-		var tw: Dictionary = it["tw"]
-		if not tw.has("ready") or not is_instance_valid(tw["node"]) or (tw["node"] as Node).get_child_count() == 0:
+		var held := _mesh_of(it["tw"])
+		if held.is_empty():
 			continue
 		rng.seed = int(it["seed"])
 		var pen := Ink.new(g.depth, {}, rng)
 		draw_one(pen, it["jb"])
 		if pen.v.size() == int(it["v1"]) - int(it["v0"]):
-			(((tw["node"] as Node).get_child(0) as MeshInstance2D).mesh as ArrayMesh).surface_update_vertex_region(0, int(it["v0"]) * 8, pen.v.to_byte_array())
+			(held[0] as ArrayMesh).surface_update_vertex_region(0, (int(it["v0"]) + int(held[1])) * 8, pen.v.to_byte_array())
 	rng.randomize()
 	sent.clear()
 	var who := hurt

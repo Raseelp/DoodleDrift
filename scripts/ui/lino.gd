@@ -190,6 +190,20 @@ static func block(ci: CanvasItem, r: Rect2, col := INK, s := 1, o := {}) -> void
 	var sh := _shape(r.size.x, r.size.y, s, nicks)
 	var tf := Transform2D(0.0, r.position)
 	var poly: PackedVector2Array = tf * (sh[0] as PackedVector2Array)
+	var g: Color = o.get("g", INK if (col == PAPER or col == GOLD) else PAPER)
+	if FAST_BLOCKS and _fast_block(ci, sh, tf, col, g):
+		if o.has("line"):
+			var closed0 := poly.duplicate()
+			closed0.append(poly[0])
+			ci.draw_polyline(closed0, o["line"], float(o.get("lw", 4.0)), true)
+		elif night and not o.get("flat", false):
+			var closed1 := poly.duplicate()
+			closed1.append(poly[0])
+			ci.draw_polyline(closed1, Color(PAPER, 0.8), 3.0, true)
+		if not sh[1].is_empty() and (o.has("line") or (night and not o.get("flat", false))):
+			for c in sh[1]:  # (the nicks over the edge line, as before)
+				ci.draw_colored_polygon(tf * (c as PackedVector2Array), g)
+		return
 	ci.draw_colored_polygon(poly, col)
 	if o.has("line"):
 		var closed := poly.duplicate()
@@ -199,9 +213,44 @@ static func block(ci: CanvasItem, r: Rect2, col := INK, s := 1, o := {}) -> void
 		var closed2 := poly.duplicate()
 		closed2.append(poly[0])
 		ci.draw_polyline(closed2, Color(PAPER, 0.8), 3.0, true)
-	var g: Color = o.get("g", INK if (col == PAPER or col == GOLD) else PAPER)
 	for c in sh[1]:
 		ci.draw_colored_polygon(tf * (c as PackedVector2Array), g)
+
+
+## Speed switch (docs/perf-60fps-plan.md, fix 8): a block and its nicks as one ready-cut set of triangles, sent in one
+## command. The shape is cut into triangles once and kept with it; before, the block and every nick were each a
+## polygon cut into triangles again every frame, each its own draw call. False: the old way.
+const FAST_BLOCKS := true
+
+
+static func _fast_block(ci: CanvasItem, sh: Array, tf: Transform2D, col: Color, g: Color) -> bool:
+	if sh.size() < 3:  # (cut once, then kept with the shape: the points, the triangles, how many are the block's own)
+		var pts := PackedVector2Array(sh[0])
+		var idx := Geometry2D.triangulate_polygon(pts)
+		var ok := not idx.is_empty()
+		for c in sh[1]:
+			var cp := c as PackedVector2Array
+			var ci_idx := Geometry2D.triangulate_polygon(cp)
+			if ci_idx.is_empty():
+				ok = false
+				break
+			var base := pts.size()
+			pts.append_array(cp)
+			for k in ci_idx:
+				idx.append(base + k)
+		sh.append([pts, idx, (sh[0] as PackedVector2Array).size()] if ok else [])
+	var m: Array = sh[2]
+	if m.is_empty():
+		return false
+	var pts2: PackedVector2Array = m[0]
+	var own: int = m[2]
+	var cols := PackedColorArray()
+	cols.resize(pts2.size())
+	cols.fill(g)
+	for i in own:
+		cols[i] = col
+	RenderingServer.canvas_item_add_triangle_array(ci.get_canvas_item(), m[1], tf * pts2, cols)
+	return true
 
 
 ## A thin ink rule, a little uneven.
@@ -488,20 +537,45 @@ static func car_name(id: String) -> String:
 ## The part of the view the phone keeps for itself at the top (camera hole, status bar), in the game's pixels.
 static func safe_top(ci: CanvasItem) -> float:
 	var vp := ci.get_viewport_rect().size
-	var win := Vector2(DisplayServer.window_get_size())
+	var win := Vector2(window())
 	if win.y <= 0:
 		return 0.0
-	var safe := DisplayServer.get_display_safe_area()
+	var safe := safe_area()
 	return maxf(0.0, safe.position.y * vp.y / win.y)
 
 
 static func safe_bottom(ci: CanvasItem) -> float:
 	var vp := ci.get_viewport_rect().size
-	var win := Vector2(DisplayServer.window_get_size())
+	var win := Vector2(window())
 	if win.y <= 0:
 		return 0.0
-	var safe := DisplayServer.get_display_safe_area()
+	var safe := safe_area()
 	return maxf(0.0, (win.y - safe.end.y) * vp.y / win.y)
+
+
+## The screen's safe area and the window's size, asked of the system once a frame (on Android each ask is a call
+## into Java, and the pages asked dozens of times a frame).
+static var _asked_at := -1
+static var _safe := Rect2i()
+static var _win := Vector2i.ZERO
+
+
+static func _ask() -> void:
+	var f := Engine.get_process_frames()
+	if f != _asked_at:
+		_asked_at = f
+		_safe = DisplayServer.get_display_safe_area()
+		_win = DisplayServer.window_get_size()
+
+
+static func safe_area() -> Rect2i:
+	_ask()
+	return _safe
+
+
+static func window() -> Vector2i:
+	_ask()
+	return _win
 
 
 ## Eases, as the drawings use them.

@@ -1,4 +1,5 @@
 extends Node2D
+const FxLight = preload("res://scripts/fx_light.gd")
 ## The Kumo's own trail: one bank of drawn smoke. Round blobs are left along the slide, laid over each other in
 ## passes (the dusk behind, the pen line, the shade, the light), so they join into one shape with one line round
 ## it. They swell, then shrink away, and the bank breaks up by itself. All from one picture (art/ink/smoke.png,
@@ -48,7 +49,7 @@ func emit(delta: float, vdir: float, speed: float, slip: float, top: float, rear
 	if drift <= 0.0:
 		return
 	gone += speed * delta
-	var gap := (8.0 if forge else 6.5) / maxf(density, 0.5)
+	var gap := (8.0 if forge else 6.5) / maxf(density * FxLight.rate(), 0.35)
 	var back := Vector2.from_angle(vdir + PI)
 	while gone >= gap:
 		gone -= gap
@@ -81,7 +82,10 @@ func step(delta: float) -> void:
 			b["p"] += b["v"] * delta
 			b["v"] *= stop
 			for c: Wash.Car in near:
-				var way := c.part(b["p"], float(b["r"]) * 0.8)
+				var bp: Vector2 = b["p"]
+				if (bp.x - c.cx) * (bp.x - c.cx) + (bp.y - c.cy) * (bp.y - c.cy) > c.reach2:
+					continue  # (clearly too far to be touched)
+				var way := c.part(bp, float(b["r"]) * 0.8)
 				if way != Vector2.ZERO:  # (a car comes through it)
 					var k := c.firm(delta)
 					b["p"] += way * k
@@ -89,6 +93,10 @@ func step(delta: float) -> void:
 					b["r"] *= 1.0 - 0.16 * k
 		i -= 1
 	queue_redraw()  # (once more after the last one goes, so it's wiped)
+
+
+func _ready() -> void:
+	self_modulate.a = FxLight.alpha()  # (lighter smoke: fx_light.gd)
 
 
 ## The bank, as one list of quads: the dusk, pen, shade and light of every blob, then the arcs. Worked out on the

@@ -1,4 +1,7 @@
 extends RefCounted
+const FpsMeter = preload("res://scripts/ui/fps_meter.gd")
+const SafetyNet = preload("res://scripts/safety_net.gd")
+const FxLight = preload("res://scripts/fx_light.gd")
 ## A race on a lap map: off the line together after a 3, 2, 1, three laps (a duel: two), the first over the line wins. A duel is against one
 ## rival, whose car is won with it. In an elimination there are four, and whoever is last over the line at the end of the first
 ## lap is out, and again at the end of the second; first or second at the end gets you through. The map (city_map.gd) holds it
@@ -239,7 +242,17 @@ func stand(delta: float) -> void:
 func drift_on(delta: float) -> void:
 	_stir()
 	for one in rivals:
-		one.rival.drift_on(delta)
+		var r := one.rival
+		if r.haze != null:  # (in a bunch, each puts out fewer puffs: fx_light.gd PACK)
+			var near := 1 if r.at.pos.distance_squared_to(g.pos) < FxLight.PACK_NEAR * FxLight.PACK_NEAR else 0
+			for other in rivals:
+				if other != one and not other.out and other.rival.at.pos.distance_squared_to(r.at.pos) < FxLight.PACK_NEAR * FxLight.PACK_NEAR:
+					near += 1
+			var k := (FxLight.pack() if near >= 2 else 1.0) * SafetyNet.puffs()
+			r.haze.density = r.fx_base * k
+			if r.trail != null:
+				r.trail.set("density", r.fx_base * k)
+		r.drift_on(delta)
 
 
 func step(delta: float) -> void:
@@ -248,9 +261,12 @@ func step(delta: float) -> void:
 	var seen := {}  # (what the rivals mind of one another)
 	for one in all:
 		seen[one] = [one.far, one.rival.at.wide(), one.rival.at.speed] if one.rival != null else [one.far, _my_wide(), g.speed]
+	FpsMeter.end("race_misc")
 	for one in rivals:
 		_drive(one, seen, delta)
+	FpsMeter.end("race_ai")
 	_touch(delta)
+	FpsMeter.end("race_touch")
 	if back_t >= 0.0:
 		_put_back(delta)
 	if phase == "over":
@@ -697,14 +713,17 @@ static func _gap_word(at: int) -> String:
 
 func draw(n: Node2D) -> void:
 	var top: float = g._top()
-	if phase == "race" and g.overlay == null:
+	if PLACE_ALONE:
+		_place_alone(n, top, phase == "race" and g.overlay == null or phase == "count")
+	elif phase == "race" and g.overlay == null:
 		_draw_place(n, top)
 	match phase:
 		"wait":
 			if g.first and g.city.todo.is_empty() and g.fade_rect.color.a < 0.5:  # (not over the loading page's letters)
 				_start_card(n)
 		"count":
-			_draw_place(n, top)
+			if not PLACE_ALONE:
+				_draw_place(n, top)
 			var left := ceili(COUNT - t)
 			var age := fposmod(t, 1.0)
 			if left > 0:
@@ -835,24 +854,26 @@ func _draw_over(n: Node2D, top: float) -> void:
 
 ## Your place in a big block (red when you are last), the lap and the gap; in an elimination the row of cars, the ones out
 ## crossed through; under it what just happened.
-func _draw_place(n: Node2D, top: float) -> void:
+func _draw_place(n: Node2D, top: float, part := -1) -> void:
 	var at := all.find(you) if phase == "race" else all.size() - 1
 	var of := all.size()
 	var p := at + 1
 	var last := p == of and of > 1 and phase == "race" and t > 2.0
 	var dw := Lino.width(str(p), 164)
-	Lino.block(n, Rect2(24, top + 24, maxf(178.0, dw + 96), 172), Lino.RED if last else Lino.INK, 2)
-	Lino.text(n, str(p), Vector2(42, top + 166), 164)
-	Lino.text(n, Lino.ordinal(p), Vector2(50 + dw, top + 84), 44)
-	Lino.cap(n, "of %d" % of, Vector2(50 + dw, top + 164), 28, Lino.PAPER if last else Lino.PALE)
+	if part != 1:
+		Lino.block(n, Rect2(24, top + 24, maxf(178.0, dw + 96), 172), Lino.RED if last else Lino.INK, 2)
+		Lino.text(n, str(p), Vector2(42, top + 166), 164)
+		Lino.text(n, Lino.ordinal(p), Vector2(50 + dw, top + 84), 44)
+		Lino.cap(n, "of %d" % of, Vector2(50 + dw, top + 164), 28, Lino.PAPER if last else Lino.PALE)
 	if phase != "race":
 		g.fx_shake = Vector2.ZERO
 		return
 	var lx := maxf(214.0, dw + 132)
 	var lw := 326.0 if knocks else 280.0
-	Lino.block(n, Rect2(lx, top + 24, lw, 134 if knocks else 74), Lino.PAPER, 3, {"line": Lino.INK})
-	Lino.text(n, "lap %d/%d" % [g.lap_no, laps], Vector2(lx + 18, top + 72), 38, Lino.INK)
-	if knocks:
+	if part != 1:
+		Lino.block(n, Rect2(lx, top + 24, lw, 134 if knocks else 74), Lino.PAPER, 3, {"line": Lino.INK})
+		Lino.text(n, "lap %d/%d" % [g.lap_no, laps], Vector2(lx + 18, top + 72), 38, Lino.INK)
+	if knocks and part != 1:
 		var order: Array = all.duplicate()
 		if not RaceFx.ON:
 			for one in rivals:
@@ -876,6 +897,8 @@ func _draw_place(n: Node2D, top: float) -> void:
 	var ga := t - gone_t
 	var moment := RaceFx.ON and ga <= RaceFx.GONE_LEN
 	var slot := knocks and (last and cut_lap < laps or moment and ga >= RaceFx.CUT + RaceFx.LAST_AT)  # (RaceFx.gone's card takes the same place)
+	if part == 0:
+		return  # (the rest is drawn on its own: _place_alone)
 	slot_y = move_toward(slot_y, 76.0 if slot else 0.0, g.get_process_delta_time() * 380.0)
 	if last and knocks and cut_lap < laps and not moment:
 		Lino.block(n, Rect2(lx, y, 288, 64), Lino.RED, 5, {"n": 3})
@@ -908,6 +931,57 @@ func _draw_place(n: Node2D, top: float) -> void:
 		Lino.block(n, Rect2(lx, y, w, 56), Color(Lino.INK, na), 6, {"n": 2})
 		Lino.text(n, s, Vector2(lx + 20, y + 40), 34, Color(Lino.PAPER, na))
 		hud_low = y + 68.0  # (the rivals' markers keep below the news too)
+
+
+## Speed switch (docs/perf-60fps-plan.md fix 8): the place, lap and gap panel is drawn on a layer of its own, drawn
+## again only when what it shows changes or while it moves (a frame of the HUD cost ~1.2 ms on the phone, most of it this
+## panel). False: drawn with the rest of the HUD every frame.
+const PLACE_ALONE := true
+var place_node: Node2D
+var place_key: Array = []
+var gap_node: Node2D  # (what is under it: the red line, the gap, the news, a car thrown out; changes often)
+var gap_key: Array = []
+
+
+func _place_alone(n: Node2D, top: float, shown: bool) -> void:
+	if place_node == null:
+		place_node = (n.get_script() as GDScript).new()
+		place_node.set("draw_fn", func(c: Node2D) -> void: _draw_place(c, g._top(), 0))
+		n.add_sibling(place_node)
+		n.get_parent().move_child(place_node, n.get_index())  # (under the rest of the HUD, as it was drawn first)
+		gap_node = (n.get_script() as GDScript).new()
+		gap_node.set("draw_fn", func(c: Node2D) -> void: _draw_place(c, g._top(), 1))
+		n.add_sibling(gap_node)
+		n.get_parent().move_child(gap_node, place_node.get_index() + 1)
+	if place_node.visible != shown:
+		place_node.visible = shown
+		gap_node.visible = shown
+	if not shown:
+		place_key = []
+		gap_key = []
+		return
+	var key: Array = [phase, top, g.view, g.lap_no, t > 2.0, cut_lap]
+	for one in all:
+		key.append(one)  # (the racer itself: in a duel both cars can be the same model)
+	for one in rivals:
+		key.append(one.out)
+	if key != place_key:
+		place_key = key.duplicate()
+		place_node.queue_redraw()
+	if phase == "race":
+		var at := all.find(you)
+		if t > 2.0 and all.size() > 1:
+			key.append("%.1f" % (_between(you, all[1]) if at == 0 else _between(all[at - 1], you)))
+		key.append(all[0].in_t >= 0.0)
+		key.append(news)
+		var moving := t - news_t < 3.0 or (RaceFx.ON and t - gone_t <= RaceFx.GONE_LEN) or t < 2.2
+		var last := at == all.size() - 1 and all.size() > 1 and t > 2.0
+		var slot := knocks and (last and cut_lap < laps)
+		if moving or not is_equal_approx(slot_y, 76.0 if slot else 0.0):
+			key.append(Engine.get_process_frames())  # (moving: drawn every frame)
+	if key != gap_key:
+		gap_key = key
+		gap_node.queue_redraw()
 
 
 ## Where a rival is, when it is off the screen: its car in a small block at the edge, pointing at it, and how far off.

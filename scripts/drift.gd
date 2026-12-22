@@ -1,4 +1,8 @@
 extends Node2D
+const FxLight = preload("res://scripts/fx_light.gd")
+const PerfDrive = preload("res://scripts/perf_drive.gd")
+const SafetyNet = preload("res://scripts/safety_net.gd")
+const Graphics = preload("res://scripts/graphics.gd")
 ## Doodle Drift (prototype). A toy car drifts down an endless hand-drawn road on a sheet of paper, seen from
 ## above. There is no ordinary steering: hold the left or right half of the screen and, after a short hold
 ## (dev setting), the car flicks into a drift that way; let go and the tyres grip and it straightens. Hard
@@ -60,9 +64,8 @@ const PAPERS := {
 }
 ## Dev: a rival to watch driving the city by itself (city_map.gd _watch).
 const WATCH := {"off": {"name": "Off"}, "pickup": {"name": "Doro"}}
-## Dev: graphics level. Low halves the tyre smoke, rubber, smudges and crumbs (their per-frame script cost
-## on weaker phones); everything else looks the same.
-const GRAPHICS := {"high": {"name": "High"}, "low": {"name": "Low (weaker phones)"}}
+## Graphics: how sharp the game is drawn (graphics.gd).
+const GRAPHICS := {"1080": {"name": "1080p"}, "720": {"name": "720p"}}
 ## Dev: how high the camera sits above the car (lower: the hills, bridges and decks feel stronger).
 const DEPTHS := {"off": {"name": "Off (flat)", "d": 0.0}, "gentle": {"name": "Gentle", "d": 1600.0}, "normal": {"name": "Normal", "d": 1100.0}, "strong": {"name": "Strong", "d": 750.0}}
 ## Dev: start the run where something new is, so it can be seen at once. The run is held in that district,
@@ -502,6 +505,7 @@ var fingers := {}  # every finger down and where (x), even one the page took (th
 
 func _ready() -> void:
 	rng.randomize()
+	SafetyNet.reset()  # (a new map: the last one's slow moments aren't carried over)
 	view = get_viewport_rect().size
 	# (on a phone the screen grows once the system bars hide, after this: kept up to date, or anything placed
 	# from it, like the close look's car over its parked sprite, sits off by the difference)
@@ -628,7 +632,7 @@ func _build(paper_tex: Texture2D) -> void:
 	world.add_child(live)
 	fx = TyreFx.new()
 	world.add_child(fx)
-	fx.density = 0.5 if String(_load().get_value("dev", "graphics", "high")) == "low" else 1.0
+	fx.density = 1.0  # (the graphics setting is how sharp the game is drawn now, graphics.gd; the effects are lighter for all, fx_light.gd)
 	top = DrawNode.new()
 	top.draw_fn = _draw_top
 	top.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -725,10 +729,10 @@ func _set_depth(key: String) -> void:
 
 
 func _top() -> float:
-	var win := DisplayServer.window_get_size()
+	var win := Lino.window()
 	if win.y <= 0:
 		return 0.0
-	return maxf(0.0, float(DisplayServer.get_display_safe_area().position.y) * view.y / float(win.y))
+	return maxf(0.0, float(Lino.safe_area().position.y) * view.y / float(win.y))
 
 
 ## The paper is one big tiled quad, moved only when the camera has gone a long way.
@@ -1217,7 +1221,9 @@ func _chunk(from: int, to := -1, parent: Node = null) -> Node2D:
 				var sm := PackedVector2Array()
 				for k in range(a, b + 1):
 					sm.append(edge[k] + nrm[k] * side * 9.0)
-				_line(holder, sm, "smudge", Color(0.25, 0.25, 0.28, 0.09), rng.randf_range(18.0, 26.0))
+				_road_line(holder, sm, "smudge", Color(0.25, 0.25, 0.28, 0.09), rng.randf_range(18.0, 26.0))
+	if ROAD_MESH:
+		_flush_strips(holder)
 	if st == 4:  # dashes down the middle
 		var dn := DrawNode.new()
 		dn.draw_fn = func(c: Node2D): _draw_road(c, pts, ls)
@@ -1529,9 +1535,12 @@ func _stroke(holder: Node2D, edge: PackedVector2Array, bend: PackedFloat32Array,
 			grad.set_color(0, c)
 		else:
 			grad.add_point(t, c)
-	var l := _line(holder, p, ink[0], col, ink[2])
-	l.width_curve = curve
-	l.gradient = grad
+	if ROAD_MESH:
+		_strip(holder, p, ink[0], ink[2], curve, grad, col)
+	else:
+		var l := _line(holder, p, ink[0], col, ink[2])
+		l.width_curve = curve
+		l.gradient = grad
 	if rng.randf() < ink[3]:  # gone over again, a little off the first line
 		var q := PackedVector2Array()
 		var off := rng.randf_range(0.8, 1.8) * (1.0 if rng.randf() < 0.5 else -1.0)
@@ -1542,7 +1551,101 @@ func _stroke(holder: Node2D, edge: PackedVector2Array, bend: PackedFloat32Array,
 			q.append(p[k] + nrm[e] * side * off * (0.6 + 0.4 * sin(k * 0.2 + seed)))
 		var c2 := col
 		c2.a *= 0.38
-		_line(holder, q, ink[0], c2, ink[2] * 0.7)
+		_road_line(holder, q, ink[0], c2, ink[2] * 0.7)
+
+
+## Speed switch (docs/perf-60fps-plan.md): a road piece's pencil strokes are built as one mesh per picture (one draw
+## call a piece instead of one a stroke: ~75 of a city frame's draw calls), shaped as Line2D shapes them (its width
+## along the stroke, its colours along it, the picture tiled along it, sharp joins). False: a Line2D a stroke.
+const ROAD_MESH := true
+
+
+func _road_line(holder: Node2D, p: PackedVector2Array, tex_name: String, col: Color, w: float) -> void:
+	if ROAD_MESH:
+		_strip(holder, p, tex_name, w, null, null, col)
+	else:
+		_line(holder, p, tex_name, col, w)
+
+
+## One stroke into the piece's meshes (see ROAD_MESH): as a Line2D of these points, width, width curve and gradient.
+func _strip(holder: Node2D, p: PackedVector2Array, tex_name: String, w: float, curve: Curve, grad: Gradient, col: Color) -> void:
+	var n := p.size()
+	if n < 2:
+		return
+	var all: Dictionary = holder.get_meta("strips", {})
+	if not all.has(tex_name):
+		all[tex_name] = [PackedVector2Array(), PackedVector2Array(), PackedColorArray(), PackedInt32Array()]
+		holder.set_meta("strips", all)
+	var arr: Array = all[tex_name]
+	var vs: PackedVector2Array = arr[0]
+	var uvs: PackedVector2Array = arr[1]
+	var cs: PackedColorArray = arr[2]
+	var ids: PackedInt32Array = arr[3]
+	arr[0] = PackedVector2Array()  # (held only here while written: no copies)
+	arr[1] = PackedVector2Array()
+	arr[2] = PackedColorArray()
+	arr[3] = PackedInt32Array()
+	var total := 0.0
+	for i in range(1, n):
+		total += p[i].distance_to(p[i - 1])
+	var tex := _tex(tex_name)
+	var tile := w * (float(tex.get_width()) / float(tex.get_height()))
+	var base := vs.size()
+	var at := 0.0
+	for i in n:
+		if i > 0:
+			at += p[i].distance_to(p[i - 1])
+		var t := at / total if total > 0.0 else 0.0
+		var u: Vector2
+		if i == 0:
+			u = (p[1] - p[0]).normalized().orthogonal()
+		elif i == n - 1:
+			u = (p[i] - p[i - 1]).normalized().orthogonal()
+		else:
+			var u0 := (p[i] - p[i - 1]).normalized().orthogonal()
+			var u1 := (p[i + 1] - p[i]).normalized().orthogonal()
+			u = (u0 + u1).normalized()
+			if u == Vector2.ZERO:
+				u = u1
+			u /= maxf(u.dot(u1), 0.5)  # (a sharp join: out to where the two edges meet, no further than twice)
+		var hw := w * 0.5 * (curve.sample_baked(t) if curve != null else 1.0)
+		vs.append(p[i] + u * hw)
+		vs.append(p[i] - u * hw)
+		var uvx := at / tile
+		uvs.append(Vector2(uvx, 0.0))
+		uvs.append(Vector2(uvx, 1.0))
+		var c := grad.sample(t) if grad != null else col
+		cs.append(c)
+		cs.append(c)
+		if i > 0:
+			var a := base + (i - 1) * 2
+			ids.append_array(PackedInt32Array([a, a + 1, a + 3, a, a + 3, a + 2]))
+	arr[0] = vs
+	arr[1] = uvs
+	arr[2] = cs
+	arr[3] = ids
+
+
+## The piece's strokes, one mesh per picture (see ROAD_MESH).
+func _flush_strips(holder: Node2D) -> void:
+	var all: Dictionary = holder.get_meta("strips", {})
+	holder.remove_meta("strips")
+	for tex_name: String in all:
+		var arr: Array = all[tex_name]
+		var a := []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = arr[0]
+		a[Mesh.ARRAY_TEX_UV] = arr[1]
+		a[Mesh.ARRAY_COLOR] = arr[2]
+		a[Mesh.ARRAY_INDEX] = arr[3]
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		var mi := MeshInstance2D.new()
+		mi.mesh = mesh
+		mi.texture = _tex(tex_name)
+		mi.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+		mi.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		holder.add_child(mi)
 
 
 func _line(holder: Node2D, p: PackedVector2Array, tex_name: String, col: Color, w: float) -> Line2D:
@@ -1713,6 +1816,7 @@ func _prune_marks() -> void:
 
 func _process(delta: float) -> void:
 	clock += delta
+	SafetyNet.step(delta)
 	match state:
 		"home":
 			start_page.update(delta)
@@ -1732,23 +1836,33 @@ func _process(delta: float) -> void:
 		"intro":
 			_intro(delta)
 		"play":
+			FpsMeter.begin()
 			_drive(delta)
+			FpsMeter.end("drive")
 			_track()
+			FpsMeter.end("track")
 			_grow_road()
+			FpsMeter.end("grow_road")
 			_marks()
+			FpsMeter.end("marks")
 			_score(delta)
+			FpsMeter.end("score")
 		"crashed", "summary":
 			spin *= exp(-2.0 * delta)
 			heading += spin * delta
 			speed = move_toward(speed, 0.0, 300.0 * delta)
 			pos += Vector2.from_angle(vdir) * speed * delta
 			roadside.meet()
+	FpsMeter.begin()
 	_effects(delta)
+	FpsMeter.end("effects")
 	_amb_step(delta)
 	crowd.update(delta)
+	FpsMeter.end("amb_crowd")
 	if start_page != null and start_page.mode == "gone":
 		start_page.after(delta)  # the drone heads back to the pit
 	fx.step(delta)
+	FpsMeter.end("tyre_fx")
 	wind.step(delta)
 	smoke.step(delta)
 	leaves.step(delta)
@@ -1757,18 +1871,25 @@ func _process(delta: float) -> void:
 	tear.step(delta)
 	mud.step(delta)
 	slick.step(delta)
+	FpsMeter.end("trails")
 	roadside.step(delta)
+	FpsMeter.end("roadside")
 	inks.update()
+	FpsMeter.end("inks")
 	_squeal(delta)
 	_engine(delta)
+	FpsMeter.end("sound")
 	_follow(delta)
 	if state == "home" and start_page != null and start_page.garage != null:
 		start_page.garage.showroom.late_update()  # (the close look's 3D camera, after the page's camera has moved)
 	_levels(delta)
 	cam.force_update_scroll()  # (a new offset left the old centre standing for a frame: the whole world stopped and then jumped)
+	FpsMeter.end("camera")
 	depth.update(delta, cam.get_screen_center_position(), _ground(pos))
+	FpsMeter.end("depth")
 	depth.tidy(lens[0] - 600.0)
 	towers.update(delta)
+	FpsMeter.end("towers")
 	_place_paper()
 	live.queue_redraw()
 	top.queue_redraw()
@@ -1913,19 +2034,13 @@ func apply_dev(key: String, value: Variant) -> void:
 		"depth":
 			_set_depth(String(value))
 		"graphics":
-			fx.density = 0.5 if String(value) == "low" else 1.0
-			wind.density = fx.density
-			smoke.density = fx.density
-			leaves.density = fx.density
-			dust.density = fx.density
-			wake.density = fx.density
-			tear.density = fx.density
-			mud.density = fx.density
-			slick.density = fx.density
+			Graphics.apply(get_tree(), String(value))
 		"music":
 			_radio()
 		"fps":
 			FpsMeter.on = bool(value)  # (the meter itself is main.gd's, over every page)
+		"autodrive":
+			PerfDrive.on = bool(value)
 
 
 ## What both handling models share: staying on the line, speed, moving, page edges and the ways out.
@@ -3066,7 +3181,7 @@ func _add_tris(part: Array, pts: PackedVector2Array, cols: PackedColorArray) -> 
 
 func _skid_tris(sk: Dictionary, parts: Array) -> void:
 	var col: Color = sk.get("col", Color(0.2, 0.2, 0.22, 0.45))
-	_line_tris(sk["pts"], Color(col, col.a * float(sk["a"])), float(sk.get("w", 5.0)), parts[0])
+	_line_tris(sk["pts"], Color(col, col.a * float(sk["a"]) * FxLight.marks()), float(sk.get("w", 5.0)), parts[0])  # (lighter tyre marks, not the rips: fx_light.gd)
 
 
 func _draw_live(n: Node2D) -> void:

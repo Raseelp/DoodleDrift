@@ -161,16 +161,38 @@ static func people(c: CanvasItem, list: Array, turn := 0.0) -> void:
 			_dab_cols.append(same)
 	var right := Vector2.RIGHT.rotated(turn)
 	var down := Vector2.DOWN.rotated(turn)
+	var quads := PackedVector2Array()  # (people whose lines come ready as quads: line_quads)
 	for i in list.size():
 		var at: Vector2 = list[i][0]
 		var dab: int = int(list[i][3] if (list[i] as Array).size() > 3 else i * 7 + i / 5) % SHIRTS.size()
 		v.append_array(Transform2D(right, down, at) * _dab)
 		col.append_array(_dab_cols[dab])
-		all.append_array(Transform2D(right * float(list[i][1]), down, at) * PackedVector2Array(list[i][2]))
+		if (list[i] as Array).size() > 4:
+			quads.append_array(Transform2D(right * float(list[i][1]), down, at) * PackedVector2Array(list[i][4]))
+		else:
+			all.append_array(Transform2D(right * float(list[i][1]), down, at) * PackedVector2Array(list[i][2]))
 	if v.size() > 2:
 		RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), PackedInt32Array(range(v.size())), v, col)
+	if quads.size() > 2:
+		var qc := PackedColorArray()
+		qc.resize(quads.size())
+		qc.fill(Color(INK, 0.95))
+		RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), PackedInt32Array(range(quads.size())), quads, qc)
 	if all.size() > 1:
 		c.draw_multiline(all, Color(INK, 0.95), 1.5)
+
+
+## The pairs of points of a multiline as its 1.5 px strokes, two triangles each: drawn as one, where draw_multiline is
+## one item for the renderer per stroke (a crowd was ~1200 a frame). Turned sideways (scaled across), a stroke thins
+## a little with the figure, as the figure does.
+static func line_quads(segs: PackedVector2Array, w := 1.5) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for k in range(0, segs.size() - 1, 2):
+		var a := segs[k]
+		var b := segs[k + 1]
+		var o := (b - a).orthogonal().normalized() * (w * 0.5)
+		out.append_array([a + o, b + o, b - o, a + o, b - o, a - o])
+	return out
 
 
 ## Several shapes with no hollows, [poly, colour] each, as one drawing.

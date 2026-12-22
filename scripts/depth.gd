@@ -21,6 +21,8 @@ var g: Node  # drift.gd
 var noise_img: Image
 var noise_tex: ImageTexture
 var mats: Array[ShaderMaterial] = []  # every material that projects (their parameters are kept in step)
+var _sent := {}  # what update() last sent them, by name,
+var _sent_mats: Array[ShaderMaterial] = []  # and to which
 var ground_mat: ShaderMaterial  # the world's own (and every child that has no material of its own)
 var premul_mat: ShaderMaterial  # baked pictures (their colour is already multiplied by alpha)
 var uvh_mat: ShaderMaterial  # things that stand up off the ground (their height in UV.x)
@@ -469,28 +471,21 @@ func update(delta: float, focus: Vector2, car_ground: float) -> void:
 		fv.append(Vector3(fnear[k][0].x, fnear[k][0].y, fnear[k][1]) if k < fnear.size() else Vector3.ZERO)
 	var padded := amp_pts.duplicate()
 	padded.resize(MAX_PTS)
-	for m in mats:
-		m.set_shader_parameter("focus", focus)
-		m.set_shader_parameter("cam_h", cam_h)
-		m.set_shader_parameter("cam_d", eye_d)
-		m.set_shader_parameter("turn", turn)
-		m.set_shader_parameter("pitch", pitch)
-		m.set_shader_parameter("spread", spread)
-		m.set_shader_parameter("strength", strength)
-		m.set_shader_parameter("hills", hills)
-		m.set_shader_parameter("amps", padded)
-		m.set_shader_parameter("amp_n", amp_pts.size())
-		m.set_shader_parameter("humps", hv)
-		m.set_shader_parameter("flats", fv)
-		m.set_shader_parameter("hump_r", HUMP_R)
-		m.set_shader_parameter("riv_a", ra)
-		m.set_shader_parameter("riv_b", rb)
-		m.set_shader_parameter("riv_c", rc)
-		m.set_shader_parameter("riv_road", rl)
-		m.set_shader_parameter("riv_path", rp)
-		m.set_shader_parameter("riv_box", rbox)
-		m.set_shader_parameter("seams", sv)
-		m.set_shader_parameter("riv_n", mini(2, rv.size()))
+	var vals := {"focus": focus, "cam_h": cam_h, "cam_d": eye_d, "turn": turn, "pitch": pitch, "spread": spread,
+		"strength": strength, "hills": hills, "amps": padded, "amp_n": amp_pts.size(), "humps": hv, "flats": fv,
+		"hump_r": HUMP_R, "riv_a": ra, "riv_b": rb, "riv_c": rc, "riv_road": rl, "riv_path": rp, "riv_box": rbox,
+		"seams": sv, "riv_n": mini(2, rv.size())}
+	# only what changed is sent (all 21 went to every material every frame, the long lists included: a few ms a
+	# frame on the phone), and everything again when the list of materials changes
+	var every := mats != _sent_mats
+	if every:
+		_sent_mats = mats.duplicate()
+	for key: String in vals:
+		var v = vals[key]
+		if every or not _sent.has(key) or typeof(_sent[key]) != typeof(v) or _sent[key] != v:
+			_sent[key] = v
+			for m in mats:
+				m.set_shader_parameter(key, v)
 
 
 ## Where a point at height h is drawn (world px before the camera node): the same sum as the shader's.
@@ -818,7 +813,8 @@ func _deck_end(s: Solid, c: Vector2, u: Vector2, half_w: float, flat: float, hgt
 	var traffic := Traffic.new()
 	traffic.setup(self, c, u, n, flat, hgt, half_w, r)
 	traffic.material = uvh_mat
-	g.over_group.add_child(traffic)
+	traffic.set_meta("box", node.get_meta("box"))  # (near only with its deck: without a box it counted as always near,
+	g.over_group.add_child(traffic)  # which kept the costly layer over the car on for the whole time)
 	decks.append({"node": node, "end_len": end_len, "under": func(p: Vector2) -> bool:
 		return absf((p - c).dot(n)) < half_w + 30.0 and absf((p - c).dot(u)) < flat})
 	decks.append({"node": traffic, "end_len": end_len})

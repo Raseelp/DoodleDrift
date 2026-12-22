@@ -29,6 +29,8 @@ func _ready() -> void:
 	var cf := ConfigFile.new()
 	cf.load("user://drift.cfg")
 	FpsMeter.on = bool(cf.get_value("dev", "fps", false))
+	preload("res://scripts/perf_drive.gd").on = bool(cf.get_value("dev", "autodrive", false))
+	preload("res://scripts/graphics.gd").apply(get_tree(), preload("res://scripts/graphics.gd").pick(cf))
 	top.add_child(FpsMeter.new())
 	# the loading page first, drawn before anything heavy starts (the page and the cars behind it)
 	var cover := CanvasLayer.new()

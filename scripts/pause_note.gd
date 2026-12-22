@@ -36,6 +36,7 @@ var held := 0.0
 var told := false  # the moments have been shown over this page
 var fingers := {}  # finger index -> screen x, for handing the hold on to the steering
 var words: Array = []  # [Rect2, Callable]: the words you can tap
+var best_read := -1  # the best score, read once for the pause page
 static var _shader: Shader
 var grey: ColorRect
 var grey_mat: ShaderMaterial
@@ -163,6 +164,11 @@ func _show_hud(on: bool) -> void:
 	var h: Variant = g.get("hud")
 	if h is CanvasItem and is_instance_valid(h):
 		h.visible = on
+	var r: Variant = g.get("race")  # (the race's place panel is drawn on layers of its own beside the HUD: race.gd PLACE_ALONE)
+	if not on and r != null and is_instance_valid(r):
+		for p: Variant in [r.get("place_node"), r.get("gap_node")]:
+			if p is CanvasItem and is_instance_valid(p):
+				p.visible = false  # (the HUD's next drawing shows them again)
 
 
 func _set_grey(a: float) -> void:
@@ -274,7 +280,9 @@ func _pause_stats() -> Array:
 		var s: Array = g.pause_stats()
 		if not s.is_empty():
 			return s
-	var best := int(g._load().get_value("best", "score", 0))
+	if best_read < 0:  # (read once while the page is up: it was read from storage every frame)
+		best_read = int(g._load().get_value("best", "score", 0))
+	var best := best_read
 	return [["total", Lino.thousands(int(g.score))], ["this drift", "+" + Lino.thousands(int(g.chain_pts)) if g.chain_on else "—"],
 		["best", Lino.thousands(best) if best > 0 else "—"]]
 

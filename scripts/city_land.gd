@@ -72,7 +72,11 @@ var way := PackedVector2Array()  # the lap, a point every 14 px
 var bends: Array = []  # [where on the lap it begins, its middle, which way: 1 right, -1 left (its inner side: _hand)]
 var blocks: Array = []  # the ground between the roads, an outline each
 var todo: Array = []
-var budget := 26000  # microseconds of building a frame (live_home.gd: little, so what is shown over it stays smooth)
+## Microseconds of building a frame (live_home.gd: little, so what is shown over it stays smooth). Under the loading
+## page: 6 ms a frame keeps it moving at 60 (docs/perf-60fps-plan.md fix 16); the building takes as long in all
+## (26 ms a frame ran the page at 7-18 FPS, so as much got built each second). LOAD_SLICE 26000: as before.
+const LOAD_SLICE := 6000
+var budget := LOAD_SLICE
 var all := 1
 var edges: Array = []  # [node, its box]: the strokes along the streets
 var out_lap := PackedVector2Array()  # the lap's road lies inside this,
@@ -342,8 +346,11 @@ func _edge(from := 0, to := -1) -> void:
 func show_round(seen: Rect2) -> void:
 	for e: Array in edges:
 		e[0].visible = seen.intersects(e[1])
-	for a: Array in st._alive:
-		if is_instance_valid(a[4]):
+	for a: Variant in st._alive:
+		if a is Dictionary:  # (street.gd CELLS)
+			if is_instance_valid(a["spr"]):
+				a["spr"].visible = seen.intersects(a["rect"])
+		elif is_instance_valid(a[4]):
 			a[4].visible = seen.intersects(a[2])
 
 

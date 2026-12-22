@@ -47,7 +47,7 @@ func _quiet(n: Node) -> void:
 func _process(_d: float) -> void:
 	if g == null or not is_instance_valid(g):
 		return
-	if not on and String(g.get("state")) == "ready" and not g.call("_laying") and float(g.get("ready_t")) > 0.2:
+	if not on and String(g.get("state")) == "ready" and not g.call("_laying_now") and float(g.get("ready_t")) > 0.2:
 		g.call("_go")
 	if not on and String(g.get("state")) == "play":
 		on = true

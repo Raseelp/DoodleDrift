@@ -353,6 +353,8 @@ func big_bridge(c: Vector2, ang: float, end_len: float, parent_under: Node, late
 	over.position = c
 	over.rotation = root.rotation
 	over.set_meta("flat", true)
+	var reach := BR_HALF + 600.0  # (the same reach as its flat ground below: the layer over the car only near it)
+	over.set_meta("box", Rect2(c - Vector2(reach, reach), Vector2(reach, reach) * 2.0))
 	g.over_group.add_child(over)
 	depth.flats.append([c, BR_HALF + 600.0, end_len])
 	var to_world := func(p: Vector2) -> Vector2: return c + p.rotated(root.rotation)

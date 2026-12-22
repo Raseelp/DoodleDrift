@@ -173,36 +173,36 @@ baseline; the last column is filled in after each fix, measured on Raseel's phon
 
 | # | Fix (simple words) | Where it helps | Expected | Real (after) |
 |---|---|---|---|---|
-| 1 | Smoke that has already faded is no longer drawn | races, drifting | graphics chip -4 to -8 ms | |
-| 2 | The extra layer for bridges only runs when a bridge is on screen | city races | graphics chip -2 to -5 ms | |
-| 3 | Rivals' smoke is never worked out twice when the game is slow | races with rivals | main thread -2 to -4 ms | |
-| 4 | Smoke and leaves only check cars that are close | races with rivals | main thread -1 to -2 ms | |
-| 5 | The map's height values sent once a frame, not to each material | all city races | main thread -1 to -3 ms | |
-| 6 | The save file read once when a page opens, not every frame | start cards, pause, end pages | main thread -2 to -5 ms there | |
-| 7 | Ask Android for the screen's edges once a frame, not dozens of times | everywhere | main thread -0.5 to -1.5 ms | |
-| 8 | The HUD and pages redrawn only when something changes, shapes kept | races, menus | main thread -2 to -4 ms | |
-| 9 | Each road piece drawn as one shape; overpass traffic built once | city races | main thread -1 to -3 ms | |
-| 10 | Road building and street painting while driving limited and spread out | city races | main thread -2 to -3 ms, no stutters | |
-| 11 | Growing and shrinking text without re-making the font each frame | big moments, loading | no hitches when text pops | |
-| 12 | Smoke and tyre marks at 60% (fewer and lighter puffs, not just see-through) | races | graphics chip -1 to -3 ms | |
-| 13 | Big pictures compressed for the graphics chip | everywhere | memory -100 to -300 MB, cooler phone | |
-| 14 | Garage keeps only the shown car's frames | garage | memory 1.06 GB → about 0.7 GB; swipes 57 → 60 | |
-| 15 | Loading: build once a frame, not twice | duel, elimination loading | loading 7 → about 12 FPS | |
-| 16 | Loading: small building steps with a 6 ms limit, city hidden under the cover, shaders ready first | all loading pages | loading about 12 → 50-60 FPS, same length or a little shorter | |
-| 17 | Graphics setting: 1080 or 720 drawing (Raseel's choice) | everywhere | 720: about +5 FPS (measured) | |
-| 18 | Safety net: world drawn a little smaller only while frames run late | hot or weak phones | keeps 60 when warm; off when cool | |
+| 1 | Smoke that has already faded is no longer drawn | races, drifting | graphics chip -4 to -8 ms | done; part of the city-race jump below (not measured alone) |
+| 2 | The extra layer for bridges only runs when a bridge is on screen | city races | graphics chip -2 to -5 ms | done; with 1-7: elimination 33-37 → 44-46 |
+| 3 | Rivals' smoke is never worked out twice when the game is slow | races with rivals | main thread -2 to -4 ms | done (rivals step every 2nd frame, never every frame) |
+| 4 | Smoke and leaves only check cars that are close | races with rivals | main thread -1 to -2 ms | done |
+| 5 | The map's height values sent once a frame, not to each material | all city races | main thread -1 to -3 ms | done |
+| 6 | The save file read once when a page opens, not every frame | start cards, pause, end pages | main thread -2 to -5 ms there | done; start cards 48-52 → 60-62 |
+| 7 | Ask Android for the screen's edges once a frame, not dozens of times | everywhere | main thread -0.5 to -1.5 ms | done |
+| 8 | The HUD and pages redrawn only when something changes, shapes kept | races, menus | main thread -2 to -4 ms | HUD blocks as one shape (HUD 2.7 → 1.2 ms); buildings joined, 2400×400 patches (draws ~570 → ~300); crowd near-list. Redraw-only-on-change not done |
+| 9 | Each road piece drawn as one shape; overpass traffic built once | city races | main thread -1 to -3 ms | road strokes one mesh per piece (-30 to -75 draws); overpass traffic not done |
+| 10 | Road building and street painting while driving limited and spread out | city races | main thread -2 to -3 ms, no stutters | not done |
+| 11 | Growing and shrinking text without re-making the font each frame | big moments, loading | no hitches when text pops | not done |
+| 12 | Smoke and tyre marks at 60% (fewer and lighter puffs, not just see-through) | races | graphics chip -1 to -3 ms | done (fx_light.gd); plus rivals in a bunch at half (PACK) |
+| 13 | Big pictures compressed for the graphics chip | everywhere | memory -100 to -300 MB, cooler phone | not done |
+| 14 | Garage keeps only the shown car's frames | garage | memory 1.06 GB → about 0.7 GB; swipes 57 → 60 | not done |
+| 15 | Loading: build once a frame, not twice | duel, elimination loading | loading 7 → about 12 FPS | done: loading 7 → 23 FPS |
+| 16 | Loading: small building steps with a 6 ms limit, city hidden under the cover, shaders ready first | all loading pages | loading about 12 → 50-60 FPS, same length or a little shorter | 6 ms slice + city hidden: 23 → 24-25 FPS. Blocked by single block steps of 40-140 ms (PC) / up to 0.7 s (phone): needs each block kind split |
+| 17 | Graphics setting: 1080 or 720 drawing (Raseel's choice) | everywhere | 720: about +5 FPS (measured) | done (graphics.gd); 720p: graphics chip 15-19 → 13-16 ms in the pack, FPS about the same (processor-bound there) |
+| 18 | Safety net: world drawn a little smaller only while frames run late | hot or weak phones | keeps 60 when warm; off when cool | not done (would only help the graphics chip; the pack is processor-bound) |
 
 **Totals I expect in a city race (warm phone):**
 
 | | Today | Expected after | Real (after) |
 |---|---|---|---|
-| Main thread per frame | about 28 ms | about 11-15 ms | |
-| Graphics chip per frame | 18-25 ms | about 8-12 ms | |
-| City elimination FPS | 33-37 | 55-60, 60 with the safety net | |
-| City duel FPS | 38 | 60 | |
-| City time attack FPS | 33 | 60 | |
-| Start cards | 48-52 | 60 | |
-| City loading page | 7-18 | 50-60 | |
+| Main thread per frame | about 28 ms | about 11-15 ms | scripts 8-10 ms + drawing callbacks ~4 ms + engine 5-6 ms in the pack |
+| Graphics chip per frame | 18-25 ms | about 8-12 ms | 13-16 ms (720p) / 15-19 ms (1080p) in the pack; 4-11 ms on the start card |
+| City elimination FPS | 33-37 | 55-60, 60 with the safety net | 56-58 spread out; 44-50 in the five-car bunch (phone 42-44 °C) |
+| City duel FPS | 38 | 60 | not measured again yet |
+| City time attack FPS | 33 | 60 | 57.5 (yesterday) |
+| Start cards | 48-52 | 60 | 60-62 |
+| City loading page | 7-18 | 50-60 | 24-25 (was 7), with a few 0.5-0.7 s pauses left |
 | Memory after the garage | 1.06 GB | about 0.7 GB | |
 
 Honest limits: these are estimates. If the city race is still a few ms short after all of this, the next step is
@@ -360,3 +360,174 @@ Per area, with file:line, from the read-throughs (the line numbers are from 2026
 Sources used for the approach: Godot's GPU optimisation docs (batching works only in the OpenGL renderer, and
 texture/material changes break it); Google's Android game pages on frame pacing and on lowering resolution under
 heat (Netmarble, NCSoft, Kakao case studies).
+
+## 7. Work log (branch `perf-60fps`, made from `redesign`; nothing committed yet)
+
+### 2026-12-21 evening: done so far (all uncommitted on `perf-60fps`)
+
+| # | What changed | Where | Switch |
+|---|---|---|---|
+| 1 | Faded smoke puffs get no size, so they draw no pixels | `tyre_fx.gd` step | none (bug fix) |
+| 2 | Overpass traffic and the big bridge top got a size box, so the costly layer over the car only runs near them | `depth.gd`, `wonders.gd` | none (bug fix) |
+| 3 | Rivals' effects always every other frame (never doubled when slow) | `rival.gd` drift_on | none (bug fix) |
+| 4 | Quick distance test before each smoke-parting check | `wash.gd` (cx, cy, reach2), `tyre_fx.gd`, `smoke_fx.gd` | none |
+| 5 | Height values sent to the materials only when they change | `depth.gd` update (`_sent`, `_sent_mats`) | none |
+| 6 | Save read once for the pause page and the start card | `pause_note.gd` best_read, `timed_map.gd` card_cfg | none |
+| 7 | Screen safe area asked once a frame | `ui/lino.gd` safe_area()/window(), `drift.gd` _top, `rush_gauge.gd` | none |
+| 8a | HUD blocks drawn as one ready-cut set of triangles each | `ui/lino.gd` | `FAST_BLOCKS` |
+| 8b | City buildings joined into one mesh per 800x400 patch once the city is built (286 draw calls -> ~25) | `towers.gd` | `MERGE` |
+| 8c | Crowd: only people near the car looked at / drawn | `spectators.gd` | `NEAR_LIST` |
+| 8d | Buildings: after joining, only the few left alone are looked at (was a 4-6 ms spike every 12th frame) | `towers.gd` singles | with `MERGE` |
+| 12 | Lighter effects: puffs x0.7, each x0.85, tyre marks at 60% | new `fx_light.gd`, used in `tyre_fx`, `smoke_fx`, `drift.gd` marks_layer/live, `rival.gd` ground | `FxLight.ON` |
+| tool | Frame report in the FPS meter: scripts ms, draws, items, engine render ms, per-part timings and peaks (also printed as FPSREP / FPSPARTS / FPSPEAKS / FPSENG lines; Android sometimes drops them) | `ui/fps_meter.gd`, `ui/fps_tail.gd`, timers in `drift.gd`, `city_map.gd`, `race.gd`, `street.gd`, `draw_node.gd`, `spectators.gd` | shows only with the fps meter on |
+| tool | "auto drive" test switch: the car follows the race line at a steady drift, for repeatable tests | new `perf_drive.gd`, `ui/front.gd` test switches row 6, `drift.gd` apply_dev, `main.gd`, `city_map.gd` | save dev/autodrive (on on Raseel's phone now) |
+
+Before release: take the timers out or leave them (they cost nothing while the meter is off); turn "auto drive" off on
+the phone (settings > test switches).
+
+### Measured on the phone (city, phone 37-41 °C, graphics setting "low" on the phone)
+
+| Where | Baseline | Now |
+|---|---|---|
+| Elimination start grid | 51-52 | 60-62 |
+| Duel / time attack start card | 48 / 52 | 60-62 |
+| Time attack driving (own steering) | 33 | 57.5 |
+| Elimination, own steering, pack spread out | 33-37 | 56-58 |
+| Elimination, **auto drive, all 5 cars together drifting** (hardest case) | — | 43-46 |
+| City loading page | 7-18 | still 7-12 (not started) |
+
+Draw calls in a city race: ~450-600 -> ~190-380. Engine sending time 7 ms -> 4-6 ms.
+
+### Where the hardest case (5-car pack, auto drive) spends its frame now
+- Engine sending the drawing: ~6.3 ms (380 draw calls; rivals' layers and marks)
+- Rivals' effects (`rivals_fx`): ~2.1 ms. Each rival's smoke costs twice the player's because the phone's "low"
+  setting only ever thinned the player's (`rival.gd` never sets haze.density).
+- Rivals' driving (`race_ai`): ~1.5 ms
+- HUD: ~1.2-1.4 ms, crowd ~1.4 ms (draw + update), street ~0.9 ms, rivals' wet marks ~0.6 ms
+- Graphics chip: 15-19 ms in the pack (smoke and marks overdraw) - also near the limit.
+
+### Next steps (tomorrow)
+1. Count the pack race's draw calls by layer on the PC (hide-each-layer test) and cut the rivals' ones.
+2. Rivals' smoke: rival haze density follows the single setting, at about 2/3 of the player's (Raseel agreed
+   to rivals lighter, Q3); maybe fewer slots walked per step in `tyre_fx.gd`.
+3. Graphics setting: replace low/high with 1080 / 720 drawing (Raseel's choice); the 720 choice also cuts the
+   graphics chip time in the pack. Then the safety net (step 6).
+4. Loading page (fixes 15-16): build once a frame (`city_map.gd:358` + `timed_map.gd:178`), 6 ms budget, hide the
+   city under the cover, shaders first.
+5. Garage memory (fix 14), big pictures compressed (13).
+6. Fill the "Real (after)" column of section 4a, then fresh-eyes review, bug pass, release build.
+
+Test kit kept in `tools/perf/` (not exported): `meas.py <secs> <label>` (Android frame timings), `route.sh <row y>
+<secs> <label>` (installs, opens the city mode on that map-page row, measures loading, start card, driving;
+`AUTO=1` skips the steering taps, `NOINSTALL=1` skips the install), `build_release.sh` (signed release build; reads the
+key from the Godot editor settings, never prints it). Output pictures and reports go to `tools_tmp/perf/`.
+
+### 2026-12-22: done today (still uncommitted, branch `perf-60fps`)
+
+| What | Where | Switch |
+|---|---|---|
+| FPS meter moved in from the corner (Raseel's screen guard hid it); second line shows engine time and the 6 dearest parts | `ui/fps_meter.gd` | meter on/off |
+| Building patches widened to 2400×400 (fewer seams, ~40 fewer draws) | `towers.gd` CELL | `MERGE` |
+| Road pencil strokes built as one mesh per road piece, shaped like Line2D (checked by picture) | `drift.gd` `_strip`, `_flush_strips` | `ROAD_MESH` |
+| Smoke slots: only the used part of the ring is walked | `tyre_fx.gd` tail | none |
+| Graphics setting is now 1080p / 720p (old "low" reads as 720p); particles no longer halved by it | new `graphics.gd`, `front.gd`, `run_settings.gd`, `drift.gd`, `main.gd`, `start_page.gd` | `Graphics.CHOICES` |
+| Rivals in a bunch (2+ others within 700 px) make half the puffs and trail puffs | `race.gd` drift_on, `rival.gd` fx_base | `FxLight.PACK` (1.0 = off) |
+| Loading: city built once a frame (also the live home picture), 6 ms slices, city hidden while fully covered | `timed_map.gd` `_laying_now`, `_under_cover`, `city_land.gd` LOAD_SLICE, `ui/live_home.gd` | `LOAD_SLICE`, `HIDE_UNDER_COVER` |
+
+Found: in the five-car bunch the phone is processor-bound, not graphics-bound (720p barely helps there). The frame
+is many ~1 ms parts: rivals' effects ~2 ms (trails 1.1-1.3, tyre smoke 0.8), rivals' driving 1.5, HUD 1.2, crowd
+0.8, street 0.9, rivals' wet/torn marks 1, plus ~5 ms engine. The phone ran at 42-44 °C all day.
+
+Next: (a) loading: split each block kind's filling (`city_land.gd` `_down`, `_dock`, `_square`, `_station`, `_flats`,
+`_homes`, `_old`...) into steps without changing the random order (pictures must stay identical); (b) bunch: HUD and
+rivals' marks redrawn only when they change, rivals' trail particles in packed arrays like tyre_fx; (c) garage memory,
+pictures (13, 14); (d) duel and arcade measured; then review, bug pass, release build.
+
+Raseel noticed (2026-12-22): a steady 45-55 FPS dips the moment the system navigation bar is swiped up. Code check: the
+game is immersive (export_presets screen/immersive_mode=true), so the bars only lay over it; no game code reacts to them
+(no resize, no focus change while they show). Likely Android-side: the bars over the game make the phone combine the
+layers on the graphics chip instead of the display hardware, and/or the screen switches refresh rate (120 Hz for the
+bar animation). To check with the phone: `dumpsys SurfaceFlinger` (composition type) and the display refresh rate
+while swiping, with the frame report on.
+
+### 2026-12-22, second sitting
+- Separate drawing thread (rendering/driver/threads/thread_model=2): crashes the game at random moments in its first
+  seconds (engine fault "Index p_index = 0 is out of bounds", not ours: a tiny test project runs). Turned back off.
+  The FPS meter skips its engine read-backs when it is on (fps_meter.gd THREADED), harmless otherwise.
+- Race HUD place/lap/gap panel on its own layer, drawn again only when it changes: race.gd PLACE_ALONE. HUD 1.2 -> 0.3 ms.
+  Pack 52.6 fps (was 44-50, phone 37 C).
+- Leaves and dust: quick too-far test before the parting maths (leaf_fx.gd, dust_fx.gd). No measurable change.
+- Crowd strokes as one triangle set: spectators.gd QUAD_LINES + brush.gd line_quads. draw_multiline with a width is
+  one renderer item per stroke: the crowd was 1227 of the 1540 items in a pack frame. Pictures match at 6x zoom.
+  NOT yet measured on the phone (the phone was taken back mid-run).
+- Next: measure QUAD_LINES on the phone; other thick draw_multiline users (97 call sites) per frame; mud trail
+  (rxt_mud 0.6 ms); rivals' wet marks (0.45 ms); race_ai (1.2-1.5 ms).
+
+### 2026-12-22, third sitting: the phone held at 1.23 GHz
+Raseel's target: 55-60 FPS in the elimination race even on a low-battery phone, whose fast cores Android holds at
+1.23 GHz (charging, battery 12-23 %; cpu6/7 scaling_max_freq 1228800, the rest 1516800, thermal status 0). Measured
+there (auto drive, 15 s of the five-car pack, `tools/perf/route.sh 1965 15`):
+
+| Run | What changed | FPS |
+|---|---|---|
+| i5-i7 | first runs at the cap | 45-46 |
+| i8 | panel split, crowd half rate, mud packed, CALM_US | 47.5 |
+| i9 | + safety net | 49.2 |
+| x1 | (test only) street pictures hidden | 52.2: the street was worth ~3 fps |
+| i10 | street grid squares, 512 px, first version | 47.9 |
+| i11 | squares 512 px, lazy checks, several pieces a paint pass | 51.8 |
+| i12, i13 | squares 1024 px | 53.4, 53.1 |
+| i14-i16 | + rivals' wet marks every other frame | 50.8 (phone slower that run), 53.4, 52.8 |
+
+Stopped there at Raseel's word (battery 12 %): to measure again on a charged, cool phone.
+
+| What | Where | Switch |
+|---|---|---|
+| Street pictures as one grid of 1024 px squares instead of one picture per piece: 223 draws instead of 270, picture memory 72 MB instead of 112, street script 0.10 ms instead of 0.54 (PC). Each piece is painted cut to the outline its own picture had, so the look matches (compared by picture with the camera held still) | `street.gd` `_bake_cells`, `_bake_cell`, `_queue_cell`, `_drop_far_cell`; `city_land.gd` show_round; `city_map.gd` `_laying` | `street.gd` `CELLS`, size `CELL` |
+| The street lays out at most 1 ms a frame once the race runs (was 1.8) | `street.gd` | `CALM_US` |
+| Safety net: when frames run late for half a second, rivals' smoke works every 3rd frame and all cars make 70 % of the puffs; back to normal after 2 s on time | new `safety_net.gd`, `city_map.gd`, `race.gd`, `rival.gd` | `SafetyNet.ON` |
+| Crowd worked out and drawn every other frame | `spectators.gd` | `HALF_RATE` |
+| Mud trail's lists built in one go | `mud_fx.gd` | `PACKED` |
+| Rivals' wet marks drawn again every other frame (at once when one starts or ends) | `rival.gd` | `WET_HALF` |
+| Tried and switched off: rivals' wet mark tip on its own layer (cost more) | `rival.gd` | `WET_SPLIT` false |
+| Tried and switched off: crowd strokes as one triangle set (script time ate the saving) | `spectators.gd` | `QUAD_LINES` false |
+
+Left at the cap (per frame): engine drawing ~5 ms (about 240 draws), rivals' effects ~2.4 ms (haze, mud, marks, trails),
+tyre smoke 0.6, crowd 0.6, camera 0.4. Spikes: a street square being painted (up to 6 ms in one frame), the place panel
+redrawn (up to 4.5 ms). Ideas next: paint a square over two frames; rivals' marks merged; the place panel's blocks.
+
+### 2026-12-22: bug pass over all the speed work (three fresh reviewers, each finding checked and fixed here)
+| Fixed | Where |
+|---|---|
+| "Lighter tyre marks" also made the Okami's paper tears see-through, and marks on bridge decks weren't lighter: now only the tyre marks' own colour is lighter | `drift.gd` `_skid_tris`, `rival.gd` `_draw_wet` (layer fades removed) |
+| Lamps, bins and other small things joined into building patches didn't fly when hit: the hit and the put-back now move their points inside the patch | `towers.gd` merge (`merged_in`, `merged_at`), `roadside.gd` `_mesh_of` |
+| On the endless road the street's waiting list kept growing (squares left behind whose pieces were gone) | `street.gd` `prune` |
+| A freed piece in a typed variable stopped the square check (debug runs) | `street.gd` `_cell_live` |
+| Rivers and landmarks laid after the first squares drew over every later street piece: they now start a new layer of squares above them (the city race still needs only one) | `street.gd` `cells_gen` |
+| Buildings alone in their patch drew under all the patches: they are joined too | `towers.gd` |
+| Race place panel: stale in a duel of two same cars; stayed on the frozen pause page when the app was left mid-race; redrawn every frame of the 3-2-1 | `race.gd` `_place_alone`, `pause_note.gd` `_show_hud` |
+| Safety net: carried its state from one map to the next and never ran in rush; counted slow-motion time and load stalls | `safety_net.gd` `reset`, step in `drift.gd` |
+| City hidden under the loading cover until the fade began: its first (heavy) drawing was the fade's first frame. Now shown under the cover once built | `timed_map.gd` `_under_cover` |
+| "720p" on a screen narrower than 720 drew more, not less | `graphics.gd` |
+| The engine timed its drawing every frame even with the meter off | `ui/fps_meter.gd` |
+| Auto drive could run from an old save in a version without the test switches; it didn't start from the car after a retry | `city_map.gd`, `perf_drive.gd` |
+| Crowd's near list could miss a swapped list of the same size; spare wet-mark layer made for nothing; comments | `spectators.gd`, `rival.gd`, `smoke_fx.gd`, `street.gd`, `towers.gd` |
+
+Raseel's answers after the bug pass (2026-12-22):
+- Rush rivals make fewer puffs too while frames run late, as race rivals do: done (`rush_rival.gd` `_puffs`, switch
+  `SafetyNet.ON`).
+- Garage and pit drawn at 720 when "720p" is chosen (`showroom.gd` 302/397/440/765 and `start_page.gd` 320 size from
+  the window, not the root viewport; the font warm-up then warms the wrong sizes): yes, as its own small job **after**
+  the next phone measurements.
+- Next sitting: phone charged and cool, then measure the elimination pack at the 1.23 GHz cap again.
+
+### 2026-12-22: second bug pass (the whole diff read again, the first pass's own fixes included)
+| Fixed | Where |
+|---|---|
+| Someone hit just before a restart came back twice: the crowd now takes the hit ones out a moment later, and the restart added them again. Put back only if no longer listed (tested on the city race) | `city_map.gd` `_reset` |
+| A comment that said the safety net counts game time | `safety_net.gd` |
+
+Looked at and left: on the endless road a street square keeps showing scenery whose piece was dropped, until the square is
+far from the car (before, it went with its piece). Over ~237,000 px of road no new piece was ever laid over such a leftover,
+so a fix that cleared them was written, measured, found to change nothing and taken out again.
+Not measured on the phone since the two bug passes.

@@ -73,7 +73,10 @@ func _part(delta: float) -> void:
 	for c: Wash.Car in Wash.near(cars, mine, box):
 		var k := c.firm(delta)
 		for d: Array in grains:
-			var way := c.part(_at(d), 5.0)
+			var at := _at(d)
+			if (at.x - c.cx) * (at.x - c.cx) + (at.y - c.cy) * (at.y - c.cy) > c.reach2:
+				continue  # (clearly too far to be touched)
+			var way := c.part(at, 5.0)
 			if way != Vector2.ZERO:
 				d[0] += way * k + c.t * c.v * 0.1 * k * delta
 

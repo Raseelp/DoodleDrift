@@ -5,6 +5,8 @@ extends Node2D
 ## This node sits under the car (smudge, rubber, crumbs); `over` sits above it (smoke).
 
 const Wash = preload("res://scripts/wash.gd")
+const FxLight = preload("res://scripts/fx_light.gd")
+const FpsMeter = preload("res://scripts/ui/fps_meter.gd")
 const CAP := {"smoke": 135, "rubber": 240, "smudge": 135, "crumbs": 255}
 const CRUMB_COLS := [Color("e9a4ad"), Color("e4949f"), Color("bdb8b3"), Color("c9c3bd"), Color("9a9694"), Color("d8b0b5")]
 const DIRTY := Color("8f8a88")  # a crumb that picked up graphite
@@ -19,6 +21,7 @@ const FIELDS := ["px", "py", "vx", "vy", "born", "life", "a", "b", "rot", "vr", 
 var soa := {}
 var head := {}  # the slot the next particle takes (the oldest one is replaced when all are taken)
 var alive := {}
+var tail := {}  # the oldest slot that may still be in use: only tail..head is walked each step (the rest is empty)
 var mm := {}
 var bufs := {}  # per kind: 12 floats an instance (2D transform, then colour), sent in one call
 var acc := {"smoke": 0.0, "rubber": 0.0, "smudge": 0.0, "crumbs": 0.0}
@@ -41,6 +44,7 @@ func _init() -> void:
 		soa[kind] = d
 		head[kind] = 0
 		alive[kind] = 0
+		tail[kind] = 0
 	if sprites.is_empty():
 		sprites = {"smudge": _smudge_tex(), "rubber": _round_tex(0.7), "crumbs": _crumb_tex(), "smoke": _puff_tex()}
 	_layer("smudge", self, sprites["smudge"])  # graphite lies on the page, under the bits
@@ -115,7 +119,7 @@ func burst(at: Vector2, dir: Vector2, power: float) -> void:
 
 
 func _rate(kind: String, per_sec: float, delta: float) -> int:
-	acc[kind] += per_sec * density * delta
+	acc[kind] += per_sec * density * FxLight.rate() * delta
 	var n := int(acc[kind])
 	acc[kind] -= n
 	return n
@@ -126,6 +130,8 @@ func _push(kind: String, p: Dictionary) -> void:
 	var i: int = head[kind]
 	if (d["life"] as PackedFloat32Array)[i] <= 0.0:
 		alive[kind] += 1
+	else:  # (all taken: the oldest is replaced, and the next one is now the oldest)
+		tail[kind] = (i + 1) % int(CAP[kind])
 	var at: Vector2 = p["p"]
 	var v: Vector2 = p["v"]
 	var col: Color = p.get("col", Color.WHITE)
@@ -186,18 +192,27 @@ func step(delta: float) -> void:
 		bufs[kind] = PackedFloat32Array()
 		var wrote := false
 		var n: int = CAP[kind]
+		# only the slots from the oldest in use to the newest (empty slots before it are passed over for good)
+		var t0: int = tail[kind]
+		var span := n if t0 == int(head[kind]) else posmod(int(head[kind]) - t0, n)
+		while span > 0 and life[t0] <= 0.0:
+			t0 = (t0 + 1) % n
+			span -= 1
+		tail[kind] = t0
 		var t_in := 0.25 if floats else 0.05
 		var near := []  # (the cars that come through it)
 		var own: Wash.Car = null
 		if kind == "smoke" and not cars.is_empty():
 			own = cars[mine]
 			var box := Rect2()
-			for i in range(0, n):
+			for j in span:
+				var i := (t0 + j) % n
 				if life[i] > 0.0:
 					box = Rect2(px[i], py[i], 0.0, 0.0) if box == Rect2() else box.expand(Vector2(px[i], py[i]))
 			near = Wash.near(cars, mine, box)
 		var gone_by := 0.0  # (inside the loop: when its fade out begins)
-		for i in n:
+		for j in span:
+			var i := (t0 + j) % n
 			var lf := life[i]
 			if lf <= 0.0 or now < wake[i]:
 				continue  # (an empty slot; or at rest, not yet fading: nothing to do, not even its age)
@@ -206,7 +221,11 @@ func step(delta: float) -> void:
 			if t >= lf:
 				life[i] = 0.0
 				alive[kind] -= 1
-				b[o + 11] = 0.0  # gone: see-through
+				b[o + 11] = 0.0  # gone: see-through,
+				b[o] = 0.0  # and no size, so the graphics chip draws no pixels for it (a see-through square was still
+				b[o + 1] = 0.0  # filled: up to 180 px a puff, every slot, every car)
+				b[o + 4] = 0.0
+				b[o + 5] = 0.0
 				wrote = true
 				continue
 			var ux := vx[i]
@@ -220,6 +239,10 @@ func step(delta: float) -> void:
 				py[i] += uy * delta
 				rot[i] += vr[i] * delta * minf(1.0, sqrt(ux * ux + uy * uy) / 40.0 + 1.0)
 				for c: Wash.Car in near:
+					var qx := px[i] - c.cx
+					var qy := py[i] - c.cy
+					if qx * qx + qy * qy > c.reach2:
+						continue  # (clearly too far to be touched)
 					var way := c.part(Vector2(px[i], py[i]), 16.0)
 					if way != Vector2.ZERO:
 						var k := c.firm(delta)
@@ -258,7 +281,7 @@ func step(delta: float) -> void:
 				b[o + 8] = RUBBER.r
 				b[o + 9] = RUBBER.g
 				b[o + 10] = RUBBER.b
-				b[o + 11] = 0.8 * a
+				b[o + 11] = 0.8 * a * FxLight.alpha()
 				continue
 			var sx := pa[i]
 			var sy := pb[i]
@@ -278,7 +301,7 @@ func step(delta: float) -> void:
 			b[o + 8] = cr[i]
 			b[o + 9] = cg[i]
 			b[o + 10] = cb[i]
-			b[o + 11] = a
+			b[o + 11] = a * FxLight.alpha()
 		d["px"] = px
 		d["py"] = py
 		d["vx"] = vx

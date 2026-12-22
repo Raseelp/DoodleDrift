@@ -1,4 +1,5 @@
 extends Node2D
+const FpsMeter = preload("res://scripts/ui/fps_meter.gd")
 ## The doodle street world, step 1 (docs/street-world-plan.md): districts, the flat street drawn around the
 ## road, and the plots along it (filled with buildings in step 2).
 ##
@@ -267,6 +268,17 @@ const BUDGET_US := 3000  # time per frame for laying out
 
 
 func _process(_d: float) -> void:
+	FpsMeter.begin()
+	_step_work()
+	FpsMeter.end("street")
+
+
+## Speed switch (docs/perf-60fps-plan.md): µs a frame for building the road ahead while there is time to spare (it was
+## 1800; running short, it is BUDGET_US again).
+const CALM_US := 1000
+
+
+func _step_work() -> void:
 	var painted: int = dbg["paints"]
 	_bake_due()
 	var late: bool = planned and g.lens[g.lens.size() - 1] - g._progress_len() < 1500.0  # (the road ahead runs short: no time to spare)
@@ -276,7 +288,7 @@ func _process(_d: float) -> void:
 		return
 	rested = false
 	if not queue.is_empty():
-		_work(BUDGET_US if not planned or late else 1800)
+		_work(BUDGET_US if not planned or late else CALM_US)
 	else:
 		top_up_pool()
 
@@ -476,7 +488,7 @@ func _in_pencil(jobs: Array, step: Callable) -> void:
 ## falls behind.
 var vp_pool: Array = []
 const VP_START := 16
-const KEPT := 14  # so many keep their size in the pool, to be used again as they are (1 MB each at most)
+const KEPT := 14  # so many keep their size in the pool, to be used again as they are (1 MB each at most; 4 MB with CELLS: measured 72 MB for squares and pool together in a race, against 112 MB before)
 
 
 func _make_vp() -> SubViewport:
@@ -524,6 +536,8 @@ const ONE_PICTURE := 1600.0  # a piece up to this size is one picture: every can
 
 
 func _bake(jobs: Array, end_len: float, box: Rect2, rects: Array) -> bool:
+	if CELLS:
+		return _bake_cells(jobs, end_len, box, rects)
 	box = box.grow(40.0)  # discs, labels and line widths reach a little past their points
 	var origin := box.position.floor()
 	if maxf(box.size.x, box.size.y) <= ONE_PICTURE:
@@ -582,15 +596,15 @@ func _bake(jobs: Array, end_len: float, box: Rect2, rects: Array) -> bool:
 
 
 var _premult: CanvasItemMaterial
-var _waiting: Array = []  # pictures still to render: [holder, vps, rect, jobs]
+var _waiting: Array = []  # pictures still to render: [holder, vps, rect, jobs] (CELLS: the squares, as in `cells`)
 const BAKE_NEAR := 1800.0  # a picture is rendered once the car is this close (its memory is only used then)
 const BAKE_URGENT := 1100.0  # closer than this, a few a frame so it is ready before it shows
 const BAKE_DROP := 2100.0  # a picture further than this gives its memory back (and waits again, if ever near)
-var _paint_queue: Array = []  # [vp, tok, jobs]: batches still to paint into a picture, one a frame
+var _paint_queue: Array = []  # [vp, tok, [[jobs, clip], ...]]: batches still to paint into a picture, one a frame
 var _tok := 0
 const PAINT_JOBS := 15
 const PAINT_POINTS := 600
-var _alive: Array = []  # rendered pictures: [holder, vps, rect, jobs, sprite, vp]
+var _alive: Array = []  # rendered pictures: [holder, vps, rect, jobs, sprite, vp] (CELLS: the squares)
 var _drop_n := 0
 
 
@@ -608,11 +622,23 @@ func _paint_next() -> void:
 				vp.remove_child(ch)  # (the batch before: already painted; out now, or it is painted again)
 				ch.queue_free()
 		vp.set_meta("painted", Engine.get_process_frames())
-		var jobs: Array = b[2]
-		var dn := DrawNode.new()
-		dn.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED  # (the sea's tile)
-		dn.draw_fn = func(c: Node2D): _paint(c, jobs)
-		vp.add_child(dn)
+		for part: Array in b[2]:  # ([jobs, where it is cut to] each)
+			var jobs: Array = part[0]
+			var clip: Rect2 = part[1]
+			var dn := DrawNode.new()
+			dn.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED  # (the sea's tile)
+			dn.draw_fn = func(c: Node2D): _paint(c, jobs)
+			if clip.has_area():  # (cut to where the piece's own picture reached: street.gd CELLS)
+				var box := Control.new()
+				box.clip_contents = true
+				box.position = clip.position
+				box.size = clip.size
+				box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				dn.position = -clip.position
+				box.add_child(dn)
+				vp.add_child(box)
+			else:
+				vp.add_child(dn)
 		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 		dbg["paints"] += 1
 		if not at_start or one_a_frame:
@@ -624,6 +650,9 @@ func _paint_next() -> void:
 func _drop_far(car: Vector2) -> void:
 	_drop_n += 1
 	if _drop_n % 2 != 0:
+		return
+	if CELLS:
+		_drop_far_cell(car)
 		return
 	var k := 0
 	while k < _alive.size():
@@ -662,11 +691,15 @@ func _bake_due() -> void:
 		var bd := INF
 		var k := 0
 		while k < _waiting.size():
-			var w: Array = _waiting[k]
-			if not is_instance_valid(w[0]) or (w[0] as Node).is_queued_for_deletion():
-				_waiting.remove_at(k)  # (its piece was dropped)
-				continue
-			var r: Rect2 = w[2]
+			var r: Rect2
+			if CELLS:
+				r = (_waiting[k] as Dictionary)["rect"]  # (whether its pieces are still there: asked when it is baked)
+			else:
+				var w: Array = _waiting[k]
+				if not is_instance_valid(w[0]) or (w[0] as Node).is_queued_for_deletion():
+					_waiting.remove_at(k)  # (its piece was dropped)
+					continue
+				r = w[2]
 			var dd := Vector2(maxf(0.0, maxf(r.position.x - car.x, car.x - r.end.x)), maxf(0.0, maxf(r.position.y - car.y, car.y - r.end.y))).length()
 			if dd < bd:
 				bd = dd
@@ -674,9 +707,15 @@ func _bake_due() -> void:
 			k += 1
 		if best < 0 or (bd > (1350.0 if g.roams else BAKE_NEAR) and not at_start):
 			return
-		var w: Array = _waiting[best]
-		_waiting.remove_at(best)
-		_bake_tile(w[0], w[1], w[2], w[3])
+		if CELLS:
+			var c: Dictionary = _waiting[best]
+			_waiting.remove_at(best)
+			if not _bake_cell(c):
+				continue  # (its pieces are all gone: the next)
+		else:
+			var w: Array = _waiting[best]
+			_waiting.remove_at(best)
+			_bake_tile(w[0], w[1], w[2], w[3])
 		done += 1
 		if not at_start and (done >= (1 if planned and bd > 700.0 else 3) or bd > BAKE_URGENT):
 			return
@@ -696,22 +735,7 @@ func _bake_tile(holder: Node2D, vps: Array, tr: Rect2, sub: Array) -> void:
 	vp.set_meta("tok", _tok)
 	# painted PAINT_JOBS jobs a frame (the painting runs on the main thread as the frame is drawn: a dense
 	# piece at once took 50-140 ms on the phone)
-	if g.clock < 0.1 or not spread:  # (at a run's start: all at once)
-		_paint_queue.append([vp, _tok, sub])
-	else:  # batches of about PAINT_POINTS points (a field's rows are many points in one job)
-		var k0 := 0
-		var pts := 0
-		for k in sub.size():
-			for v in sub[k]:
-				if v is PackedVector2Array:
-					pts += (v as PackedVector2Array).size()
-			pts += 4
-			if pts >= PAINT_POINTS or k - k0 >= PAINT_JOBS - 1:
-				_paint_queue.append([vp, _tok, sub.slice(k0, k + 1)])
-				k0 = k + 1
-				pts = 0
-		if k0 < sub.size():
-			_paint_queue.append([vp, _tok, sub.slice(k0)])
+	_queue_paint(vp, sub)
 	var spr := MeshInstance2D.new()  # (a grid of small squares, not a sprite's four corners: hills bend it)
 	spr.mesh = _grid_mesh()
 	spr.position = tr.position
@@ -724,6 +748,198 @@ func _bake_tile(holder: Node2D, vps: Array, tr: Rect2, sub: Array) -> void:
 	vps.append(vp)
 	_alive.append([holder, vps, tr, sub, spr, vp])
 	dbg["tiles"] += 1
+
+
+func _queue_paint(vp: SubViewport, sub: Array, clip := Rect2()) -> void:
+	var tok := int(vp.get_meta("tok", -1))
+	if g.clock < 0.1 or not spread:  # (at a run's start: all at once)
+		_paint_queue.append([vp, tok, [[sub, clip]]])
+	else:  # batches of about PAINT_POINTS points (a field's rows are many points in one job)
+		var k0 := 0
+		var pts := 0
+		for k in sub.size():
+			for v in sub[k]:
+				if v is PackedVector2Array:
+					pts += (v as PackedVector2Array).size()
+			pts += 4
+			if pts >= PAINT_POINTS or k - k0 >= PAINT_JOBS - 1:
+				_paint_queue.append([vp, tok, [[sub.slice(k0, k + 1), clip]]])
+				k0 = k + 1
+				pts = 0
+		if k0 < sub.size():
+			_paint_queue.append([vp, tok, [[sub.slice(k0), clip]]])
+
+
+# ---------------------------------------------------------------- the pictures as squares of one grid
+
+## Speed switch (docs/perf-60fps-plan.md): the pictures are squares of one grid over the whole place, CELL px each,
+## and every piece paints into the squares it reaches (in the order the pieces were made, as their own pictures were
+## laid over each other). Pieces overlap a lot, so the screen holds about a third as many pictures: each is a draw
+## of its own (a race drew 50 to 75 of them a frame, ~1.2 ms on a slowed phone). False: a picture per piece.
+const CELLS := true
+const CELL := 1024  # px, a square's side
+var cells := {}  # Vector3i (x, y, layer) -> {rect, jobs: [[holder, sub, clip]], vp, spr, alive, queued, key, under}
+var cells_node: Node2D  # the squares' layer pieces paint into now
+var cells_gen := 0  # (a new layer of squares over anything else laid in the street's layer since: a river, a wonder)
+
+
+func _bake_cells(jobs: Array, end_len: float, box: Rect2, rects: Array) -> bool:
+	box = box.grow(40.0)  # discs, labels and line widths reach a little past their points
+	var c0 := Vector2i(floori(box.position.x / CELL), floori(box.position.y / CELL))
+	var c1 := Vector2i(floori(box.end.x / CELL), floori(box.end.y / CELL))
+	if (c1.x - c0.x + 1) * (c1.y - c0.y + 1) > TILES_MAX:
+		return false
+	var subs := {}  # cell -> its jobs, in order
+	var reach := {}  # cell -> where the piece's own picture reached in it (it is cut to that, as it was)
+	var order: Array = []
+	var always: Array = []  # jobs with no points
+	for k in jobs.size():
+		if rects[k] == null:
+			always.append(jobs[k])
+			continue
+		var jr: Rect2 = (rects[k] as Rect2).grow(40.0)
+		var x0 := clampi(floori(jr.position.x / CELL), c0.x, c1.x)
+		var x1 := clampi(floori(jr.end.x / CELL), c0.x, c1.x)
+		var y0 := clampi(floori(jr.position.y / CELL), c0.y, c1.y)
+		var y1 := clampi(floori(jr.end.y / CELL), c0.y, c1.y)
+		for ty in range(y0, y1 + 1):
+			for tx in range(x0, x1 + 1):
+				var key := Vector2i(tx, ty)
+				if not subs.has(key):
+					subs[key] = []
+					reach[key] = jr
+					order.append(key)
+				(subs[key] as Array).append(jobs[k])
+				reach[key] = (reach[key] as Rect2).merge(jr)
+	var holder := Node2D.new()  # (nothing of its own to draw: it stands for the piece, till it is pruned)
+	add_child(holder)  # (not in the layer: the squares' layer must stay its last)
+	pieces.append({"node": holder, "end_len": end_len})
+	if cells_node == null or cells_node.get_index() != layer.get_child_count() - 1:
+		# something was laid in the layer since (a river, a wonder, a piece drawn as it is): the pieces from now on
+		# paint into squares of their own over it, as their own pictures were laid over it
+		cells_node = Node2D.new()
+		layer.add_child(cells_node)
+		cells_gen += 1
+	for k2: Vector2i in order:
+		var key := Vector3i(k2.x, k2.y, cells_gen)
+		var sub: Array = subs[k2]
+		sub.append_array(always)
+		var clip: Rect2 = (reach[k2] as Rect2).intersection(box).intersection(Rect2(Vector2(k2) * CELL, Vector2(CELL, CELL)))
+		clip = Rect2(clip.position.floor(), clip.end.ceil() - clip.position.floor())
+		if not cells.has(key):
+			cells[key] = {"rect": Rect2(Vector2(k2) * CELL, Vector2(CELL, CELL)), "jobs": [], "vp": null, "spr": null, "alive": false, "queued": false, "key": key, "under": cells_node}
+		var c: Dictionary = cells[key]
+		(c["jobs"] as Array).append([holder, sub, clip])
+		if c["alive"]:
+			_queue_paint(c["vp"], sub, clip)  # (over what is painted there already: a later piece lies on top)
+		elif not c["queued"]:
+			c["queued"] = true
+			_waiting.append(c)
+	return true
+
+
+## Whether any piece that paints into it is still there (its jobs of pieces gone are dropped).
+func _cell_live(c: Dictionary) -> bool:
+	var jobs: Array = c["jobs"]
+	var k := 0
+	while k < jobs.size():
+		var h: Variant = jobs[k][0]  # (not typed: a freed one can't be put in a Node variable)
+		if not is_instance_valid(h) or (h as Node).is_queued_for_deletion():
+			jobs.remove_at(k)
+		else:
+			k += 1
+	if jobs.is_empty():
+		c["queued"] = false
+		cells.erase(c["key"])
+		return false
+	return true
+
+
+func _bake_cell(c: Dictionary) -> bool:
+	c["queued"] = false
+	if not _cell_live(c):
+		return false
+	if _premult == null:
+		_premult = CanvasItemMaterial.new()
+		_premult.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA  # the picture holds colour already mixed with its alpha
+	var tr: Rect2 = c["rect"]
+	var vp := _take_vp(Vector2i(CELL, CELL))
+	vp.size = Vector2i(CELL, CELL)
+	vp.canvas_transform = Transform2D(0.0, Vector2.ONE, 0.0, -tr.position)
+	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ONCE  # cleared for the first batch; later ones add on top
+	_tok += 1
+	vp.set_meta("tok", _tok)
+	_queue_cell(vp, c["jobs"])
+	var spr := MeshInstance2D.new()  # (a grid of small squares, not a sprite's four corners: hills bend it)
+	spr.mesh = _grid_mesh()
+	spr.position = tr.position
+	spr.scale = tr.size
+	spr.texture = vp.get_texture()
+	spr.material = g.depth.premul_mat if g.get("depth") != null else _premult
+	(c["under"] as Node).add_child(spr)
+	RenderingServer.canvas_item_set_custom_rect(spr.get_canvas_item(), true, Rect2(-0.4, -0.4, 1.8, 1.8))
+	c["vp"] = vp
+	c["spr"] = spr
+	c["alive"] = true
+	_alive.append(c)
+	dbg["tiles"] += 1
+	return true
+
+
+func _drop_far_cell(car: Vector2) -> void:
+	var k := 0
+	while k < _alive.size():
+		var c: Dictionary = _alive[k]
+		var r: Rect2 = c["rect"]
+		var dd := Vector2(maxf(0.0, maxf(r.position.x - car.x, car.x - r.end.x)), maxf(0.0, maxf(r.position.y - car.y, car.y - r.end.y))).length()
+		if dd > (1550.0 if g.roams else BAKE_DROP):
+			var live := _cell_live(c)
+			(c["spr"] as Node).queue_free()
+			_give_vp(c["vp"])
+			c["vp"] = null
+			c["spr"] = null
+			c["alive"] = false
+			_alive.remove_at(k)
+			if live:
+				c["queued"] = true
+				_waiting.append(c)
+			return
+		k += 1
+
+
+## All the pieces of a square into its picture: several pieces a batch (one pass of the picture each), each cut to
+## where its own picture reached.
+func _queue_cell(vp: SubViewport, jobs: Array) -> void:
+	var tok := int(vp.get_meta("tok", -1))
+	var at_start: bool = g.clock < 0.1 or not spread
+	var batch: Array = []
+	var pts := 0
+	for j: Array in jobs:
+		if not is_instance_valid(j[0]):
+			continue
+		var sub: Array = j[1]
+		if not at_start:
+			var n := 0
+			for job in sub:
+				for v in job:
+					if v is PackedVector2Array:
+						n += (v as PackedVector2Array).size()
+				n += 4
+			if n >= PAINT_POINTS:  # (a big one is split up as before)
+				if not batch.is_empty():
+					_paint_queue.append([vp, tok, batch])
+					batch = []
+					pts = 0
+				_queue_paint(vp, sub, j[2])
+				continue
+			if pts + n > PAINT_POINTS and not batch.is_empty():
+				_paint_queue.append([vp, tok, batch])
+				batch = []
+				pts = 0
+			pts += n
+		batch.append([sub, j[2]])
+	if not batch.is_empty():
+		_paint_queue.append([vp, tok, batch])
 
 
 static var _grid_m: ArrayMesh
@@ -765,6 +981,8 @@ func prune(behind: float) -> void:
 		else:
 			keep.append(pc)
 	pieces = keep
+	if CELLS:  # (squares left behind whose pieces are all gone now: out of the waiting list and the grid)
+		_waiting = _waiting.filter(func(c: Dictionary) -> bool: return _cell_live(c))
 	g.roadside.prune(behind)
 	solid = solid.filter(func(so): return float(so["len"]) >= behind - 600.0)
 	skips = skips.filter(func(sk): return float(sk[1]) >= behind - 600.0)

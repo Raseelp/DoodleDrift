@@ -18,6 +18,7 @@ var rec_pts := PackedFloat32Array()  # the lap's points at each rec
 var ghost_pts := PackedFloat32Array()  # and the best lap's
 var far_frac := 0.0  # how far round the lap the car has got
 var far_t := 0.0  # when it last got further
+var card_cfg: ConfigFile  # the save, read once for the start card
 var peeked := false  # your best and medal here have been read for the start card
 var lap_limit := 0.0  # s the lap must be done in (drift_points.gd LIMIT); 0: none
 var late_at := -9.0  # when the time ran out (the lap starts again a moment later)
@@ -78,6 +79,19 @@ func _ready() -> void:
 ## Draws a little more of the place; true while there is more to do. Never while driving.
 func _laying() -> bool:
 	return false
+
+
+var _lay_f := -1
+var _lay_v := false
+
+
+## _laying, done once a frame however often it is asked (a race asked twice: the city was built twice a frame, the
+## loading page at 7 FPS; docs/perf-60fps-plan.md fix 15).
+func _laying_now() -> bool:
+	if _lay_f != Engine.get_process_frames():
+		_lay_f = Engine.get_process_frames()
+		_lay_v = _laying()
+	return _lay_v
 
 
 ## How far it has got, 0 to 1.
@@ -163,6 +177,7 @@ func _draw_load(n: Node2D) -> void:
 
 func _go() -> void:
 	first = false
+	card_cfg = null  # (read again the next time a card shows)
 	state = "play"
 	_play("start", -6.0, 1.0, false)
 	pause_btn.visible = true
@@ -184,7 +199,7 @@ func _process(delta: float) -> void:
 				best_t = float(cf0.get_value("map_" + save_as, _best_key("run"), 0.0))
 				my_medal = int(cf0.get_value("map_" + save_as, "medal_run_" + car_id, 0))
 				lap_limit = DriftPoints.limit(float(_targets("run")[0]), _map_key()) if POINTS and get("race") == null else 0.0
-			if _laying():  # (still drawing it, under the cover)
+			if _laying_now():  # (still drawing it, under the cover)
 				load_line.queue_redraw()
 			else:
 				ready_t += delta
@@ -201,6 +216,19 @@ func _process(delta: float) -> void:
 		want = 1.0 - smoothstep(0.0, FADE, ready_t)
 	fade_rect.color.a = want
 	load_line.modulate.a = want if first else 0.0
+	_under_cover()
+
+
+## Speed switch (docs/perf-60fps-plan.md fix 16): while the loading page covers all of it and it is still being built,
+## the world isn't drawn (as the menu does, ui/front.gd). False: drawn under the cover too.
+const HIDE_UNDER_COVER := true
+
+
+func _under_cover() -> void:
+	if HIDE_UNDER_COVER and fade_rect != null:
+		var hide := fade_rect.color.a >= 0.999 and fade_rect.visible and (state != "ready" or _laying_now())  # (at the start: shown again under the cover once built, so its first drawing, a heavy frame, isn't seen)
+		if world.visible == hide:
+			world.visible = not hide
 
 
 func _move(delta: float) -> void:
@@ -612,7 +640,9 @@ func _lap_hud(n: Node2D) -> void:
 ## still to open, the gold strip that says what gold opens and for which car. The hold-to-start button under it.
 func _start_card(n: Node2D) -> void:
 	var vb := view.y - Lino.safe_bottom(self)
-	var cfg := _load()
+	if card_cfg == null:  # (read once while the card is up: it was read from storage every frame)
+		card_cfg = _load()
+	var cfg := card_cfg
 	var map := _map_key()
 	var prize := String(Ladder.PRIZE.get(map, ""))
 	var duel_shut := prize != "" and not Ladder.is_open(cfg, map + "_duel")

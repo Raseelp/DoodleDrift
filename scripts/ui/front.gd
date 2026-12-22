@@ -1,5 +1,6 @@
 class_name Front
 extends Control
+const Graphics = preload("res://scripts/graphics.gd")
 const DriftPoints = preload("res://scripts/drift_points.gd")
 ## The pages in front of the game (the redesign's home, maps, settings, credits, test switches, quit), drawn flat on the
 ## screen over the pit. The pit is still the garage: "garage" lets it show through (page "pit"), and its hold still starts a
@@ -2433,15 +2434,16 @@ func _settings(v: Vector2) -> void:
 					draw_rect(br, Lino.INK if i <= at and at > 0 else Lino.PALE)
 				hits.append([r, func(): _tap(); _put("depth", ids[(at + 1) % ids.size()])])
 			"graphics":
-				var cur := String(cfg.get_value("dev", "graphics", "high"))
-				var lo := Rect2(v.x - 32 - 184, y + 18, 90, 52)
-				var hi := Rect2(v.x - 32 - 92, y + 18, 92, 52)
-				Lino.block(self, lo, Lino.INK if cur == "low" else Lino.PAPER, 191, {"line": Lino.INK, "n": 0})
-				Lino.block(self, hi, Lino.INK if cur == "high" else Lino.PAPER, 192, {"line": Lino.INK, "n": 0})
-				Lino.text(self, "low", lo.get_center() + Vector2(0, 12), 32, Lino.PAPER if cur == "low" else Lino.INK, 0)
-				Lino.text(self, "high", hi.get_center() + Vector2(0, 12), 32, Lino.PAPER if cur == "high" else Lino.INK, 0)
-				hits.append([lo, func(): _tap(); _put("graphics", "low")])
-				hits.append([hi, func(): _tap(); _put("graphics", "high")])
+				var cur := Graphics.pick(cfg)  # (how sharp it is drawn: graphics.gd)
+				var x := v.x - 32.0
+				for k in range(Graphics.CHOICES.size() - 1, -1, -1):
+					var id: String = Graphics.CHOICES[k]
+					var bw := maxf(92.0, Lino.width(Graphics.LABELS[id], 32) + 28.0)
+					var br := Rect2(x - bw, y + 18, bw, 52)
+					x -= bw
+					Lino.block(self, br, Lino.INK if cur == id else Lino.PAPER, 191 + k, {"line": Lino.INK, "n": 0})
+					Lino.text(self, Graphics.LABELS[id], br.get_center() + Vector2(0, 12), 32, Lino.PAPER if cur == id else Lino.INK, 0)
+					hits.append([br, func(): _tap(); _put("graphics", id)])
 			"credits", "tests":
 				_arrow(Vector2(v.x - 48, y + 42), Lino.INK)
 				hits.append([r, func(): _tap(); open(key)])
@@ -2500,7 +2502,7 @@ func _tests(v: Vector2) -> void:
 	_bar("test switches", func(): back(), true, false)
 	var y := _top() + 130.0
 	var rh := 84.0
-	var rows := ["open everything", "forget my wins", "car", "watch a rival", "jump to", "fps meter"]
+	var rows := ["open everything", "forget my wins", "car", "watch a rival", "jump to", "fps meter", "auto drive"]
 	for i in rows.size():
 		var r := Rect2(24, y, v.x - 48, rh)
 		var red := i == 1
@@ -2541,6 +2543,12 @@ func _tests(v: Vector2) -> void:
 				draw_rect(sw, Lino.PAPER, false, 4.0)
 				draw_rect(Rect2(sw.position + Vector2(56 if on else 8, 8), Vector2(32, 36)), Lino.GOLD if on else Lino.PAPER)
 				hits.append([r, func(): _tap(); _put("fps", not on)])
+			6:  # (a test tool: the car follows the race line by itself, perf_drive.gd)
+				var on := bool(cfg.get_value("dev", "autodrive", false))
+				var sw := Rect2(v.x - 32 - 96, y + 16, 96, 52)
+				draw_rect(sw, Lino.PAPER, false, 4.0)
+				draw_rect(Rect2(sw.position + Vector2(56 if on else 8, 8), Vector2(32, 36)), Lino.GOLD if on else Lino.PAPER)
+				hits.append([r, func(): _tap(); _put("autodrive", not on)])
 		y += rh
 	Lino.cap(self, "not in the shop version", Vector2(28, _bottom() - 30), 24, Lino.PALE)
 

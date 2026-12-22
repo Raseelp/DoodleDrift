@@ -30,6 +30,17 @@ var fades := true  # one that hides the car fades (the city opens a hole in it i
 var mat: ShaderMaterial  # ink and brush (ink.gd)
 var all: Array = []  # {node, foot, at, r, h, end_len, a}, the furthest up the screen first
 
+## Speed switch (docs/perf-60fps-plan.md): in the city, once it is all built, the buildings of each patch of the map
+## are joined into one mesh (one draw call a patch instead of one a building: 280 of the 600 draw calls a frame
+## were buildings). Inside a patch they keep their order, the furthest up the screen first; patches are drawn a
+## row at a time from the top. False: every building stays its own mesh.
+const MERGE := true
+const CELL := Vector2(2400.0, 400.0)  # a patch: across the screen (wider than it: fewer seams where order could slip), and up it
+var cells: Array = []  # {node, box}: the joined patches
+var to_merge: Array = []  # the patches still to join, one a frame: each a list of buildings
+var merge_state := 0  # 0 not yet, 1 joining, 2 done
+var singles: Array = []  # once joined: the buildings left on their own (only these are looked at)
+
 
 func setup(game: Node) -> void:
 	g = game
@@ -81,7 +92,10 @@ func _new(foot: PackedVector2Array, h: float, end_len: float, solid := true) -> 
 		n += 1
 	all.insert(n, tw)
 	layer.add_child(node)
-	layer.move_child(node, n)
+	if merge_state == 0:  # (once joining starts, the layer's children are no longer one a building)
+		layer.move_child(node, n)
+	if merge_state == 2:
+		singles.append(tw)  # (made after the joining: looked at on its own)
 	node.visible = false
 	return tw
 
@@ -601,6 +615,15 @@ func crane(f: Dictionary, i: int, end_len: float, r: RandomNumberGenerator, late
 func update(delta: float) -> void:
 	if all.is_empty():
 		return
+	if MERGE and g.roams and not fades and merge_state < 2:
+		var t0 := Time.get_ticks_usec()
+		_merge_step()
+		while merge_state == 1 and Time.get_ticks_usec() - t0 < 2500:  # (a few patches a frame, about 2.5 ms)
+			_merge_step()
+	if not cells.is_empty() and (not g.roams or tick % 4 == 0):
+		var seen: Rect2 = g._view_rect().grow(350.0)
+		for cl: Dictionary in cells:
+			(cl["node"] as Node2D).visible = seen.intersects(cl["box"])
 	var depth: Node = g.depth
 	var eye: Vector2 = depth.focus_now + Vector2(0.0, depth.eye_d * depth.pitch.x).rotated(g.cam_rot)
 	var keep: Array = []
@@ -617,15 +640,18 @@ func update(delta: float) -> void:
 			return  # (what comes into sight is well outside it yet)
 		if tick % 12 == 1:
 			var was := near
-			near = all.filter(func(tw: Dictionary) -> bool: return (tw["at"] as Vector2).distance_to(g.pos) < 1500.0 + float(tw["r"]))
+			near = (singles if merge_state == 2 else all).filter(func(tw: Dictionary) -> bool: return (tw["at"] as Vector2).distance_to(g.pos) < 1500.0 + float(tw["r"]))  # (once joined, only those left on their own)
 			var still := {}
 			for tw: Dictionary in near:
 				still[tw["node"]] = true
 			for tw: Dictionary in was:  # (only what has been left behind: hiding and showing them all again cost 3 ms)
-				if not still.has(tw["node"]):
+				if not tw.has("merged") and not still.has(tw["node"]):
 					tw["node"].visible = false
 		look = near
 	for tw in look:
+		if tw.has("merged"):  # (drawn by its patch)
+			keep.append(tw)
+			continue
 		var node: Node2D = tw["node"]
 		if float(tw["end_len"]) < behind:
 			node.queue_free()
@@ -647,3 +673,96 @@ func update(delta: float) -> void:
 		node.modulate.a = tw["a"]
 	if not g.roams:
 		all = keep
+
+
+# ---------------------------------------------------------------- joining the city's buildings (MERGE)
+
+## A building that can be joined: built, one plain mesh in the ink material, nothing else on it (no spinning signs).
+func _joinable(tw: Dictionary) -> bool:
+	if not tw.has("ready") or tw.has("merged") or not is_instance_valid(tw["node"]):
+		return false
+	var node: Node2D = tw["node"]
+	if node.get_child_count() != 1 or node.modulate.a < 1.0:
+		return false
+	var mi := node.get_child(0) as MeshInstance2D
+	return mi != null and mi.material == mat and mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh).get_surface_count() == 1 \
+		and mi.get_child_count() == 0 and mi.transform == Transform2D.IDENTITY and node.transform == Transform2D.IDENTITY
+
+
+func _merge_step() -> void:
+	if merge_state == 0:
+		var c: Variant = g.get("city")
+		if c == null or not (c.todo as Array).is_empty() or not (g.street.queue as Array).is_empty():
+			return  # (only once the whole city is built)
+		var down := _down()
+		var across := down.orthogonal()
+		var by := {}
+		for tw: Dictionary in all:  # (in order: the furthest up the screen first)
+			if not _joinable(tw):
+				continue
+			var at: Vector2 = tw["at"]
+			var key := Vector2i(floori(at.dot(down) / CELL.y), floori(at.dot(across) / CELL.x))
+			if not by.has(key):
+				by[key] = []
+			(by[key] as Array).append(tw)
+		var keys := by.keys()
+		keys.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.x < b.x or (a.x == b.x and a.y < b.y))
+		for k: Vector2i in keys:
+			to_merge.append(by[k])  # (one alone too: drawn with the patches, in their order, not under them all)
+		merge_state = 1
+		return
+	if to_merge.is_empty():
+		_order_cells()
+		singles = all.filter(func(tw: Dictionary) -> bool: return not tw.has("merged"))
+		merge_state = 2
+		return
+	var list: Array = to_merge.pop_front()
+	var v := PackedVector2Array()
+	var col := PackedColorArray()
+	var uv := PackedVector2Array()
+	var cu := PackedFloat32Array()
+	var box := Rect2()
+	var joined: Array = []
+	for tw: Dictionary in list:
+		var node: Node2D = tw["node"]
+		var arr := ((node.get_child(0) as MeshInstance2D).mesh as ArrayMesh).surface_get_arrays(0)
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		if not idx.is_empty():
+			continue  # (never made with indices; one that is stays on its own)
+		tw["merged_at"] = v.size()  # (where its points start in the patch: roadside.gd moves them when it is hit)
+		joined.append(tw)
+		v.append_array(arr[Mesh.ARRAY_VERTEX])
+		col.append_array(arr[Mesh.ARRAY_COLOR])
+		uv.append_array(arr[Mesh.ARRAY_TEX_UV])
+		cu.append_array(arr[Mesh.ARRAY_CUSTOM0])
+		var r := Rect2(tw["at"], Vector2.ZERO).grow(float(tw["r"]) + float(tw["h"]) * 1.5)
+		box = r if box == Rect2() else box.merge(r)
+		tw["merged"] = true
+		node.queue_free()
+		tw["node"] = null
+	if v.size() < 3:
+		return
+	var arrs := []
+	arrs.resize(Mesh.ARRAY_MAX)
+	arrs[Mesh.ARRAY_VERTEX] = v
+	arrs[Mesh.ARRAY_COLOR] = col
+	arrs[Mesh.ARRAY_TEX_UV] = uv
+	arrs[Mesh.ARRAY_CUSTOM0] = cu
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrs, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	var mi := MeshInstance2D.new()
+	mi.mesh = m
+	mi.material = mat
+	layer.add_child(mi)
+	for tw: Dictionary in joined:
+		tw["merged_in"] = mi
+	RenderingServer.canvas_item_set_custom_rect(mi.get_canvas_item(), true, Rect2(-1e7, -1e7, 2e7, 2e7))
+	mi.visible = g._view_rect().grow(350.0).intersects(box)
+	cells.append({"node": mi, "box": box})
+
+
+## The patches after whatever was left on its own (in the city, nearly nothing), in the order they were made: a row
+## at a time from the top of the screen.
+func _order_cells() -> void:
+	for cl: Dictionary in cells:
+		layer.move_child(cl["node"], layer.get_child_count() - 1)

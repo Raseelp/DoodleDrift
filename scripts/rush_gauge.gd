@@ -211,7 +211,7 @@ func _low() -> float:
 	var win := DisplayServer.window_get_size()
 	if win.y <= 0:
 		return 0.0
-	return clampf(float(win.y - DisplayServer.get_display_safe_area().end.y) * g.view.y / float(win.y), 0.0, 90.0)
+	return clampf(float(win.y - Lino.safe_area().end.y) * g.view.y / float(win.y), 0.0, 90.0)
 
 
 ## Your place in a duel or a race; at its start who it is against and what is to be won, in a red card.

@@ -1,4 +1,6 @@
 extends Node2D
+const FxLight = preload("res://scripts/fx_light.gd")
+const SafetyNet = preload("res://scripts/safety_net.gd")
 ## Another car on a lap map, driven by itself (driver.gd): its picture, what its tyres leave, its own trail and its engine, heard
 ## from where it is. Its body hangs in the map's world just under the player's car, what it leaves on the road under all the cars
 ## (low), what hangs in the air over them all (high); the map moves it on (step), so it stops when the
@@ -15,7 +17,6 @@ const TRAILS := {"wind": preload("res://scripts/wind_fx.gd"), "smoke": preload("
 const AIR := ["smoke", "forge", "dust"]  # the trails that hang in the air (the others lie on the road; leaves are soon down)
 const GROUP := 8  # finished marks drawn by one node
 const HEARD := 1100.0  # px: how far off its engine can be heard
-const EVEN := 0.025  # s: at a frame longer than this its effects are worked out every frame, not every other one
 const SEEN := 1900.0  # px: further off than this nothing of it is on the screen (a tablet on its side sees 1675)
 
 var g: Node2D  # the map (drift.gd)
@@ -29,6 +30,7 @@ var tex: Texture2D
 var size := 0.0
 var trail: Node2D
 var haze: TyreFx
+var fx_base := 1.0  # its puffs' share alone (race.gd: less in a bunch, fx_light.gd PACK)
 var body: DrawNode
 var low: Node2D
 var high: Node2D
@@ -36,6 +38,15 @@ var high: Node2D
 var ground: Node2D  # where they lie: with the player's, under both cars
 var wet: DrawNode  # the ones being drawn,
 var rips: DrawNode  # and the rips (only drawn again when they have grown)
+## Speed switch (docs/perf-60fps-plan.md): the wet marks' laid part drawn again only when it grows, their ends on the
+## tyres every frame on a node of their own. False: the whole of them every frame.
+const WET_SPLIT := false  # (tried: a second drawing a frame per rival cost more than it saved)
+## Speed switch (docs/perf-60fps-plan.md): a rival's wet marks (the ones still being laid) are drawn again every other
+## frame, the rivals in turn (their tip is a frame behind the wheel at most); every frame when the marks have just ended.
+const WET_HALF := true
+var wet_tip: DrawNode
+var wet_dirty := false
+var wet_laying := 0  # (WET_HALF: the marks being laid when they were last drawn)
 var skid: Array = [null, null, null, null]
 var tear: Array = [null, null]
 var skid_on := [false, false]
@@ -86,6 +97,10 @@ func dress(hd: Dictionary, share: float) -> void:
 	wet = DrawNode.new()
 	wet.draw_fn = _draw_wet
 	ground.add_child(wet)
+	if WET_SPLIT:
+		wet_tip = DrawNode.new()
+		wet_tip.draw_fn = _draw_wet_tip
+		ground.add_child(wet_tip)
 	rips = DrawNode.new()
 	rips.draw_fn = _draw_torn
 	ground.add_child(rips)
@@ -99,6 +114,7 @@ func dress(hd: Dictionary, share: float) -> void:
 	g.world.move_child(high, g.top.get_index() + 1)
 	haze = TyreFx.new()
 	haze.density = g.fx.density * share
+	fx_base = haze.density
 	haze.haze = g.HAZE.get(fx_name, 1.0)
 	low.add_child(haze)
 	if TRAILS.has(fx_name):
@@ -132,7 +148,7 @@ func start(p: Vector2, way: float, behind := 17) -> void:
 	rpm = g.IDLE_RPM
 	body.visible = true
 	body.queue_redraw()
-	wet.queue_redraw()
+	_wet_redraw()
 	rips.queue_redraw()
 
 
@@ -184,7 +200,7 @@ func _lift() -> void:
 		if tear[k] != null:
 			_finish(k, true)
 	skid_on = [false, false]
-	wet.queue_redraw()
+	_wet_redraw()
 
 
 ## What goes on though the car isn't moved on (smoke in the air). Worked out every other frame, and the rivals in turn, so that a
@@ -195,7 +211,7 @@ func drift_on(delta: float) -> void:
 		n.modulate.a = modulate.a
 	frames += 1
 	waited += delta
-	var each := 1 if delta > EVEN else 2
+	var each := SafetyNet.every()  # (it was every frame once frames ran slow, which doubled the work just when there was no time for it)
 	if at.pos.distance_squared_to(g.pos) > SEEN * SEEN:
 		each = 6
 	if (frames + turn) % each != 0:
@@ -307,8 +323,19 @@ func _marks(delta: float, seen: bool) -> void:
 					tear[k] = more
 		elif tear[k] != null:
 			_finish(k, true)
-	if seen:
-		wet.queue_redraw()
+	if seen and WET_SPLIT:
+		wet_tip.queue_redraw()
+		if wet_dirty:
+			wet.queue_redraw()
+			wet_dirty = false
+	elif seen:
+		var laying := 0  # (which marks are being laid: one that starts or ends is drawn at once)
+		for k in 4:
+			if skid[k] != null:
+				laying |= 1 << k
+		if not WET_HALF or (frames + turn) % 2 == 0 or laying != wet_laying:
+			wet.queue_redraw()
+			wet_laying = laying
 	# they wear off as the player's do, by how far it has driven
 	while not dry.is_empty() and driven - float(dry[0]["at"]) > g.lap_long * g.MARKS_GONE:
 		(dry.pop_front()["node"] as Node).queue_free()
@@ -336,6 +363,8 @@ func _finish(k: int, torn: bool, ends := true) -> void:
 		dry.append(m)
 		ground.add_child(node)
 		ground.move_child(wet, -1)
+		if wet_tip != null:
+			ground.move_child(wet_tip, -1)
 		ground.move_child(rips, -1)
 	var last: Dictionary = dry[-1]
 	if torn:
@@ -345,7 +374,7 @@ func _finish(k: int, torn: bool, ends := true) -> void:
 	last["n"] += 1
 	last["at"] = driven
 	(last["node"] as Node2D).queue_redraw()
-	wet.queue_redraw()
+	_wet_redraw()
 
 
 ## The line so far, but for its last two points, as triangles that won't change any more (drift.gd _line_tris).
@@ -360,6 +389,7 @@ func _settle(one: Dictionary, pts: PackedVector2Array) -> void:
 	one["v"] = PackedVector2Array()  # (let go of, so that adding to it isn't a copy)
 	_quad(v, pts[i - 1], s0, pts[i], s1)
 	one["v"] = v
+	wet_dirty = true
 
 
 static func _quad(v: PackedVector2Array, a: Vector2, s0: Vector2, b: Vector2, s1: Vector2) -> void:
@@ -371,7 +401,19 @@ static func _quad(v: PackedVector2Array, a: Vector2, s0: Vector2, b: Vector2, s1
 	v.append(a - s0)
 
 
-func _draw_wet(n: Node2D) -> void:
+func _wet_redraw() -> void:
+	wet.queue_redraw()
+	if wet_tip != null:
+		wet_tip.queue_redraw()
+	wet_dirty = false
+
+
+func _draw_wet_tip(n: Node2D) -> void:
+	if WET_SPLIT:
+		_draw_wet(n, true)
+
+
+func _draw_wet(n: Node2D, tip_only := false) -> void:
 	var v := PackedVector2Array()
 	var c := PackedColorArray()
 	for k in 4:
@@ -380,7 +422,14 @@ func _draw_wet(n: Node2D) -> void:
 		var one: Dictionary = skid[k]
 		var pts: PackedVector2Array = one["pts"]
 		var m := pts.size()
-		v.append_array(one["v"])
+		if not tip_only:
+			v.append_array(one["v"])
+		if WET_SPLIT and not tip_only:  # (its end on the tyre: _draw_wet_tip)
+			var of_laid := PackedColorArray()
+			of_laid.resize(v.size() - c.size())
+			of_laid.fill(Color(one["col"], (one["col"] as Color).a * float(one["a"]) * FxLight.marks()))
+			c.append_array(of_laid)
+			continue
 		var half := float(one["w"]) * 0.5
 		var tip: Vector2 = tips[k]
 		var on := pts[m - 1].distance_to(tip) > 0.5  # (on to the tyre itself)
@@ -397,7 +446,7 @@ func _draw_wet(n: Node2D) -> void:
 		var col: Color = one["col"]
 		var of_it := PackedColorArray()
 		of_it.resize(v.size() - c.size())
-		of_it.fill(Color(col, col.a * float(one["a"])))
+		of_it.fill(Color(col, col.a * float(one["a"]) * FxLight.marks()))  # (lighter tyre marks: fx_light.gd)
 		c.append_array(of_it)
 	g._tris(n, v, c)
 
