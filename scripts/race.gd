@@ -28,6 +28,10 @@ const FADE := 1.6  # s a car that is out takes to go
 ## (all they have would be ten to thirty); and one well out in front of you waits a little.
 const QUICKER := [2.0, 3.2, 4.5, 5.2]
 const EASY := 3.6  # the weakest one there is to be beaten: so much slower than a good lap of its own, s,
+## Lost an elimination: the next time there everyone else is this much slower for each time lost in a row, up to HELPS of them, until
+## you get through. It never changes during a race, and nothing says so. 0: no help.
+const HELP := 0.015
+const HELPS := 4
 const FIRST_OUT := 2.0  # or than one of yours, if that is slower still
 const WEAKEST := {"city": 1, "airport": 2, "mall": 3, "winter": 4}  # who that is on each map (its place in Vehicles.ORDER): further on, stronger ones
 const HELD := 0.65  # in a duel: from the best lap of yours (0) to a good one (1);
@@ -87,6 +91,7 @@ var fell := 0  # the lap you went out on (0: you didn't)
 var opens := ""  # the map it opened
 var all_four := false  # it was the last elimination of the four to get through
 var prize := false  # the rival's car is won with it, for the first time
+var held := 1.0  # the others' speed, against what it would be (HELP)
 var beaten := false  # and whether it was won before this go
 var my_time := 0.0
 var lap_from := 0.0  # when this lap of yours began
@@ -116,6 +121,8 @@ func setup(map: Node2D, lines: String, cars: Array, knock_out: bool) -> bool:
 					n.queue_free()
 			rivals.clear()
 			return false
+		if g.weather != null and g.weather.grips:
+			one.rival.at.soak(_lap_for(id, true), CARRY)
 		one.title = one.rival.title
 		one.light = 1.0 / float(one.rival.spec["mass"])
 		one.rival.turn = rivals.size()
@@ -155,19 +162,22 @@ static func field(order: Array, mine: String, map: String) -> Array:
 ## How long each one is to take for a lap, s. In an elimination a car above yours holds back, so that it is only a little quicker
 ## than you, and the weakest is one to beat. In a duel it gives all it has; one in a much
 ## stronger car than yours drives nearly the best lap of yours, and one in a little stronger one holds back a little.
-func _lap_for(id: String) -> float:
+func _lap_for(id: String, wet := false) -> float:
 	var order: Array = g.Vehicles.ORDER
-	var its: Array = Rival.Driver.laps(id, g._lines())
+	var its: Array = Rival.Driver.laps(id, g._lines(), wet)
 	var more: float = HARDER.get(g._lines(), 0.0)
-	var my: Array = Rival.Driver.laps(you.id, g._lines()).map(func(s: float) -> float: return s + more)
+	var my: Array = Rival.Driver.laps(you.id, g._lines(), wet).map(func(s: float) -> float: return s + more)
 	if not knocks:
 		return lerpf(its[1], lerpf(my[1], my[0], HELD), clampf((float(my[1]) - float(its[1])) / APART, 0.0, 1.0)) * DUEL_PACE
-	var first: float = Rival.Driver.laps(order[0], g._lines())[0] + more
+	var first: float = Rival.Driver.laps(order[0], g._lines(), wet)[0] + more
 	var yours := first + (float(my[0]) - first) * 0.85  # (measured: you get less out of a strong car than they do)
 	var them := field(order, you.id, g._lines())
 	if id == them[0]:
 		return maxf(float(its[0]) + EASY, yours + FIRST_OUT) * PACE
-	var above := them.slice(1).filter(func(c: String) -> bool: return order.find(c) > order.find(you.id))
+	# (above yours: quicker round this map, not further on in the list; the slowest of them first)
+	var quick := func(c: String) -> float: return Rival.Driver.laps(c, g._lines())[1]
+	var above := them.slice(1).filter(func(c: String) -> bool: return quick.call(c) < quick.call(you.id))
+	above.sort_custom(func(a: String, b: String) -> bool: return quick.call(a) > quick.call(b))
 	return (maxf(its[1], yours - QUICKER[above.find(id)]) if above.has(id) else float(its[1])) * PACE
 
 
@@ -209,7 +219,9 @@ func reset() -> void:
 	page_it = false
 	back_t = -1.0
 	fell = 0
-	beaten = g.Vehicles.won(g._load(), rivals[0].id)
+	var cfg: ConfigFile = g._load()
+	beaten = g.Vehicles.won(cfg, rivals[0].id)
+	held = 1.0 - HELP * mini(HELPS, int(cfg.get_value("elimination_lost", g._lines(), 0))) if knocks else 1.0
 	g.knocks.clear()
 
 
@@ -320,9 +332,10 @@ func _drive(one: Racer, seen: Dictionary, delta: float) -> void:
 			if other != one and (other != you or one.loose):
 				others.append(seen[other])
 		r.at.mind(others)
-		r.at.ease = 1.0
+		r.at.ease = held
 		if knocks and phase == "race" and one.far > you.far:
-			r.at.ease = 1.0 - WAITS * smoothstep(1.5, 4.0, _between(one, you))
+			r.at.ease = held * (1.0 - WAITS * smoothstep(1.5, 4.0, _between(one, you)))
+	r.at.wet = g.night.wet if g.weather != null and g.weather.grips else 0.0
 	r.step(delta)
 	one.far = r.at.come()
 	if one.out:
@@ -432,10 +445,11 @@ func _finish(first: bool) -> void:
 	through = knocks and fell == 0 and place <= THROUGH
 	var cfg: ConfigFile = g._load()  # (all of it in one write: the car is still going)
 	var placed := through and _keep_place(cfg)
+	var told := knocks and HELP > 0.0 and _count_lost(cfg)
 	prize = won and not knocks and _take_car(cfg)
 	page_it = through or won
 	g._bank_chain()
-	if g._keep(cfg, _bonus()) or placed or prize:
+	if g._keep(cfg, _bonus()) or placed or prize or told:
 		cfg.save(g.SAVE)
 	my_time = t
 	for one in rivals:
@@ -634,6 +648,14 @@ func _take_car(cfg: ConfigFile) -> bool:
 	Ladder.news(cfg, before)
 	cfg.set_value("news", "cars", Ladder.due(cfg, "cars") + [id])  # (it comes to the pit the next time you are there: garage.gd)
 	return true
+
+
+## How often this map's elimination has been lost in a row (HELP), into the save. True: it changed.
+func _count_lost(cfg: ConfigFile) -> bool:
+	var was := int(cfg.get_value("elimination_lost", g._lines(), 0))
+	var now := 0 if through else was + 1
+	cfg.set_value("elimination_lost", g._lines(), now)
+	return now != was
 
 
 ## Your best place in this map's elimination, into the save (what comes after it will open by it). True: it is a better one.

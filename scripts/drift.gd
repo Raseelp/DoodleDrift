@@ -420,8 +420,7 @@ var mult := 1
 ## (side_pts) has SWITCH_PTS in it. A short grace (longer while swapping) carries the chain over a dip;
 ## when it runs out, or on the line, a bump or a crash, the whole chain is banked: stamped in red ink and
 ## counted into the total.
-## Since 2026-12-22 a drift pays only where the road bends to its side, and the combo no longer multiplies the whole
-## chain: drift_points.gd SCORE_V2 (false: as above).
+## Since 2026-12-22 the combo no longer multiplies the whole chain: drift_points.gd SCORE_V2 (false: as above).
 var flights: Array = []  # clip points flying up to the chain: {pts, from (screen), t, col}
 const FLIGHT := 0.55  # how long they take to reach it
 var live_t := -9.0  # when clip points last landed in the chain (its pulse)
@@ -551,6 +550,7 @@ func _ready() -> void:
 		car_len_px[car["sheet"]] = _painted_width(car_tex.get_image(), car_px)
 	car_scale = hd["CAR_LEN"] / maxf(8.0, float(car_len_px[car["sheet"]]))
 	_build(load(pap["tex"]))
+	_weather("drive" if _just_drive() and not start_home else "")
 	street.force_feature = String(jump.get("feature", ""))
 	street.force_landmark = String(jump.get("landmark", ""))
 	street.force_plot = String(jump.get("plot", ""))
@@ -715,6 +715,20 @@ func _build(paper_tex: Texture2D) -> void:
 	pause_btn.position = Vector2(view.x - 24 - 84, _top() + 8)
 	pause_btn.pressed.connect(_pause)
 	root.add_child(pause_btn)
+
+
+## The time of day and the weather of this way to play (map_weather.gd; "": a dry day). Before any house is made.
+var night: Node
+var weather: RefCounted
+
+
+func _weather(way: String, snow := false) -> void:
+	Street.Kit.lit = null  # (another map's, that is only just going)
+	Towers.Ink.lit = null
+	var w: GDScript = preload("res://scripts/map_weather.gd")
+	if w.of(way) != "":
+		weather = w.new()
+		weather.begin(self, way, snow)
 
 
 ## Everything added to the world is drawn through the world's height projection, unless it brings its own
@@ -1396,6 +1410,7 @@ func _crossing_deck(cr: Dictionary, ua: int, ub: int) -> void:
 				s.line(pa, pb, ha + pha + 7.0, hb + phb + 7.0, 1.2, Color(0.4, 0.42, 0.46, 0.9))
 			if i % 24 == 12 and e > 0.0:
 				depth.lamp(s, pa, ha + 7.0, -na, 50.0, (b - a).normalized())
+				preload("res://scripts/street_kit.gd").deck_lamp(pa, -na, ha, 55.0)
 		# expansion joints where the climb starts and where the deck levels out (the bump you feel)
 		var top_h: float = cr["h"]
 		if (la < 2.0) != (lb < 2.0) or (la < top_h - 2.0) != (lb < top_h - 2.0):
@@ -1864,6 +1879,8 @@ func _process(delta: float) -> void:
 			speed = move_toward(speed, 0.0, 300.0 * delta)
 			pos += Vector2.from_angle(vdir) * speed * delta
 			roadside.meet()
+	if weather != null:
+		weather.step(delta)
 	FpsMeter.begin()
 	_effects(delta)
 	FpsMeter.end("effects")
@@ -2736,6 +2753,8 @@ func _ambience_here() -> String:
 	if street == null or state == "home" or road.is_empty():
 		return ""
 	var d := street.district_at(lens[progress_i])
+	if weather != null and night.dark > 0.55 and d in ["highway", "pass", "industrial"]:
+		return "night"  # (crickets, as in the checkpoint rush)
 	return "docks" if d == "docks" else "city" if d == "downtown" else "country"
 
 
@@ -2980,8 +2999,11 @@ func _score(delta: float) -> void:
 		var close := 1.6 if edge < 26.0 and hud_style != "lap" and not v2 else 1.0  # drifting along the edge of the line pays more (not on the laps: they don't follow road[] there, timed_map._track)
 		var got := 120.0 * angle * pace * close * inks.score_mul(lens[progress_i], pos) * delta  # before the combo
 		if v2:
-			var bend := _road_turn()
-			bend_pay = move_toward(bend_pay, smoothstep(DriftPoints.BEND[0], DriftPoints.BEND[1], absf(bend)) if signf(bend) == side else 0.0, delta / DriftPoints.EASE)
+			var pays := 1.0
+			if DriftPoints.BENDS_ONLY:
+				var bend := _road_turn()
+				pays = smoothstep(DriftPoints.BEND[0], DriftPoints.BEND[1], absf(bend)) if signf(bend) == side else 0.0
+			bend_pay = move_toward(bend_pay, pays, delta / DriftPoints.EASE)
 			var slow := DRIFT_FLOOR * 0.75
 			got *= bend_pay * 2.0 * pow(clampf((speed - slow) / (float(hd["SPEED"]) * 0.9 - slow), 0.0, 1.2), 1.5)
 		side_pts += got

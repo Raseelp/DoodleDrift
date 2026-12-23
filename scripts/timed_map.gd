@@ -11,6 +11,9 @@ const CONE_SECS := 1.0  # (a second of penalty is a second)
 ## Time attack scores drift points, not time (Raseel, 2026-12-21): the lap's points are the drifts banked in it; more is
 ## better. The target, your best, the ghost's gap and every page show points. The switch: drift_points.gd ON.
 const POINTS := DriftPoints.ON
+## Your best lap driven beside you as a pale car: only when time is what counts (Raseel, 2026-12-22: not in the drift trial). The lap is
+## still written down, for the ghosts planned later.
+const GHOST := not POINTS
 const CUT_PTS := 300.0  # points off for each second a corner cut would have saved (city_map.gd _cut)
 const STILL_S := 2.0  # drifting this long without getting further round the lap pays nothing (no circling in one place)
 var pts_from := 0  # the score when this lap began
@@ -500,7 +503,7 @@ func pause_stats() -> Array:
 
 
 func _draw_ghost(n: Node2D) -> void:
-	if ghost.size() < 2 or not lap_on:
+	if not GHOST or ghost.size() < 2 or not lap_on:
 		return
 	var at := run_t / REC
 	var i := int(at)
@@ -587,7 +590,7 @@ func _lap_frac() -> float:
 
 ## Where you are against your best lap: the time the ghost was nearest here, a few times a second.
 func _gap_step(delta: float) -> void:
-	if not lap_on or state != "play" or ghost.size() < 3 or run_t < 2.0:
+	if not GHOST or not lap_on or state != "play" or ghost.size() < 3 or run_t < 2.0:
 		return
 	gap_t -= delta
 	if gap_t > 0.0:

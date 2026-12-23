@@ -33,7 +33,7 @@ const MAPS := [
 		"story": ["This road never ends, and I tried to draw all of it.", "There was no time left to colour it."], "kit": preload("res://art/menu/kit_open_road.png")},
 ]
 const MODES := {
-	"city": {"name": "Drift trial", "lines": ["Once round the whole city,", "drifting for points against your ghost."]},
+	"city": {"name": "Drift trial", "lines": ["Once round the whole city,", "drifting for points."]},
 	"city_duel": {"name": "Duel", "lines": ["Two laps against the Doro.", "The first over the line wins."], "wins": "pickup"},
 	"city_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
 	"mall": {"name": "Drift trial", "lines": ["Once round the whole parking lot,", "with other cars driving about."]},

@@ -55,8 +55,7 @@ var stop: Stop
 var gauge: Gauge
 var rival: Rival
 var cans: Cans
-var night: Night
-var sky: Weather
+var sky: Weather  # (night: drift.gd)
 var heat: Heat
 var morning := 0.0  # the hour it starts at
 var lap_long := 6000.0  # (how long the other car's marks last, px)

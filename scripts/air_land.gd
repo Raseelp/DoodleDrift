@@ -58,7 +58,7 @@ func _is(k: int) -> String:
 
 func start() -> void:
 	todo = [_grass, _hard, _between, _lap_wash, _lap_lines, _runway.bind(SOUTH, WEST, EAST, RW, "R", "L"), _runway.bind(NORTH, -900.0, 4450.0, 170.0, "L", "R"), _closed, _holds, _stands, _paint_out, _lap_edge, _rubber,
-		_hangars, _piers, _terminal, _control, _cargo, _tanks, _fire_station, _works, _repairs, _stores, _practice, _helicopters, _airfield_signs, _edge_lights, _radar, _approach, _small_ones, _museum, _watchers, _fences, _guard, _front, _parking, _rentals, _train_hall, _hotel_s, _school, _kitchen, _fields, _lap_paint, _woods]
+		_hangars, _piers, _terminal, _control, _cargo, _tanks, _fire_station, _works, _repairs, _stores, _practice, _helicopters, _airfield_signs, _edge_lights, _after_dark, _radar, _approach, _small_ones, _museum, _watchers, _fences, _guard, _front, _parking, _rentals, _train_hall, _hotel_s, _school, _kitchen, _fields, _lap_paint, _woods]
 	for p: Array in PARKED:
 		todo.append(_parked.bind(p))
 	all = todo.size()
@@ -824,11 +824,95 @@ func _edge_lights() -> void:
 		var p: Vector2 = e[0]
 		if off_lap(p) < ROAD + 12.0:
 			continue
+		Kit.shine(p, 9.0, Color(1.0, 0.95, 0.85) if e[1] == WHITE else Color(0.25, 0.45, 1.0), 56.0, "sign")
 		Kit.stand(jobs, Ink._ob(p, Vector2.RIGHT, 4.0, 4.0), 12.0, func(pen) -> void:
 			pen.drum(p, 4.0, 0.0, 6.0, GOLD, GOLD, -pen.away, 0.9)
 			pen.drum(p, 3.2, 6.0, 12.0, e[1], e[1], -pen.away, 1.0))
 		(jobs[-1] as Array).append("loose")
 	_put(jobs, true)
+
+
+const LIGHTS := true  # the airport's lights after dark (docs/weather.md)
+const GREEN_L := Color(0.2, 1.0, 0.45)
+const RED_L := Color(1.0, 0.2, 0.14)
+const AMBER_L := Color(1.0, 0.72, 0.2)
+const WHITE_L := Color(1.0, 0.95, 0.85)
+const BLUE_L := Color(0.25, 0.45, 1.0)
+
+
+## The lights of an airport, as real ones have them: small coloured ones low on the ground, which say what is what without blinding
+## a pilot (taxiway: blue edges, green middle, yellow where one waits; runway: white edges, green where it begins, red where it ends),
+## tall masts that shine down on the planes at their gates, a red light on top of whatever is high, and street lamps only along
+## the roads for cars.
+func _after_dark() -> void:
+	if not LIGHTS:
+		return
+	if g.get("night") != null:
+		g.night.mat.set_shader_parameter("sea", 0.0)
+	var jobs: Array = []
+	var small := func(p: Vector2, col: Color, reach := 34.0, h := 1.0, kind := "sign") -> void: Kit.shine(p, h, col, reach, kind)
+	for k in range(0, way.size(), 5):
+		if _is(k) == "taxi":
+			small.call(_at(k), GREEN_L)
+	var side := 1.0
+	for k in range(8, way.size() - 8, 21):  # the roads for cars
+		var p := _at(k) + _dir(k).orthogonal() * side * (ROAD + 24.0)
+		if _is(k) == "road" and _is(k - 8) == "road" and _is(k + 8) == "road" and off_lap(p) > ROAD + 18.0 and not Rect2(640, 850, 3760, 1190).has_point(p):
+			Kit.lamp(jobs, p, -_dir(k).orthogonal() * side, rng)
+			side = -side
+	for m: Array in MEET:  # wait here: a yellow row across, and one that blinks on each side
+		var v := (m[1] as Vector2).orthogonal()
+		for j in 7:
+			small.call((m[0] as Vector2) + v * (j - 3) * (ROAD - 14.0) / 3.0, AMBER_L, 30.0)
+		for s: float in [-1.0, 1.0]:
+			small.call((m[0] as Vector2) + v * s * (ROAD + 18.0), AMBER_L, 60.0, 10.0, "blink")
+	for k in 37:  # the runway in use; planes come in from the east
+		var x := -880.0 + k * 148.0
+		for s: float in [-1.0, 1.0]:
+			small.call(Vector2(x, NORTH + s * 178.0), AMBER_L if k < 9 else WHITE_L, 56.0, 9.0)
+		small.call(Vector2(x, NORTH), WHITE_L, 30.0)
+	for k in 13:
+		small.call(Vector2(4460.0, NORTH + (k - 6) * 27.0), GREEN_L, 48.0, 5.0)
+		small.call(Vector2(-900.0, NORTH + (k - 6) * 27.0), RED_L, 48.0, 5.0)
+		for j in (9 if k == 4 else 3):
+			var p := Vector2(4690.0 + k * 92.0, NORTH + (j - (4 if k == 4 else 1)) * 17.0)
+			if off_lap(p) > ROAD + 12.0:
+				small.call(p, WHITE_L, 44.0, 16.0)
+	for k in 4:
+		small.call(Vector2(3700, NORTH + 206 + k * 24.0), WHITE_L if k < 2 else RED_L, 50.0, 12.0)
+	for k in 34:  # the taxiway beside it
+		small.call(Vector2(-780.0 + k * 148.0, -455.0), GREEN_L)
+		for s: float in [-1.0, 1.0]:
+			small.call(Vector2(-780.0 + k * 148.0, -455.0 + s * 70.0), BLUE_L, 50.0, 6.0)
+	# the masts over the gates, between two planes, with their backs to the building: [where, what they shine on]
+	for x: float in [1400.0, 3180.0]:
+		for s: float in [-1.0, 1.0]:
+			_mast(jobs, Vector2(x + s * 78.0, 1430.0), [Vector2(x + s * 290.0, 1200.0), Vector2(x + s * 290.0, 1660.0)])
+	_mast(jobs, Vector2(4240.0, 1290.0), [Vector2(4040.0, 1480.0)])
+	_mast(jobs, Vector2(-900.0, 900.0), [Vector2(-700.0, 1080.0)])
+	_mast(jobs, Vector2(1900.0, 60.0), [Vector2(2290.0, 250.0)])  # (those who mend the runway work at night)
+	for e: Array in [[Vector2(260, 1820), 318.0], [Vector2(5350, 150), 168.0], [Vector2(4625, 685), 116.0], [Vector2(4945, 685), 116.0], [Vector2(700, 2380), 120.0], [Vector2(3900, 2380), 120.0], [Vector2(-880, 1680), 95.0], [Vector2(-684, 1906), 95.0]]:
+		small.call(e[0], RED_L, 58.0, e[1])
+	for x: float in [4625.0, 4945.0]:  # out of the hangars' doors
+		Kit.shine(Vector2(x, 890.0), 0.0, WHITE_L, 190.0, "house")
+	for e: Array in [[PADS[0], 132.0], [PADS[1], 158.0]]:
+		for k in 10:
+			small.call((e[0] as Vector2) + Vector2.from_angle(k * TAU / 10.0) * float(e[1]), GREEN_L, 40.0, 3.0)
+	_put(jobs, true)
+
+
+## A tall mast with lamps that look down at what stands on the apron (never up, nor at the tower), and a red light on top.
+func _mast(jobs: Array, at: Vector2, tos: Array) -> void:
+	if off_lap(at) < ROAD + 20.0:
+		return
+	const HIGH := 185.0
+	for to: Vector2 in tos:
+		Kit.flood(at, HIGH - 4.0, to, 270.0)
+	Kit.shine(at, HIGH + 8.0, RED_L, 46.0, "sign")
+	Kit.stand(jobs, Ink._ob(at, Vector2.RIGHT, 7.0, 7.0), HIGH + 8.0, func(pen) -> void:
+		pen.drum(at, 8.0, 0.0, 10.0, GREY, GREY, -pen.away, 1.4)
+		pen.upright(at, 10.0, HIGH, 3.0, pen.across)
+		pen.small_box(Ink._ob(at, Vector2.DOWN, 24.0, 5.0), HIGH - 8.0, HIGH, Ink.PLAIN, Color(0.5, 0.52, 0.56), Color(0.98, 0.88, 0.54), 1.6))
 
 
 # ---------------------------------------------------------------- what keeps you on your way

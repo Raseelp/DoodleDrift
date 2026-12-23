@@ -183,10 +183,17 @@ func _car(s, c: Vector2, ang: float, h: float, col: Color) -> void:
 	_box(s, _rect(c - f, f, 7.5, 6.5), h + 7.0, h + 11.0, Color(0.22, 0.27, 0.35), col.lightened(0.1), 0)
 
 
+## A lamp's light on a deck, at p in root's own frame.
+func _shine(root: Node2D, p: Vector2, toward: Vector2, tall: float) -> void:
+	Kit.deck_lamp(root.position + p.rotated(root.rotation), toward.rotated(root.rotation), 0.0, tall)
+
+
 ## A boat, drawn as the docks draw theirs (Kit3: a container ship with its bays, or a small boat with its
 ## wake), round (0, 0) facing +x, at water level h (moved by its node). Painted once; drawn at that height.
 func _boat(kind: String, h: float, parent: Node) -> Node2D:
 	var jobs: Array = []
+	var lit: Variant = Kit.lit
+	Kit.lit = null  # (it is drawn round (0, 0) and moves: its lamps would stay behind there)
 	match kind:
 		"ship":
 			Kit3.ship(jobs, Vector2.ZERO, Vector2.RIGHT, 300.0, 46.0, r)
@@ -196,6 +203,7 @@ func _boat(kind: String, h: float, parent: Node) -> Node2D:
 			Kit3.boat(jobs, Vector2.ZERO, Vector2.RIGHT, r, false)
 		_:
 			Kit3.boat(jobs, Vector2.ZERO, Vector2.RIGHT, r, true)
+	Kit.lit = lit
 	var n := Node2D.new()
 	parent.add_child(n)
 	var flat: Array = []
@@ -483,6 +491,9 @@ func _br_boats(root: Node2D) -> void:
 		_cyl(t, lh, 16.0 - k * 0.9, 6.0 + k * 20.0, 6.0 + (k + 1) * 20.0, Color(0.85, 0.2, 0.15) if k % 2 == 0 else Color(0.94, 0.94, 0.92), Color(0.95, 0.95, 0.93), 14)
 	_cyl(t, lh, 11.0, 146.0, 160.0, Color(0.98, 0.9, 0.5), Color(0.3, 0.3, 0.32), 12)
 	t.build(root, depth.abs_mat)
+	if Kit.lit != null:  # after dark: the lighthouse, and a lamp at the end of each pontoon
+		for e: Array in [[lh, 155.0, 0.0, 230.0]] + range(4).map(func(k: int) -> Array: return [mar + Vector2(k * 110.0, -150.0), 14.0, BR_WATER, 105.0]):
+			Kit.lit.append({"p": root.position + (e[0] as Vector2).rotated(root.rotation), "h": e[1], "z": e[2], "col": Color(1.0, 0.84, 0.56), "reach": e[3], "kind": "lamp"})
 
 
 ## The deck: one surface from the land on one side to the land on the other, fading in from the plain road
@@ -608,6 +619,7 @@ func _br_deck(root: Node2D, part: int) -> void:  # (part 0 the far half with the
 			continue
 		var e := 1.0 if (ly / 150) % 2 == 0 else -1.0
 		depth.lamp(s, Vector2(e * (dw - 2), ly), 6.0, Vector2(-e, 0), 44.0, Vector2.DOWN)
+		_shine(root, Vector2(e * (dw - 2), ly), Vector2(-e, 0), 48.0)
 	for ey in [BR_HALF - 110.0 if part == 0 else -(BR_HALF - 110.0)]:  # where the railings start: a stout end post
 		for e in [-1.0, 1.0]:
 			_box(s, _rect(Vector2(e * (dw - 2), ey), Vector2.RIGHT, 5, 5), 0.0, 20.0, CONC_D, CONC, 1)
@@ -713,6 +725,7 @@ func _br_shore_things(root: Node2D) -> void:
 			_tree(s, p, r.randf_range(16, 26))
 			if k % 3 == 0:
 				depth.lamp(s, Vector2(x + 40, bi * (BR_SHORE + 125.0)), 0.0, Vector2(0, -bi), 34.0, Vector2.RIGHT)
+				_shine(root, Vector2(x + 40, bi * (BR_SHORE + 125.0)), Vector2(0, -bi), 32.0)
 	s.build(root, depth.abs_mat)
 
 
@@ -1638,6 +1651,7 @@ func _dam_crest(root: Node2D) -> void:
 			var u := (par[k + 1] - par[k]).normalized()
 			_box(s, _rect(c, u, 6, 6), 12.0, 26.0, CONC_D, CONC, 1)
 			depth.lamp(s, c, 26.0, -c.normalized() * e, 30.0, u)
+			_shine(root, c, -c.normalized() * e, 54.0)
 	for k in 4:  # elevator towers on the upstream side
 		var a := lerpf(_a0() + 0.12, _a1() - 0.12, k / 3.0)
 		var c := _arc(a, DAM_RAD + crest_w + 18.0)

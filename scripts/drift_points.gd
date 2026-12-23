@@ -4,12 +4,15 @@ extends RefCounted
 ## Every number here was measured with tools/score_bot.gd (docs/scoring.md says how, and what came out).
 
 const ON := true  # the drift trial scores drift points. false: a lap against the clock, its time limit the time to beat
-## A drift pays only where the road bends to its side, more the faster it goes. A change of sides raises the multiplier
+## A drift pays more the faster it goes. A change of sides raises the multiplier
 ## only if the drift before it earned something, and the higher multiplier pays from then on, not for what was driven
-## before. On a straight the number just stops climbing. false: every slide pays, and the whole chain is multiplied at its end.
+## before. false: every slide pays, and the whole chain is multiplied at its end.
 const SCORE_V2 := true
+## Whether a drift pays only where the road bends to its side (on a straight the number just stops climbing). Tried, and too hard to
+## reach a target with (Raseel, 2026-12-22): a drift pays anywhere on the road.
+const BENDS_ONLY := false
 const TOP := 4  # the highest multiplier (SCORE_V2)
-const BEND := [0.10, 0.34]  # rad the road turns round the car: from here a drift pays, and here it pays all
+const BEND := [0.10, 0.34]  # (BENDS_ONLY) rad the road turns round the car: from here a drift pays, and here it pays all
 const EASE := 0.3  # s it takes to pay fully, or to stop paying
 ## The open road's free run is "just drive": no points, no end. Over a red line the car is turned back onto the road.
 ## false: the free run as it was (points, a best, and a crash that ends it).

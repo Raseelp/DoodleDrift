@@ -1518,6 +1518,12 @@ func _bridge(x: float) -> void:
 					pen.upright(line[k], 14.0, hs[k], 0.7, pen.across, pen.NO_SIDE, red.darkened(0.25))
 			pen.box(_box(x - ROAD - 14.0, y - 6.0, x + ROAD + 14.0, y + 6.0), 132.0, 148.0, Ink.PLAIN, red, red.lightened(0.15), 2.0))
 		g.roadside.add(_box(x + ROAD + 4.0, y - 9.0, x + ROAD + 22.0, y + 9.0), 170.0, INF)
+		for e: float in [-1.0, 1.0]:
+			Kit.shine(Vector2(x + e * (ROAD + 14.0), y), 172.0, Color(1.0, 0.2, 0.14), 46.0, "blink")
+	for k in 8:  # lamps, one side and the other
+		var e := 1.0 if k % 2 == 0 else -1.0
+		Kit.lamp(jobs, Vector2(x + e * (ROAD + 9.0), BANK[0] + 25.0 + k * 84.0), Vector2(-e, 0.0), rng)
+		Kit.shine(Vector2(x - e * ROAD * 0.2, BANK[0] + 25.0 + k * 84.0), 0.0, Color(0.62, 0.52, 0.36), 125.0, "pool")
 	_put(jobs)
 
 

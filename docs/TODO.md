@@ -4,7 +4,7 @@ In the order to work through them. Updated 2026-12-22. The plan behind the modes
 
 ## The order agreed on 2026-12-22
 
-The refined list with all phases is Raseel's `Doodle Drift TODO list.md` on the desktop. Phases 0 and 1 are built (docs/scoring.md): new scoring, one target for each map instead of medals, the points total, maps opening by points, just drive, records kept through the pause, tablets. Phase 2 (pages and buttons) is built (docs/pages.md), on the branch `phase-2-pages`. Phase 3 (races and weather) comes next, when Raseel says so.
+The refined list with all phases is Raseel's `Doodle Drift TODO list.md` on the desktop. Phases 0 and 1 are built (docs/scoring.md): new scoring, one target for each map instead of medals, the points total, maps opening by points, just drive, records kept through the pause, tablets. Phase 2 (pages and buttons) is built (docs/pages.md), on the branch `phase-2-pages`. Phase 3 (races and weather) is built (docs/weather.md), on the branch `phase-3-weather`; not yet measured on a phone. Phase 4 comes next, when Raseel says so.
 
 ## Queue from Raseel (2026-12-21, in this order; ticked when built)
 

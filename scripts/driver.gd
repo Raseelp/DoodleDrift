@@ -6,6 +6,7 @@ extends RefCounted
 ## Nothing is drawn here (rival.gd does that).
 
 const Vehicles = preload("res://scripts/vehicles.gd")
+const SOAKED := preload("res://scripts/rush_sky.gd").SOAKED
 const STEP := 14.0  # px between the points of a lap
 const DEEPEST := 1.12  # rad: the furthest it lets the tail out
 const ROOM := 62.0  # px from the road's middle it keeps within
@@ -33,6 +34,13 @@ const HANDS := {
 ## How long a lap of each map is against the city's (timed with tools/racing_line.gd: much the same for every car, but for the village with its snow and ice).
 const ROUND := {"city": 1.0, "airport": 1.0, "mall": 1.14,
 	"winter": {"datsun": 1.22, "pickup": 1.243, "evo": 1.209, "s14": 1.257, "r34": 1.206, "mustang": 1.232, "buggy": 1.297, "polestar": 1.266, "shelby": 1.281}}
+
+## How much longer a lap takes on a soaked road (tools/wet_laps.gd). The winter village has snow, never rain.
+const WET := {
+	"city": {"datsun": 1.033, "pickup": 1.035, "evo": 1.030, "s14": 1.031, "r34": 1.027, "mustang": 1.026, "buggy": 1.020, "polestar": 1.030, "shelby": 1.029},
+	"airport": {"datsun": 1.031, "pickup": 1.033, "evo": 1.031, "s14": 1.028, "r34": 1.029, "mustang": 1.026, "buggy": 1.018, "polestar": 1.028, "shelby": 1.030},
+	"mall": {"datsun": 1.028, "pickup": 1.029, "evo": 1.034, "s14": 1.031, "r34": 1.035, "mustang": 1.033, "buggy": 1.016, "polestar": 1.030, "shelby": 1.037},
+}
 
 static var _ways := {}  # map -> the way round it, worked out once: {off, p, ang, kap, ds}
 
@@ -70,8 +78,10 @@ var off_by := 0.0  # px right of its way
 
 
 ## [a good lap, the best one] of `car` round `map`, s.
-static func laps(car: String, map: String) -> Array:
+static func laps(car: String, map: String, soaked := false) -> Array:
 	var as_long: float = ROUND[map][car] if ROUND[map] is Dictionary else ROUND[map]
+	if soaked and WET.has(map):
+		as_long *= float(WET[map][car])
 	return (HANDS[car]["laps"] as Array).map(func(s: float) -> float: return s * as_long)
 
 
@@ -98,6 +108,10 @@ func setup(handling: Dictionary, map: String, car: String, points: PackedVector2
 		g_calm = ground[2]
 		g_slow = ground[3]
 		g_top = ground[4]
+	return _pace(lap_s, carry)
+
+
+func _pace(lap_s: float, carry: float) -> bool:
 	var least := _speeds(INF)
 	lap_s *= 1.008  # (it is that much quicker than worked out)
 	if lap_s > least:
@@ -107,6 +121,48 @@ func setup(handling: Dictionary, map: String, car: String, points: PackedVector2
 		_speeds(bend, carry)
 	_angles()
 	return true
+
+
+# the same on a soaked road, for a race that gets wet: it goes from one to the other as the road does
+var wet := 0.0  # how wet the road is now (0..1)
+var top_wet := PackedFloat32Array()  # ([]: it never rains here)
+var show_wet := PackedFloat32Array()
+
+
+## Works out the soaked lap too, of `lap_s` s. (After setup.)
+func soak(lap_s: float, carry := CARRY) -> void:
+	var dry := [g_turn, g_out, g_calm, g_slow, g_top, top_at, show]
+	g_turn = _more(g_turn, SOAKED[0], 0.0)
+	g_out = _more(g_out, 1.0, SOAKED[1])
+	g_calm = _more(g_calm, SOAKED[2], 0.0)
+	g_slow = _more(g_slow, SOAKED[3], 0.0)
+	g_top = _more(g_top, SOAKED[4], 0.0)
+	top_at = PackedFloat32Array()
+	show = PackedFloat32Array()
+	_pace(lap_s, carry)
+	top_wet = top_at
+	show_wet = show
+	g_turn = dry[0]
+	g_out = dry[1]
+	g_calm = dry[2]
+	g_slow = dry[3]
+	g_top = dry[4]
+	top_at = dry[5]
+	show = dry[6]
+
+
+static func _more(of: PackedFloat32Array, times: float, plus: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(of.size())
+	for q in of.size():
+		out[q] = of[q] * times + plus
+	return out
+
+
+## A number of the lap, on the road as wet as it is now.
+func _now(dry: PackedFloat32Array, soaked: PackedFloat32Array, q: int) -> float:
+	q = posmod(q, n)
+	return lerpf(dry[q], soaked[q], wet) if wet > 0.0 and not soaked.is_empty() else dry[q]
 
 
 static func _read(map: String, points: PackedVector2Array) -> bool:
@@ -340,11 +396,11 @@ func step(delta: float) -> void:
 	# thrown right off its way: it makes straight for it, a little further on
 	var astray := smoothstep(90.0, 160.0, absf(off_by - lane))
 	var home := clampf(3.0 * wrapf((home_to() - pos).angle() - vdir, -PI, PI), -3.0, 3.0)
-	var turns := float(hd["FLOW_TURN"]) * g_turn[i]
+	var turns := float(hd["FLOW_TURN"]) * g_turn[i] * lerpf(1.0, SOAKED[0], wet)
 	var grip := turns * maxf(0.15, minf(1.0, speed / 150.0))
 	var most := sin(DEEPEST)
 	var want := asin(clampf(lerpf(speed * (bend + back), home, astray) / grip, -most, most)) * smoothstep(0.0, 90.0, speed)  # (what it needs)
-	var out := lerpf(show[posmod(j, n)], show[posmod(j + 1, n)], ahead - j) * smoothstep(60.0, 170.0, speed) * (1.0 - astray)  # (and what it likes)
+	var out := lerpf(_now(show, show_wet, j), _now(show, show_wet, j + 1), ahead - j) * smoothstep(60.0, 170.0, speed) * (1.0 - astray)  # (and what it likes)
 	var way_out := signf(out)
 	want = lerpf(want, way_out * maxf(absf(out), want * way_out), smoothstep(0.0, 0.3, absf(out)) * (1.0 - smoothstep(0.25, 0.6, -want * way_out)))
 	ask += (want - ask) * (1.0 - exp(-delta / 0.08))
@@ -358,7 +414,7 @@ func step(delta: float) -> void:
 	var b := wrapf(heading - vdir, -PI, PI)
 	var w: float = slide["w"]
 	var spring: float = hd["SPRING"]
-	var damp := maxf(hd["DAMP"], 2.0 * float(hands["still"]) * sqrt(spring)) * lerpf(1.0, g_calm[i], 0.5)
+	var damp := maxf(hd["DAMP"], 2.0 * float(hands["still"]) * sqrt(spring)) * lerpf(1.0, g_calm[i] * lerpf(1.0, SOAKED[2], wet), 0.5)
 	var m := maxi(1, ceili(delta * 120.0))
 	var dt := delta / m
 	for q in m:
@@ -371,12 +427,12 @@ func step(delta: float) -> void:
 	heading = vdir + b
 	slip = absf(b)
 	# its speed: up to what it wants here, or down to it by sliding
-	var to := 0.0 if stopping else minf(top_at[posmod(k + 1, n)] * ease, held_to)
+	var to := 0.0 if stopping else minf(_now(top_at, top_wet, k + 1) * ease, held_to)
 	to = minf(to, lerpf(hd["SPEED"], 170.0, astray))
 	if speed < to:
 		speed = minf(speed + _pull(speed) * delta, to)
 	else:
-		speed = maxf(to, speed - BRAKE * g_slow[i] * delta)
+		speed = maxf(to, speed - BRAKE * g_slow[i] * lerpf(1.0, SOAKED[3], wet) * delta)
 	pos += (Vector2.from_angle(vdir) * speed + shove) * delta
 	if shove != Vector2.ZERO:
 		shove *= exp(-delta * 7.0)

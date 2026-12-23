@@ -111,8 +111,28 @@ func _ready() -> void:
 	world.move_child(under, marks_layer.get_index())
 	world.move_child(above, land.stands.get_index() + 1)
 	world.move_child(fore, above.get_index() + 1)
+	_lights()
 	_fill()
 	_fill_cells()  # (and the squares that draw what stands, once)
+
+
+## The village after dark (it is a painting, so nothing in it can be lit by itself): light from the windows of every house that has
+## a chimney, and from the street lamps in the square.
+const LAMPS := [[115, 36], [150, 57], [192, 48], [212, 40], [236, 52], [110, 64.8], [121, 63.5], [92, 18]]
+const BRIDGES := [[245.7, 117.9, 367], [54.1, 91.1, 2097]]  # where the road crosses the river, and which point of the road that is
+
+
+func _lights() -> void:
+	if weather == null:
+		return
+	for e: Array in land.head["puffs"]:
+		night.lamp(land.at(e[0], float(e[1]) - 4.0), 0.0, Color(1.0, 0.66, 0.3), 190.0, INF, "house")
+	for e: Array in LAMPS:
+		night.lamp(land.at(e[0], e[1]), 60.0, Color(1.0, 0.8, 0.5), 135.0, INF)
+	for b: Array in BRIDGES:  # a lantern at each corner of the two bridges
+		var u := Vector2.from_angle(_dir_at(int(b[2])))
+		for e: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+			night.lamp(land.at(b[0], b[1]) + u * e.x * 62.0 + u.orthogonal() * e.y * 88.0, 14.0, Color(1.0, 0.72, 0.36), 115.0, INF)
 
 
 func _fill() -> void:

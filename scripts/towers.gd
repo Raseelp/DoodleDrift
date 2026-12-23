@@ -335,6 +335,11 @@ func stadium(f: Dictionary, s: Dictionary, end_len: float, r: RandomNumberGenera
 	for e: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
 		var diag := (u * e.x + v * e.y).normalized()
 		corners.append([c + u * e.x * (bw - rad) + v * e.y * (bh - rad) + diag * (rad + 13.0), diag])
+	var kit := preload("res://scripts/street_kit.gd")
+	for k: Array in corners:  # each corner's light, down on the grass
+		var high := wall_h + 24.0 if size == 3 else (120.0 if size == 2 else 95.0) + 8.0
+		kit.flood(k[0], high, (k[0] as Vector2).lerp(c, 0.62), bh * 0.95)
+	kit.shine(c, 0.0, Color(0.42, 0.44, 0.46), bh * 1.35, "pool")
 	corners.sort_custom(func(x: Array, y: Array) -> bool: return (x[0] as Vector2).dot(down) < (y[0] as Vector2).dot(down))
 	var corner := func(k: int) -> void:
 		if size == 3:
@@ -429,7 +434,6 @@ func _round(pen: Ink, p: PackedVector2Array, h: float, w: float) -> void:
 ## A floodlight mast: two legs and their bracing, and a frame of lamps turned to the pitch.
 func _floodlight(pen: Ink, p: Vector2, toward: Vector2, h: float) -> void:
 	var x := Vector2.RIGHT.rotated(g.YAW)
-	preload("res://scripts/street_kit.gd").shine(p + toward * 90.0, h, Color(0.93, 0.97, 1.0), 230.0)
 	for e: float in [-1.0, 1.0]:
 		pen.stroke(p + x * 5.0 * e, p + x * 2.0 * e, 0.0, h, x * 2.4, 0.0)
 	var n := int(h / 14.0)

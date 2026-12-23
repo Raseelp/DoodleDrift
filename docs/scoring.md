@@ -4,7 +4,7 @@ Built 2026-12-22 (phases 0 and 1 of the to-do list). The numbers are in `scripts
 
 ## How a drift is counted (`SCORE_V2`, drift.gd `_score`)
 
-- It pays only where the road bends to the drift's side. Below 0.10 rad of bend it pays nothing, from 0.34 rad it pays fully, eased over 0.3 s. So wiggling on a straight earns nothing, and the number just stops climbing: no punishment.
+- It pays anywhere on the road (Raseel, 2026-12-22: with bends only, the targets were too hard to reach). The old rule is a switch, `BENDS_ONLY`: then it pays only where the road bends to the drift's side.
 - Faster pays more, measured against the car's own top speed.
 - A change of sides raises the multiplier (4 at most), only if the drift before it earned something. It pays from then on, not for what was driven before.
 - Each map has a worth (`WORTH`), so that no map is the one to earn points on.
@@ -46,6 +46,21 @@ Paint prices, proposed only (phase 4 builds the shop): smoke 15,000, wheels 25,0
 - A minute's worth: city 4,600 to 4,900, airport 4,200 to 5,500, parking lot 4,800 to 6,500, winter village 3,800 to 7,800, duel 3,000 to 3,200 before the 3,000 for winning, rush 2,600 to 4,500.
 - The map goals are about 100 minutes of a slow driver's time for the airport, and rise from there.
 - An Inazuma passes the city target easily (10,400 and 11,800). That is meant: it was earned.
+
+## Drifts pay anywhere, 2026-12-22
+
+Targets, time limits and everything else are as they were. The robot again, a lap with the seconds left counted in:
+
+| Map, car, driver | Laps | Target |
+|---|---|---|
+| City, Kumo, ordinary | 7,306, 8,244, 8,560 | 8,500 |
+| City, Kumo, good | 7,823 to 9,653 (5 of 6 reached it) | 8,500 |
+| City, Kumo, slow and swerving | 10,568, 11,287, 12,702 | 8,500 |
+| City, Kumo, good but swinging side to side half the time | 13,100, 13,584 (no time limit; 130 and 126 s, so just too late) | 8,500 |
+| Airport, Doro, good | 8,622, 9,898, 10,119 | 9,500 |
+| Winter village, Kaze S2, good | 10,504, 11,058, 11,392 | 12,500 |
+
+Swinging from side to side on the straights is now the way to the most points: the multiplier climbs on every swing. Only swinging, all lap long, is too slow for the time limit. Points for the total come in up to half again as fast. To settle after Raseel has played it.
 
 ## Bug pass, 2026-12-22
 

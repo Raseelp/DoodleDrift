@@ -160,6 +160,8 @@ func wall(a: Vector2, b: Vector2, h0: float, h1: float, out: Vector2, pic: int, 
 			var p1 := a.lerp(b, x1)
 			quad([p0, p1, p1, p0], [e0, e0, e1, e1], [t0 + Vector2(across * x0, -up * y0), t0 + Vector2(across * x1, -up * y0),
 				t0 + Vector2(across * x1, -up * y1), t0 + Vector2(across * x0, -up * y1)], pic, tint, [s0, s0, s1, s1], side)
+	if lit != null and edges and not bold and out.dot(away) < -0.15:
+		_signs(a, b, h0, h1, out, pic)
 	if edges:
 		var u := (b - a) / len
 		upright(a, h0, h1, line_w, u, side)
@@ -259,6 +261,8 @@ func box(q: PackedVector2Array, h0: float, h1: float, pic: int, tint: Color, roo
 			out = -out
 		wall(a, b, h0, h1, out, pic, tint, true, line_w)
 	top(q, h1, roof_tint, line_w)
+	if lit != null and pic in [WINDOWS, GLASS, FINS, SHOPS, BRICK]:
+		_roof_board(q, h1, h1 - h0)
 
 
 ## A drum: its side, its top and its outline. `down`: towards the bottom of the screen.
@@ -703,3 +707,186 @@ func build(parent: Node, mat: ShaderMaterial) -> void:
 	mi.material = mat
 	parent.add_child(mi)
 	RenderingServer.canvas_item_set_custom_rect(mi.get_canvas_item(), true, Rect2(-1e7, -1e7, 2e7, 2e7))  # (towers.gd says when it is in sight)
+
+
+# ---------------------------------------------------------------- the city's signs at night (night.gd TOWN): marks and shapes only, no words, no brands
+const TUBES := [Color(1.0, 0.22, 0.5), Color(0.15, 0.85, 1.0), Color(1.0, 0.25, 0.16), Color(1.0, 0.76, 0.2), Color(0.25, 1.0, 0.6), Color(0.62, 0.36, 1.0), Color(0.25, 0.5, 1.0), Color(1.0, 0.95, 0.88)]
+## Every colour a light in the town can have: windows first (old yellow, old yellow, white, white, a blue screen, a pink one), then the tubes, then
+## what the screens show. A sign carries its place in this list, not its colour (night.gd KEY).
+const GLOW := [Color(1.0, 0.72, 0.36), Color(1.0, 0.88, 0.62), Color(0.8, 0.92, 1.0), Color(0.96, 0.98, 1.0), Color(0.35, 0.6, 1.0), Color(1.0, 0.45, 0.62),
+	Color(1.0, 0.22, 0.5), Color(0.15, 0.85, 1.0), Color(1.0, 0.25, 0.16), Color(1.0, 0.76, 0.2), Color(0.25, 1.0, 0.6), Color(0.62, 0.36, 1.0), Color(0.25, 0.5, 1.0), Color(1.0, 0.95, 0.88),
+	Color(0.88, 0.38, 0.3), Color(0.77, 0.32, 0.38), Color(0.65, 0.25, 0.46), Color(0.42, 0.12, 0.62), Color(1.0, 0.86, 0.36), Color(0.16, 0.1, 0.5), Color(0.95, 0.35, 0.5),
+	Color(0.92, 0.1, 0.14), Color(0.1, 0.5, 0.35), Color(0.08, 0.72, 0.95), Color(0.09, 0.59, 0.9), Color(0.09, 0.46, 0.85), Color(0.1, 0.33, 0.8), Color(0.1, 0.2, 0.75), Color(1.0, 0.92, 0.3),
+	Color(0.55, 0.2, 0.95), Color(0.95, 0.97, 1.0), Color(0.08, 0.3, 0.95)]
+static var lit: Variant = null  # (an Array, when it is to be a town at night: night.gd. Its lamps, and what a sign throws round itself)
+static var _glows: ImageTexture
+
+
+static func glows() -> ImageTexture:
+	if _glows == null:
+		var img := Image.create(GLOW.size(), 1, false, Image.FORMAT_RGB8)
+		for k in GLOW.size():
+			img.set_pixel(k, 0, GLOW[k])
+		_glows = ImageTexture.create_from_image(img)
+	return _glows
+
+
+## How a sign of this colour is painted: 4 and its place in GLOW, or 3 (plain solid paint) for what is dark in it.
+static func _lamp_of(col: Color) -> float:
+	if maxf(col.r, maxf(col.g, col.b)) < 0.36:
+		return 3.0
+	var best := 0
+	var near := INF
+	for k in GLOW.size():
+		var e: Color = GLOW[k]
+		var d := pow(e.r - col.r, 2.0) + pow(e.g - col.g, 2.0) + pow(e.b - col.b, 2.0)
+		if d < near:
+			near = d
+			best = k
+	return 4.0 + best
+
+
+## The soft light a sign throws round itself (into the light's small picture, where it costs next to nothing).
+static func _throw(p: Vector2, h: float, col: Color, reach: float) -> void:
+	lit.append({"p": p, "h": h, "col": col, "reach": reach, "kind": "sign"})
+
+## A lit patch on the wall a-b, in fractions of its length, h in px up.
+func _lit(a: Vector2, b: Vector2, x0: float, x1: float, h0: float, h1: float, out: Vector2, col: Color, off := 1.0) -> void:
+	var p := a.lerp(b, x0) + out * off
+	var q := a.lerp(b, x1) + out * off
+	var sh := _lamp_of(col)
+	quad([p, q, q, p], [h0, h0, h1, h1], [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN], PLAIN, col, [sh, sh, sh, sh], out.angle())
+
+
+func _lit_disc(a: Vector2, b: Vector2, x: float, h: float, rad: float, out: Vector2, col: Color) -> void:
+	var l := a.distance_to(b)
+	for k in 14:
+		var y0 := -cos(k * PI / 14.0) * rad
+		var y1 := -cos((k + 1) * PI / 14.0) * rad
+		var w := sqrt(maxf(0.0, rad * rad - pow((y0 + y1) * 0.5, 2.0))) / l
+		_lit(a, b, x - w, x + w, h + y0, h + y1, out, col, 1.6)
+
+
+func _signs(a: Vector2, b: Vector2, h0: float, h1: float, out: Vector2, pic: int) -> void:
+	if not pic in [WINDOWS, GLASS, FINS, SHOPS, BRICK]:
+		return
+	var q := RandomNumberGenerator.new()  # (its own dice: the map stays as it is)
+	q.seed = hash(Vector2i(a.round()) * 7 + Vector2i(b.round()))
+	var l := a.distance_to(b)
+	var tall := h1 - h0
+	var col: Color = TUBES[q.randi() % TUBES.size()]
+	var col2: Color = TUBES[q.randi() % TUBES.size()]
+	if l < 24.0:
+		return
+	if pic == SHOPS or tall < 60.0:  # over the shops: name boards, side by side
+		var x := q.randf_range(0.02, 0.2)
+		while x < 0.86:
+			var w := q.randf_range(18.0, 46.0) / l
+			if q.randf() < 0.62 and x + w < 0.99:
+				var c1: Color = TUBES[q.randi() % TUBES.size()]
+				_lit(a, b, x, x + w, h1 - 11.0, h1 - 2.0, out, c1)
+				_throw(a.lerp(b, x + w * 0.5) + out * 8.0, h1 - 10.0, c1, 66.0)
+				var n := 2 + q.randi() % 4
+				for k in n:  # (the letters: only marks)
+					_lit(a, b, x + w * (0.14 + 0.76 * k / n), x + w * (0.14 + 0.76 * (k + 0.55) / n), h1 - 8.8, h1 - 4.4, out, c1.darkened(0.72), 1.4)
+			x += w + q.randf_range(8.0, 30.0) / l
+		return
+	var what := q.randf()
+	if tall > 130.0 and l > 60.0 and what < 0.3:  # a screen
+		var w := clampf(q.randf_range(70.0, 100.0) / l, 0.3, 0.84)
+		var x0 := (1.0 - w) * q.randf_range(0.2, 0.8)
+		var top := h1 - tall * q.randf_range(0.1, 0.4)
+		_screen(a, b, x0, x0 + w, top - w * l * q.randf_range(0.6, 0.95), top, out, q)
+	elif tall > 70.0 and what < 0.68:  # a tall sign, board under board
+		var w := q.randf_range(13.0, 19.0) / l
+		var x0 := 0.03 if q.randf() < 0.5 else 0.97 - w
+		var n := clampi(int(tall * 0.55 / 19.0), 2, 7)
+		var top := h1 - tall * q.randf_range(0.06, 0.25)
+		var one := q.randf() < 0.55
+		for k in n:
+			var y := top - k * 19.0
+			var c1: Color = col if one else TUBES[q.randi() % TUBES.size()]
+			_lit(a, b, x0, x0 + w, y - 17.5, y, out, c1, 3.0)
+			if k % 2 == 0:
+				_throw(a.lerp(b, x0 + w * 0.5) + out * 8.0, y - 18.0, c1, 80.0)
+			var dim := c1.darkened(0.75)
+			_lit(a, b, x0 + w * 0.22, x0 + w * 0.78, y - 6.0, y - 3.6, out, dim, 3.4)
+			_lit(a, b, x0 + w * (0.4 if k % 2 == 0 else 0.22), x0 + w * (0.6 if k % 2 == 0 else 0.42), y - 14.0, y - 6.0, out, dim, 3.4)
+			if k % 3 != 1:
+				_lit(a, b, x0 + w * 0.22, x0 + w * 0.78, y - 14.0, y - 11.8, out, dim, 3.4)
+	elif tall > 130.0 and what < 0.94:  # tubes along the edges of the tower
+		_throw(a.lerp(b, 0.5) + out * 4.0, h1 - 6.0, col, 150.0)
+		_lit(a, b, 0.0, 2.6 / l, h0, h1, out, col, 1.2)
+		_lit(a, b, 1.0 - 2.6 / l, 1.0, h0, h1, out, col, 1.2)
+		_lit(a, b, 0.0, 1.0, h1 - 3.0, h1, out, col, 1.2)
+		if q.randf() < 0.5:
+			_lit(a, b, 0.0, 1.0, h1 - 12.0, h1 - 9.6, out, col2, 1.2)
+
+
+## A big screen: a picture in a few flat shapes, no words.
+func _screen(a: Vector2, b: Vector2, x0: float, x1: float, h0: float, h1: float, out: Vector2, q: RandomNumberGenerator) -> void:
+	var l := a.distance_to(b)
+	var w := x1 - x0
+	var tall := h1 - h0
+	_lit(a, b, x0 - 3.0 / l, x1 + 3.0 / l, h0 - 3.0, h1 + 3.0, out, Color(0.03, 0.03, 0.06), 0.8)
+	var X := func(f: float) -> float: return x0 + w * f
+	var which := q.randi() % 5
+	_throw(a.lerp(b, (x0 + x1) * 0.5) + out * 14.0, (h0 + h1) * 0.5, [Color(1.0, 0.45, 0.32), Color(0.95, 0.25, 0.18), Color(0.3, 0.6, 1.0), Color(0.8, 0.35, 0.95), Color(0.45, 0.6, 1.0)][which], maxf(170.0, w * l * 2.0))
+	match which:
+		0:  # a sun going down behind water
+			for k in 6:
+				_lit(a, b, x0, x1, h0 + tall * (0.34 + 0.11 * k), h0 + tall * (0.45 + 0.11 * k), out, Color(1.0, 0.45, 0.22).lerp(Color(0.42, 0.12, 0.62), k / 5.0))
+			_lit_disc(a, b, X.call(0.5), h0 + tall * 0.44, tall * 0.26, out, Color(1.0, 0.86, 0.36))
+			for k in 4:
+				_lit(a, b, x0, x1, h0 + tall * 0.085 * k, h0 + tall * 0.085 * (k + 1), out, Color(0.16, 0.1, 0.5) if k % 2 == 0 else Color(0.95, 0.35, 0.5), 2.0)
+		1:  # a bottle on red
+			_lit(a, b, x0, x1, h0, h1, out, Color(0.92, 0.1, 0.14))
+			_lit_disc(a, b, X.call(0.5), h0 + tall * 0.5, tall * 0.38, out, Color(1.0, 0.8, 0.25))
+			_lit(a, b, X.call(0.4), X.call(0.6), h0 + tall * 0.12, h0 + tall * 0.62, out, Color(0.1, 0.5, 0.35), 2.0)
+			_lit(a, b, X.call(0.46), X.call(0.54), h0 + tall * 0.6, h0 + tall * 0.88, out, Color(0.1, 0.5, 0.35), 2.0)
+			_lit(a, b, X.call(0.4), X.call(0.6), h0 + tall * 0.28, h0 + tall * 0.44, out, Color(1.0, 0.95, 0.9), 2.4)
+		2:  # a car seen from the side
+			for k in 5:
+				_lit(a, b, x0, x1, h0 + tall * 0.2 * k, h0 + tall * 0.2 * (k + 1), out, Color(0.08, 0.72, 0.95).lerp(Color(0.1, 0.2, 0.75), k / 4.0))
+			_lit(a, b, X.call(0.1), X.call(0.9), h0 + tall * 0.28, h0 + tall * 0.46, out, Color(1.0, 0.92, 0.3), 2.0)
+			_lit(a, b, X.call(0.3), X.call(0.68), h0 + tall * 0.44, h0 + tall * 0.62, out, Color(1.0, 0.92, 0.3), 2.0)
+			_lit(a, b, X.call(0.36), X.call(0.62), h0 + tall * 0.47, h0 + tall * 0.57, out, Color(0.1, 0.12, 0.3), 2.4)
+			for e: float in [0.27, 0.73]:
+				_lit_disc(a, b, X.call(e), h0 + tall * 0.27, tall * 0.11, out, Color(0.06, 0.06, 0.12))
+		3:  # slanted bands of colour
+			for k in 7:
+				_lit(a, b, X.call(k / 7.0), X.call((k + 1) / 7.0), h0, h1, out, [Color(1.0, 0.2, 0.55), Color(0.55, 0.2, 0.95), Color(0.12, 0.75, 1.0)][k % 3])
+				_lit(a, b, X.call(k / 7.0), X.call((k + 1) / 7.0), h0 + tall * (0.1 + 0.09 * k), h0 + tall * (0.3 + 0.09 * k), out, Color(1.0, 0.95, 0.9), 2.0)
+		_:  # a flag for a race
+			for y in 5:
+				for x in 7:
+					_lit(a, b, X.call(x / 7.0), X.call((x + 1) / 7.0), h0 + tall * y / 5.0, h0 + tall * (y + 1) / 5.0, out, Color(0.95, 0.97, 1.0) if (x + y) % 2 == 0 else Color(0.08, 0.3, 0.95))
+
+
+## A billboard on legs on the front edge of a roof, facing the street.
+func _roof_board(q: PackedVector2Array, h: float, tall: float) -> void:
+	var g := RandomNumberGenerator.new()
+	g.seed = hash(Vector2i(q[0].round()) * 3 + Vector2i(q[2].round()))
+	var mid := (q[0] + q[2]) * 0.5
+	if tall < 24.0 or g.randf() > (0.4 if tall > 100.0 else 0.5):
+		return
+	var best := -1  # the edge that faces the street most
+	var low := 9.0
+	for k in 4:
+		var o_ := ((q[k] + q[(k + 1) % 4]) * 0.5 - mid).normalized()
+		if o_.dot(away) < low and q[k].distance_to(q[(k + 1) % 4]) > 40.0:
+			low = o_.dot(away)
+			best = k
+	if best < 0:
+		return
+	var a := q[best].lerp(mid, 0.14)
+	var b := q[(best + 1) % 4].lerp(mid, 0.14)
+	var out := (b - a).orthogonal().normalized()
+	if out.dot((a + b) * 0.5 - mid) < 0.0:
+		out = -out
+	var l := a.distance_to(b)
+	var w := clampf((84.0 if tall > 100.0 else 66.0) / l, 0.3, 0.92)
+	var x0 := (1.0 - w) * g.randf_range(0.2, 0.8)
+	for e: float in [0.12, 0.5, 0.88]:
+		upright(a.lerp(b, x0 + w * e), h, h + 16.0, 2.4, (b - a) / l)
+	_screen(a, b, x0, x0 + w, h + 13.0, h + 13.0 + w * l * 0.5, out, g)

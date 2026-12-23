@@ -121,6 +121,7 @@ func _ready() -> void:
 	for n: Node2D in [roadside.air_dolls, roadside.air]:  # (what flies goes behind a building as the car does)
 		world.move_child(n, towers.layer.get_index())
 	street.band = Vector2(900.0, 130.0)  # (so much stands here that it is gathered into fewer drawings)
+	_weather(racing if racing in ["duel", "knockout"] else "", _lines() == "winter")
 	city = _place()
 	road = PackedVector2Array()
 	widths = PackedFloat32Array()
@@ -150,6 +151,8 @@ func _ready() -> void:
 
 ## The city's own background; and the crowd in the stadium, heard from the stadium (a roar now and then on match day).
 func _ambience_here() -> String:
+	if weather != null and night.rain > 0.35 and not weather.snows:
+		return "rain"
 	return "" if state == "home" or city == null else _amb_name()
 
 
@@ -258,6 +261,8 @@ func _reset() -> void:
 		seen_lap = [0, clock, 0.0]
 	elif race != null:
 		race.reset()
+	if weather != null:
+		weather.again()
 	_found()
 	for p: Dictionary in roadside.put_back():  # (whatever was knocked over stands again)
 		p.erase("down")

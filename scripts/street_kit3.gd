@@ -412,6 +412,8 @@ static func pier(jobs: Array, base: Vector2, out: Vector2, length: float, r: Ran
 		jobs.append(["disc", base - along * 9.0 + out * x, 1.6, Color(PENCIL, 0.75)])
 		jobs.append(["disc", base + along * 9.0 + out * x, 1.6, Color(PENCIL, 0.75)])
 		x += 22.0
+	for k in 3:
+		Kit.shine(base + along * (9.0 if k % 2 == 0 else -9.0) + out * length * (0.25 + k * 0.35), 13.0, Color(1.0, 0.84, 0.56), 74.0)
 	var spots: Array = []  # where boats can tie up
 	x = 30.0
 	while x < length - 20.0:
@@ -427,6 +429,7 @@ static func boat(jobs: Array, c: Vector2, fwd: Vector2, r: RandomNumberGenerator
 	var L := r.randf_range(18.0, 34.0)
 	var B := L * r.randf_range(0.3, 0.38)
 	var hull := PackedVector2Array([c - fwd * L * 0.5 - side * B * 0.45, c + fwd * L * 0.2 - side * B * 0.5, c + fwd * L * 0.5, c + fwd * L * 0.2 + side * B * 0.5, c - fwd * L * 0.5 + side * B * 0.45])
+	Kit.shine(c, 12.0, Color(1.0, 0.84, 0.56), 58.0)
 	if moving:  # the wake: a widening V of broken water behind it
 		for e: float in [-1.0, 1.0]:
 			var w := PackedVector2Array()
@@ -446,6 +449,7 @@ static func boat(jobs: Array, c: Vector2, fwd: Vector2, r: RandomNumberGenerator
 			pen.prism(hull, 0.0, 5.0, 10, paint, Color(0.88, 0.72, 0.52), 1.9)
 			if sail:
 				pen.upright(c, 5.0, 46.0, 1.5, pen.across)
+				pen.small_box(obox(c, fwd, Vector2(1.6, 1.6)), 45.0, 49.0, 10, Color(1.0, 0.88, 0.45), Color(1.0, 0.88, 0.45), 1.0)  # (its light at night)
 				for e: Array in [[fwd * L * 0.42, Color(0.97, 0.95, 0.88)], [-fwd * L * 0.4, paint]]:
 					var tack: Vector2 = c + (e[0] as Vector2)
 					for q: Array in [[c, 9.0, Vector2(0.2, 0.2)], [tack, 9.0, Vector2(0.26, 0.2)], [c, 44.0, Vector2(0.2, 0.05)]]:
@@ -453,7 +457,8 @@ static func boat(jobs: Array, c: Vector2, fwd: Vector2, r: RandomNumberGenerator
 					pen.line(c, tack, 9.0, 9.0, 1.3)
 					pen.line(tack, c, 9.0, 44.0, 1.3)
 			else:
-				pen.small_box(obox(c - fwd * L * 0.08, fwd, Vector2(L * 0.16, B * 0.3)), 5.0, 12.0, 10, Color(0.6, 0.76, 0.86), Color(0.96, 0.95, 0.9), 1.5))
+				pen.small_box(obox(c - fwd * L * 0.08, fwd, Vector2(L * 0.16, B * 0.3)), 5.0, 12.0, 10, Color(0.6, 0.76, 0.86), Color(0.96, 0.95, 0.9), 1.5)
+				pen.small_box(obox(c - fwd * L * 0.08, fwd, Vector2(1.8, 1.8)), 12.0, 15.0, 10, Color(1.0, 0.88, 0.45), Color(1.0, 0.88, 0.45), 1.0))
 		return
 	Kit.fill(jobs, hull, PAPER)
 	jobs.append(["poly_c", closed(hull), 1.2, Color(PENCIL, 0.85)])

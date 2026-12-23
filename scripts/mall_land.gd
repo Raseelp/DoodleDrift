@@ -89,6 +89,8 @@ func _pave(_jobs: Array, p: PackedVector2Array, col: Color, soft := 34.0, over :
 
 
 func start() -> void:
+	if g.get("night") != null:  # (its roads are painted blue: they are no water, and mirror nothing until they are wet)
+		g.night.mat.set_shader_parameter("sea", 0.0)
 	todo = [_tarmac.bind(0), _tarmac.bind(1), _tarmac.bind(2), _tarmac.bind(3), _lap_wash, _paint_road, _wear, _outskirts, _mall, _entrance, _super, _field_a, _field_s, _field_d, _edges_w, _edges_e, _market_row, _fuel, _burger, _way_in, _rank, _plaza, _garden, _fair, _deck, _greenhouse, _median, _walls, _lamps, _rubber, _signs, _lap_paint]
 	all = todo.size()
 
@@ -1478,6 +1480,7 @@ func _lamps() -> void:
 
 ## The lot's own lamps: high, two heads each.
 func _tall_lamp(jobs: Array, at: Vector2) -> void:
+	Kit.shine(at, 112.0, Color(1.0, 0.93, 0.78), 330.0)
 	jobs.append(["disc", at + Kit.SUN * 8.0, 8.0, Color(0.12, 0.12, 0.16, 0.14)])
 	Kit.stand(jobs, Ink._ob(at, Vector2.RIGHT, 6.0, 6.0), 118.0, func(pen) -> void:
 		pen.drum(at, 7.0, 0.0, 12.0, GOLD, GOLD, -pen.away, 1.5)

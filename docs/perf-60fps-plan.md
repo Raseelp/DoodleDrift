@@ -531,3 +531,15 @@ Looked at and left: on the endless road a street square keeps showing scenery wh
 far from the car (before, it went with its piece). Over ~237,000 px of road no new piece was ever laid over such a leftover,
 so a fix that cleared them was written, measured, found to change nothing and taken out again.
 Not measured on the phone since the two bug passes.
+
+### 2026-12-23: the camera that moves in steps, with the FPS steady (Raseel, elimination, mostly while drifting)
+- **Not the camera's maths.** On the PC, 60 s of real steering in the elimination and in just drive (84 to 89% drifting):
+  the camera's step changes by 0.1 px or less from frame to frame; every one over 1 px was a knock or a landing.
+- **Likely cause, not yet seen on the phone:** the screen going back to 120 Hz at a touch. The game asks Android for 60
+  (game.gd `_sixty`), but with the kind meant for films. In Android 12 to 14's source (RefreshRateSelector.cpp) that
+  kind lets a touch raise the screen to its fastest; the kind for games blocks it. At 120 Hz, 60 frames a second are
+  held for 1, 2 or 3 refreshes unevenly: steps, with the FPS meter still at 60. Holding a side is a touch.
+- **Changed:** `setFrameRate(60, 1, 1)` to `(60, 0, 1)`.
+- **To check on the phone:** the screen's rate (`dumpsys display` / `SurfaceFlinger`) while holding a side, before and after.
+- **If steps remain:** the game's own 60 timer and the screen's 60 are two clocks that drift past each other; next try
+  is letting the screen alone set the pace.

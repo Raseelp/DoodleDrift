@@ -805,6 +805,18 @@ static func shine(p: Vector2, h: float, col: Color, reach: float, kind := "lamp"
 		lit.append({"p": p, "h": h, "col": col, "reach": reach, "kind": kind})
 
 
+## A floodlight's head at p, h up, and its beam down to the ground at `to` (night_glow.gd "flood").
+static func flood(p: Vector2, h: float, to: Vector2, reach: float) -> void:
+	if lit != null and not old:
+		lit.append({"p": p, "h": h, "to": to, "col": Color(0.93, 0.97, 1.0), "reach": reach, "kind": "flood"})
+
+
+## A lamp on a deck: its light falls on the deck at height z, not on the ground or the water far below it.
+static func deck_lamp(p: Vector2, toward: Vector2, z: float, tall: float) -> void:
+	if lit != null and not old:
+		lit.append({"p": p + toward * 20.0, "h": tall, "z": z, "col": Color(1.0, 0.8, 0.5), "reach": 135.0, "kind": "lamp"})
+
+
 ## A street lamp at `p` reaching over the road (`toward`): its post, arm and head, and a faint warm pool.
 static func lamp(jobs: Array, p: Vector2, toward: Vector2, r: RandomNumberGenerator) -> void:
 	shine(p + toward * 20.0, 45.0, Color(1.0, 0.8, 0.5), 135.0)

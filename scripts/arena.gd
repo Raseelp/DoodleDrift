@@ -569,6 +569,16 @@ func _rig() -> void:
 			_write("2" if e < 0.0 else "1", at + u * 22.0 * e, u, 99.0, 26.0)
 			pen.level(at - u * 46.0, at + u * 46.0, 99.0 + 21.0 * e, 1.7)
 			pen.stroke(at + u * 46.0 * e, at + u * 46.0 * e, 78.0, 120.0, u * 1.7, 0.0)
+	for e: Vector2 in [Vector2(-1, -1), Vector2(0, -1), Vector2(1, -1), Vector2(1, 1), Vector2(0, 1), Vector2(-1, 1)]:  # after dark: from the lip down to the grass
+		var to := MID + e * (HALF - Vector2(DEEP, DEEP)) * Vector2(0.6, 0.35)
+		var from := MID + e * (HALF - Vector2(66.0, 49.0))
+		var best := lip[0]
+		for q in lip:
+			if q.distance_squared_to(from) < best.distance_squared_to(from):
+				best = q
+		Kit.flood(best, ROOF + 4.0, to, 200.0)
+	for x: float in [-190.0, 0.0, 190.0]:
+		Kit.shine(MID + Vector2(x, 0.0), 0.0, Color(0.42, 0.44, 0.46), 230.0, "pool")
 	var rim := loop(-6.0)
 	for k in range(0, n, 4):
 		pen.upright(rim[k], ROOF - 2.0, ROOF + 26.0, 1.2, pen.across)

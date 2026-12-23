@@ -44,7 +44,9 @@ func _sixty() -> void:
 			var kind: String = v.getClass().getName()  # (the game's own view, inside the window's layouts)
 			if kind.contains("Godot") and kind.contains("View"):
 				var sf = v.getHolder().getSurface()
-				sf.setFrameRate(60.0, 1, 1)  # (a fixed source at 60, and change the screen's rate for it)
+				# (0: the kind for games, 1: change the screen's rate for it. With the kind for films (1) Android puts the screen
+				# back up to its fastest at a touch, so holding a side to drift could bring the judder back.)
+				sf.setFrameRate(60.0, 0, 1)
 				return
 			if kind.contains("Layout") or kind.contains("DecorView") or kind.contains("ViewGroup"):
 				for k in v.getChildCount():

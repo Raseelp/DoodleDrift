@@ -11,6 +11,7 @@ extends Node
 ## One small vertex shader on the world does the projection; the car's own height and its jumps are
 ## handled in drift.gd with height_at().
 
+const Kit = preload("res://scripts/street_kit.gd")
 const TILE_WORLD := 9000.0  # world px one noise tile covers (hills a few thousand px across)
 const NOISE_PX := 256
 const AMPS := {"downtown": 0.0, "docks": 0.0, "industrial": 0.0, "highway": 70.0, "pass": 150.0}
@@ -800,6 +801,7 @@ func _deck_end(s: Solid, c: Vector2, u: Vector2, half_w: float, flat: float, hgt
 	while lt < flat:  # lamp posts, alternate sides, their arms over the lanes
 		var lh: float = hgt.call(lt)
 		lamp(s, c + u * lt + n * side * (half_w - 3.0), lh + 7.0, -n * side, 52.0, u)
+		Kit.deck_lamp(c + u * lt + n * side * (half_w - 3.0), -n * side, lh, 57.0)
 		side = -side
 		lt += 170.0
 	# a direction sign on the parapet facing the traffic: a green board on two legs
@@ -991,6 +993,7 @@ func river(c: Vector2, v: Vector2, line: PackedVector2Array, road_half: float, e
 			s.line(a, b, ha + 15.0, hbb + 15.0, 1.2, Color(0.4, 0.42, 0.46, 0.9))
 			if k % 6 == 3 and e > 0.0:
 				lamp(s, a, ha + 8.0, -Vector2(nrm.call(k)), 50.0, (b - a).normalized())
+				Kit.deck_lamp(a, -Vector2(nrm.call(k)), ha, 56.0)
 	var node := s.build(parent, uvh_mat)
 	decks.append({"node": node, "end_len": end_len})
 	decks.append({"node": water, "end_len": end_len})  # (its material is the shared gorge_mat: never forgotten)

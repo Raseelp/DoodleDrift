@@ -1,13 +1,18 @@
 extends Node
 ## The time of day and the weather over a map: the colour of the hour laid over the whole drawing, and what is lit in it.
 ## One small picture of all the light (a quarter of the screen each way) is drawn with the lamps, the cars' lights and the
-## rest, and night_shade() puts drawing, hour and light together. Windows and lamps that the building pen has painted in
+## rest (night_glow.gd), SHADE puts drawing, hour and light together, and rain or snow falls over it (night_falls.gd). Windows and lamps that the building pen has painted in
 ## LIT (a colour nothing else has) are left shining. In plain daylight nothing of it runs.
-## Any map can have it: make one, setup(map), then set `hour` (and `rain`, `mist`) as it goes. Only the checkpoint rush does.
+## Any map can have it: make one, setup(map), then set `hour` (and `rain`, `mist`) as it goes: the checkpoint rush (rush_sky.gd), and
+## the races and just drive (map_weather.gd). With `town` its windows, signs and screens have colours of their own: the pen paints each
+## in a KEY (red full, no green, and how much blue says which colour of Ink.GLOW), and it is turned into that colour here.
 
 const DrawNode = preload("res://scripts/draw_node.gd")
 const Kit = preload("res://scripts/street_kit.gd")
 const Vehicles = preload("res://scripts/vehicles.gd")
+const Ink = preload("res://scripts/ink.gd")
+const Glow = preload("res://scripts/night_glow.gd")
+const Falls = preload("res://scripts/night_falls.gd")
 const PART := 4.0  # the light's picture is this much smaller than the screen
 const ROUND := 7.0  # hours (of its own) in a day
 ## The light through one round: [hour, its colour]. 0 is a clear morning.
@@ -18,23 +23,23 @@ const HOURS := [
 	[7.0, Color(1.0, 1.0, 1.0)]]
 const SHADE := """shader_type canvas_item;
 render_mode unshaded, blend_disabled;
+uniform float sea = 1.0;  // whether what is painted blue here is water (the airport's tarmac isn't)
 uniform sampler2D screen_tex : hint_screen_texture, repeat_disable, filter_linear;
 uniform sampler2D light_tex : repeat_disable, filter_linear;
 uniform sampler2D noise : repeat_enable, filter_linear;
 uniform vec3 hour = vec3(1.0);
 uniform float dark = 0.0;
-uniform float rain = 0.0;
 uniform float wet = 0.0;
 uniform float mist = 0.0;
 uniform vec2 at = vec2(0.0);
 uniform vec2 size = vec2(720.0, 1280.0);
 uniform float t = 0.0;
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void fragment() {
 	vec3 c = textureLod(screen_tex, SCREEN_UV, 0.0).rgb;
 	vec2 q = SCREEN_UV * size;
 	vec3 light = texture(light_tex, SCREEN_UV).rgb;
-	float water = smoothstep(0.1, 0.26, c.b - c.r) * dark;  // (and on the sea, always)
+	float water = smoothstep(0.1, 0.26, c.b - c.r) * dark * sea;  // (and on the sea, always)
+	//KEY
 	float mirror = max(wet, water);
 	if (mirror > 0.01) {  // a wet road: every lamp again below itself, drawn out long
 		float shake = (texture(noise, (q + at) / 340.0).r - 0.5) * 0.02;
@@ -50,6 +55,7 @@ void fragment() {
 	vec3 shown = c * (hour + light * max(vec3(0.0), vec3(1.04) - hour));
 	shown += light * light * 0.1 * dark;  // (the air itself, close to a lamp)
 	shown = mix(shown, bulb, lit * dark);
+	//LIT
 	if (mist > 0.01) {
 		vec2 w = (q + at) / vec2(2600.0, 1900.0);
 		float m = texture(noise, w + vec2(t * 0.0035, 0.0)).r * 0.5 + texture(noise, w * 1.7 - vec2(t * 0.005, t * 0.002)).r * 0.5;
@@ -57,25 +63,44 @@ void fragment() {
 		float far = 1.0 - SCREEN_UV.y;  // (thicker further off)
 		shown = mix(shown, veil, clamp((0.18 + 0.5 * smoothstep(0.2, 0.8, m)) * (0.55 + 0.75 * far) * mist, 0.0, 0.62));
 	}
-	if (rain > 0.01) {  // short strokes of the pen, three deep
-		for (int i = 0; i < 3; i++) {
-			float s = 1.0 + float(i) * 0.45;
-			vec2 p = q * s;
-			p.x += p.y * 0.16;
-			float col = floor(p.x / 22.0);
-			float fall = t * (1250.0 + 260.0 * float(i)) * (0.85 + 0.3 * hash(vec2(col, float(i))));
-			vec2 cell = vec2(col, floor((p.y - fall) / 190.0));
-			vec2 f = vec2(fract(p.x / 22.0), fract((p.y - fall) / 190.0));
-			float h = hash(cell + float(i) * 17.0);
-			float on = step(h, rain * 0.42);
-			float line = 1.0 - smoothstep(0.028, 0.062, abs(f.x - 0.2 - 0.6 * fract(h * 91.0)));
-			float len = smoothstep(0.0, 0.05, f.y) * (1.0 - smoothstep(0.16, 0.24, f.y));
-			vec3 drop = mix(vec3(0.34, 0.38, 0.5), vec3(0.75, 0.82, 0.95), dark) + light * 0.4;
-			shown = mix(shown, drop, on * line * len * 0.5 / s);
-		}
-	}
 	COLOR = vec4(shown, 1.0);
 }
+"""
+## What the picture does more with coloured lights (`town`): the KEY is its colour before anything else is worked out from it.
+const KEY := """float key = smoothstep(0.95, 0.985, c.r) * (1.0 - smoothstep(0.03, 0.1, c.g));
+	vec3 glow = textureLod(glows, vec2(c.b, 0.5), 0.0).rgb;
+	c = mix(c, glow, key);"""
+## The same for the building pen in a town: each house has its own light (old yellow, white, or both; a blue screen or a pink one here and
+## there), and what is painted as a sign (shade 4 and up: ink.gd _lit) is lit in its colour. It goes on house by house as it gets dark.
+const TOWN := """
+	if (shade > 3.5) {
+		float which = floor(shade - 3.5);
+		COLOR.rgb = mix(COLOR.rgb, vec3(0.978, 0.973, 0.957), 0.4);  // (by day a painted board)
+		if (night > 0.1 + 0.4 * fract(which * 0.37) && COLOR.a > 0.9) COLOR.rgb = vec3(1.0, 0.0, (which + 0.5) / GLOWS);
+	} else if (night > 0.0 && COLOR.a > 0.9) {
+		vec2 n = vec2(0.0);
+		float share = 0.0;
+		if (pic < 0.5) { n = vec2(14.0, 12.0); share = 0.5; }
+		else if (pic < 1.5) { n = vec2(12.0, 12.0); share = 0.45; }
+		else if (pic < 2.5) { n = vec2(14.0, 12.0); share = 0.3; }
+		else if (pic > 4.5 && pic < 5.5) { n = vec2(8.0, 6.0); share = 0.8; }
+		else if (pic > 7.5 && pic < 8.5) { n = vec2(8.0, 4.0); share = 0.55; }
+		if (n.x > 0.0 && t.r > 0.4) {
+			float h = fract(sin(dot(floor(UV * n), vec2(12.9898, 78.233))) * 43758.5453);
+			if (h < share * night) {
+				vec3 own = floor(c.rgb * 50.0 + 0.5);
+				float who = fract(dot(own, vec3(0.173, 0.419, 0.297)));
+				float odd = fract(h * 5227.3);
+				float old = odd < 0.5 ? 0.0 : 1.0;
+				float which = who < 0.4 ? old : (who < 0.72 ? 2.0 + old : (fract(odd * 7.0) < 0.5 ? old : 2.0 + old));
+				if (odd > 0.955) which = 4.0;
+				else if (odd > 0.925) which = 5.0;
+				COLOR.rgb = vec3(1.0, 0.0, (which + 0.5) / GLOWS);
+			}
+		} else if (pic > 8.5 && pic < 10.5 && raw.r > 0.965 && raw.g > 0.82 && raw.g < 0.965 && raw.b < 0.79 && night > 0.25) {
+			COLOR.rgb = vec3(1.0, 0.95, 0.0);  // (a street lamp's head)
+		}
+	}
 """
 ## What the building pen (ink.gd CODE) does more at night: some panes, and what is painted lamp yellow, come out in LIT.
 const PANES := """
@@ -123,6 +148,14 @@ var was_speed := 0.0
 var black: ColorRect
 var tended := 0.0
 var cars: Array = []  # other cars' [place, heading, which car] this frame
+var mine := ""  # the car you drive, if the map doesn't say (just drive)
+var town := false  # coloured windows and signs, and lamps of two kinds (set before setup)
+var always := false  # it is shown whatever the map is doing (set before setup): the rush turns it to day under its notes
+var snows := false  # what falls is snow (set before setup)
+var phones: Array = []  # the people near the car who hold one up
+var glow: Glow
+var falls: Falls
+var drew := false  # the last picture had something in it that moves by itself (_draw_light)
 
 
 func setup(game: Node) -> void:
@@ -159,6 +192,9 @@ func setup(game: Node) -> void:
 	spot.width = 64
 	spot.height = 64
 	beam = _beam()
+	glow = Glow.new()
+	vp.add_child(glow)
+	glow.setup(self)
 	layer = CanvasLayer.new()
 	layer.layer = 3  # (over the drawing, under the gauge)
 	add_child(layer)
@@ -168,6 +204,9 @@ func setup(game: Node) -> void:
 	mat = ShaderMaterial.new()
 	var sh := Shader.new()
 	sh.code = SHADE
+	if town:
+		sh.code = SHADE.replace("//KEY", KEY).replace("//LIT", "shown = mix(shown, glow, key * dark);").replace("uniform vec3 hour", "uniform sampler2D glows : repeat_disable, filter_nearest;\nuniform vec3 hour")
+		mat.set_shader_parameter("glows", Ink.glows())
 	mat.shader = sh
 	mat.set_shader_parameter("light_tex", vp.get_texture())
 	mat.set_shader_parameter("noise", g.depth.noise_tex)
@@ -175,14 +214,28 @@ func setup(game: Node) -> void:
 	glass.material = mat
 	glass.visible = false
 	layer.add_child(glass)
+	falls = Falls.new()
+	falls.setup(snows, view)
+	falls.visible = false
+	falls.material.set_shader_parameter("light_tex", vp.get_texture())
+	falls.material.set_shader_parameter("noise", g.depth.noise_tex)
+	layer.add_child(falls)
 	var ink: ShaderMaterial = g.towers.mat  # (this map's own: the others' pen stays as it is)
-	ink.shader.code = ink.shader.code.replace("varying flat float pic;", "uniform float night = 0.0;\nvarying flat float pic;").replace("	COLOR.a *= step(back", PANES + "	COLOR.a *= step(back")
+	var pen := ink.shader.code.replace("varying flat float pic;", "uniform float night = 0.0;\nvarying flat float pic;")
+	if town:  # (last of all: a map that makes what stands there paler must not pale the lights)
+		pen = pen.replace("	vec4 c = ", "	vec3 raw = COLOR.rgb;  // (as it was painted: the airport's pens change it)\n	vec4 c = ")
+		ink.shader.code = pen.substr(0, pen.rfind("}")) + TOWN.replace("GLOWS", "%.1f" % Ink.GLOW.size()) + "}\n"
+		Ink.lit = lamps
+	else:
+		ink.shader.code = pen.replace("	COLOR.a *= step(back", PANES + "	COLOR.a *= step(back")
 	Kit.lit = lamps
 
 
 func _exit_tree() -> void:
 	if is_same(Kit.lit, lamps):  # (the next run may have put its own there already)
 		Kit.lit = null
+	if is_same(Ink.lit, lamps):
+		Ink.lit = null
 
 
 ## One lamp's beam: it opens out, soft at its edges, brightest near the car. Forward is +x, its middle is y 0.5. The widening
@@ -212,7 +265,7 @@ static func light_at(at_hour: float) -> Color:
 
 
 ## A lamp at p, h up, that shines `reach` px round itself on the ground. `kind`: "lamp", "sign" (glows, hardly reaches the
-## ground) or "blink". It goes when the road behind the car has passed `end`.
+## ground), "house" (its windows' light on the ground before it) or "blink". It goes when the road behind the car has passed `end`.
 func lamp(p: Vector2, h: float, col: Color, reach: float, end: float, kind := "lamp") -> void:
 	lamps.append({"p": p, "h": h, "col": col, "reach": reach, "end": end, "kind": kind})
 
@@ -223,49 +276,66 @@ func _process(delta: float) -> void:
 		black.size = g.view
 		vp.size = Vector2i(g.view / PART)
 		mat.set_shader_parameter("size", g.view)
+		falls.fit(g.view)
 	tended += delta
 	if tended > 0.5:  # (by day too: they would pile up)
 		tended = 0.0
 		_prune()
-	var want: float = 1.0 if g.state in ["play", "rest", "crashed"] else 0.0  # (also under a pause: turned to day there, the time seemed to have gone on)
+	glow.tend()
+	var want: float = 1.0 if always or g.state in ["play", "rest", "crashed"] else 0.0  # (also under a pause: turned to day there, the time seemed to have gone on)
 	shown = move_toward(shown, want, delta / 0.5)
 	var e := smoothstep(0.0, 1.0, shown)
 	tint = Color.WHITE.lerp(light_at(hour).lerp(Color(0.62, 0.67, 0.74) * light_at(hour).get_luminance(), rain * 0.35), e)
 	tint.a = 1.0
 	dark = smoothstep(0.8, 0.46, tint.get_luminance())
 	if not get_tree().paused:  # (the road doesn't get wet or dry while the game is held)
-		wet = move_toward(wet, clampf(rain * 1.25, 0.0, 1.0), delta / (5.0 if rain > 0.25 else 22.0))
-	var on := tint.get_luminance() < 0.995 or rain * e > 0.01 or mist * e > 0.01 or wet * e > 0.01
+		wet = move_toward(wet, 0.0 if snows else clampf(rain * 1.25, 0.0, 1.0), delta / (5.0 if rain > 0.25 else 22.0))
+	var on: bool = (tint.get_luminance() < 0.995 or rain * e > 0.01 or mist * e > 0.01 or wet * e > 0.01) and g.world.is_visible_in_tree()  # (a map hidden behind a page costs nothing)
 	glass.visible = on
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if dark > 0.0 else SubViewport.UPDATE_DISABLED
+	falls.visible = on and rain * e > 0.01
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on and dark > 0.0 else SubViewport.UPDATE_DISABLED
 	g.towers.mat.set_shader_parameter("night", dark)
 	if not on:
 		return
 	var now := tint.lerp(Color(1.06, 1.08, 1.16), flash * e * 0.75)
 	mat.set_shader_parameter("hour", Vector3(now.r, now.g, now.b))
-	mat.set_shader_parameter("dark", dark)
-	mat.set_shader_parameter("rain", rain * e)
-	mat.set_shader_parameter("wet", wet * e)
 	mat.set_shader_parameter("mist", mist * e)
-	mat.set_shader_parameter("t", fmod(g.clock, 600.0))
-	mat.set_shader_parameter("at", (g.cam.get_screen_center_position() as Vector2).rotated(-g.cam_rot) * g.cam.zoom.x * g.depth.spread.x)
+	var at: Vector2 = (g.cam.get_screen_center_position() as Vector2).rotated(-g.cam_rot) * g.cam.zoom.x * g.depth.spread.x
+	for m: ShaderMaterial in [mat, falls.material] if falls.visible else [mat]:
+		m.set_shader_parameter("dark", dark)
+		m.set_shader_parameter("wet", wet * e)
+		m.set_shader_parameter("t", fmod(g.clock, 600.0))
+		m.set_shader_parameter("at", at)
+	if falls.visible:
+		falls.material.set_shader_parameter("rain", rain * e)
 	var braking: float = (was_speed - g.speed) / maxf(delta, 0.001)
 	was_speed = g.speed
 	tail = lerpf(tail, 1.0 if braking > 60.0 or g.speed < 20.0 else 0.0, 1.0 - exp(-delta * 9.0))
 	if dark > 0.0:
 		if not get_tree().paused:
 			_tend(delta)
-		pool.queue_redraw()
+		glow.show_now()
+		if Engine.get_process_frames() % 10 == 0:
+			_find_phones()
+		if drew or not flies.is_empty() or not phones.is_empty():
+			pool.queue_redraw()
 
 
 func _prune() -> void:
 	var behind: float = g.lens[0]
+	if behind <= 0.0:  # (a lap: the road stays, and a city has hundreds of them)
+		return
+	var gone := []
 	for k in range(lamps.size() - 1, -1, -1):
 		var l: Dictionary = lamps[k]
 		if not l.has("end"):  # (a street lamp: street_kit.gd only says where)
 			l["end"] = g.lens[g.lens.size() - 1] + 1800.0
 		if float(l["end"]) < behind:
 			lamps.remove_at(k)
+			if k < glow.taken:
+				gone.append(l)
+	if not gone.is_empty():
+		glow.drop(gone)
 
 
 func _tend(delta: float) -> void:
@@ -292,81 +362,41 @@ func _seen_at(p: Vector2, h: float) -> Vector2:
 	return (g.depth.seen(p, h) - g.cam.get_screen_center_position()) * g.cam.zoom + g.view * 0.5
 
 
+## A lamp seen for the first time: when it goes on, and in a town the lamps of some streets are orange, of others white.
+func _first(l: Dictionary) -> void:
+	l["odd"] = randf()
+	var col: Color = l["col"]
+	if town and l["kind"] == "lamp" and col.r > col.b:
+		var q := ((l["p"] as Vector2) / 640.0).floor()
+		var h := fposmod(sin(q.x * 12.9 + q.y * 78.2) * 43758.5, 1.0)
+		l["col"] = (Color(1.0, 0.62, 0.26) if h < 0.45 else Color(0.78, 0.9, 1.0) if h < 0.8 else Color(1.0, 0.86, 0.62)) * col.get_luminance() * 1.15
+
+
 func _spot(n: Node2D, at: Vector2, rad: float, col: Color, flat := 1.0) -> void:
 	n.draw_texture_rect(spot, Rect2(at - Vector2(rad, rad * flat), Vector2(rad * 2.0, rad * 2.0 * flat)), false, Color(col.r, col.g, col.b, 1.0))  # (a Color times a number takes its alpha down with it)
 
 
+## How far off the furthest corner of what is seen is, px (measured: 0.75; a tablet and a phone on its side see much further).
+func _far() -> float:
+	return g.view.length() * 0.8 / minf(g.view.x / 720.0, g.view.y / 1280.0)
+
+
+## What moves by itself: fireflies, and a phone held up here and there. (All that stays where it is, and the cars: night_glow.gd.)
 func _draw_light(n: Node2D) -> void:
 	var z: float = g.cam.zoom.x * g.depth.spread.x
-	var t: float = g.clock
-	var flat := sin(g.PITCH)
-	var room := Rect2(Vector2.ZERO, g.view)
-	for l: Dictionary in lamps:
-		if (l["p"] as Vector2).distance_squared_to(g.pos) > 1960000.0:
-			continue
-		var odd: float = l.get_or_add("odd", randf())
-		var k := smoothstep(0.1 + 0.5 * odd, 0.14 + 0.5 * odd, dark)  # (one after the other as it gets dark)
-		if k <= 0.0:
-			continue
-		if dark < 0.75 and k < 1.0:
-			k *= 0.4 + 0.6 * float(fposmod(sin(t * 40.0 + odd * 60.0), 1.0) > 0.5)  # (they flicker as they come on)
-		var kind: String = l["kind"]
-		if kind == "blink":
-			k *= smoothstep(0.35, 0.5, absf(fposmod(t * 0.9 + odd, 1.0) - 0.5) * 2.0)
-		if not l.has("z"):
-			l["z"] = g._ground(l["p"])
-		var at := _seen_at(l["p"], l["z"])
-		var rad: float = float(l["reach"]) * z
-		if not room.grow(rad).has_point(at):
-			continue
-		var col: Color = l["col"]
-		if kind == "pool":
-			_spot(n, at, rad, col * k, flat)
-			continue
-		if kind != "sign":
-			_spot(n, at, rad, col * (0.52 * k), flat)
-		_spot(n, _seen_at(l["p"], float(l["z"]) + float(l["h"])), (26.0 if kind != "sign" else float(l["reach"]) * 0.6) * z, col * (0.42 * k))
+	drew = not flies.is_empty()
 	for f: Array in flies:
 		var a := smoothstep(0.0, 1.0, f[2]) * (1.0 - smoothstep(7.5, 9.0, f[2])) * smoothstep(-0.1, 0.8, sin(f[2] * 2.4 + f[1]))
 		_spot(n, _seen(f[0], 14.0), 13.0 * z, Color(0.75, 0.95, 0.35) * a)
-	for p: Dictionary in g.crowd.people:  # (a phone held up here and there)
-		var q: Vector2 = p["p"]
-		if fposmod(float(p["rate"]) * 37.0, 1.0) < 0.4 and q.distance_squared_to(g.pos) < 810000.0:
-			_spot(n, _seen(q, 20.0), 15.0 * z, Color(0.8, 0.9, 1.0) * (0.55 * smoothstep(0.3, 0.6, dark)))
-	_car_lights(n, g.pos, g.heading, g.car_id, tail, z)
-	for c: Array in cars:
-		_car_lights(n, c[0], c[1], c[2], 0.0, z)
+	for p: Dictionary in phones:
+		drew = true
+		_spot(n, _seen(p["p"], 20.0), 15.0 * z, Color(0.8, 0.9, 1.0) * (0.55 * smoothstep(0.3, 0.6, dark)))
 
 
-const LONG := 420.0  # px a beam reaches,
-const WIDE := 150.0  # and its picture is to each side
-const TOED := 0.035  # rad each lamp points outward
-
-
-## A car's lamps are where its own model has them (vehicles.gd LAMPS), seen as its picture is: start_page.gd _car_lamps.
-func _car_lights(n: Node2D, p: Vector2, way: float, id: String, brake: float, z: float) -> void:
-	var k := smoothstep(0.15, 0.4, dark)
-	if k <= 0.0:
-		return
-	var m: float = float(Vehicles.handling(id)["CAR_LEN"]) / float(Vehicles.SPECS[id]["len"])
-	var at: Vector3 = Vehicles.LAMPS[id] * m
-	var tall: float = g.SHEET_TILT_COS * g.car_tall
-	var seen := func(v: Vector2, up: float) -> Vector2:
-		v = v.rotated(way - g.cam_rot)
-		return p + Vector2(v.x, v.y * tall - up * 0.5 * g.car_tall).rotated(g.cam_rot)
-	var warm := Color(1.0, 0.93, 0.76) * k
-	for e: float in [-1.0, 1.0]:
-		var lamp_at: Vector2 = seen.call(Vector2(at.x, at.z * e), 0.0)
-		var f := Vector2.from_angle(way + TOED * e)
-		var s := f.orthogonal() * WIDE
-		for q in 6:  # (in pieces: the view gets smaller further off)
-			var u0 := q / 6.0
-			var u1 := (q + 1) / 6.0
-			var a := lamp_at + f * LONG * u0
-			var b := lamp_at + f * LONG * u1
-			n.draw_primitive(PackedVector2Array([_seen(a - s, 0.0), _seen(b - s, 0.0), _seen(b + s, 0.0), _seen(a + s, 0.0)]), PackedColorArray([Color(warm, 1.0), Color(warm, 1.0), Color(warm, 1.0), Color(warm, 1.0)]), PackedVector2Array([Vector2(u0, 0), Vector2(u1, 0), Vector2(u1, 1), Vector2(u0, 1)]), beam)
-		_spot(n, _seen(seen.call(Vector2(at.x, at.z * e), at.y), 0.0), 9.0 * z, warm)  # the glass itself
-		var red := Color(1.0, 0.16, 0.1) * (k * lerpf(0.2, 0.7, brake))
-		_spot(n, _seen(seen.call(Vector2(-float(Vehicles.SPECS[id]["len"]) * 0.49 * m, at.z * 0.95 * e), 0.6 * m), 0.0), 10.0 * z, red * 1.4)
-		_spot(n, _seen(seen.call(Vector2(-float(Vehicles.SPECS[id]["len"]) * 0.62 * m, at.z * e), 0.0), 0.0), lerpf(26.0, 46.0, brake) * z, red)
-	_spot(n, _seen(p, 6.0), 70.0 * z, Color(0.3, 0.3, 0.33) * k)  # (the car itself stays easy to see)
+## Who near the car holds a phone up (looked through only now and then: a city has 150 people).
+func _find_phones() -> void:
+	phones.clear()
+	var far := pow(_far(), 2.0)
+	for p: Dictionary in g.crowd.people:
+		if (p["p"] as Vector2).distance_squared_to(g.pos) < far and fposmod(float(p["rate"]) * 37.0, 1.0) < 0.4:
+			phones.append(p)
