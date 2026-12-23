@@ -689,7 +689,7 @@ func _build(paper_tex: Texture2D) -> void:
 	slick.g = self
 	slick.density = fx.density
 	world.add_child(slick)
-	_trails_under()
+	_wear(_my_car())
 	roadside.setup(self, top)
 	wonders = Wonders.new()
 	add_child(wonders)
@@ -2125,6 +2125,7 @@ func apply_dev(key: String, value: Variant) -> void:
 			if not car_len_px.has(car["sheet"]):
 				car_len_px[car["sheet"]] = _painted_width(car_tex.get_image(), car_px)
 			car_scale = hd["CAR_LEN"] / maxf(8.0, float(car_len_px[car["sheet"]]))
+			_wear(cid)
 		"depth":
 			_set_depth(String(value))
 		"graphics":
@@ -2389,12 +2390,63 @@ func _pipes() -> Array:
 ## The cars' own effects are drawn just under the car, so nothing that comes out of it shows over it, and the tyre smoke
 ## just over it: all of it under whatever the car is under (a bridge, an upper road, a building), and seen through that
 ## only as much as the car is.
+## The look your car was given in the garage (looks.gd): its pictures, made on the phone (car_bake.gd; its own until they are there),
+## and its trail's colour.
+func _wear(id: String) -> void:
+	worn = id
+	var cfg := _load()
+	var mine := _my_car() == id  # (a rival shown driving stays as it is)
+	var how := Looks.on(cfg, id)
+	car_tex = load(CARS[id]["sheet"])
+	if mine:
+		CarBake.ask(get_tree(), cfg, id, func():
+			var made := CarBake.sheet_of(id)
+			if worn == id and made != null:
+				car_tex = made)
+	trail_mat = _trail_mat(id, how["smoke"] if mine else "")
+	_trails_under()
+
+
+func _my_car() -> String:
+	var id := String(_load().get_value("dev", "car", Vehicles.STARTER))
+	return id if CARS.has(id) else Vehicles.STARTER
+
+
+func _trail_mat(id: String, smoke: String) -> ShaderMaterial:
+	if smoke == "":
+		return null
+	var m: ShaderMaterial = trail_kept
+	if m == null:
+		m = depth.make_material(false, "trail")
+		trail_kept = m
+		var warm := Node2D.new()  # (drawn through once from the start, too faint to see: made ready at the first drift it was a jolt)
+		warm.material = m
+		warm.draw.connect(func() -> void: warm.draw_colored_polygon(PackedVector2Array([Vector2.ZERO, Vector2(2, 0), Vector2(0, 2)]), Color(1, 1, 1, 0.004)))
+		world.add_child(warm)
+		RenderingServer.canvas_item_set_custom_rect(warm.get_canvas_item(), true, Rect2(-1e7, -1e7, 2e7, 2e7))
+	Looks.tint_mat(m, id, smoke)
+	return m
+
+
+const Looks = preload("res://scripts/looks.gd")
+const CarBake = preload("res://scripts/car_bake.gd")
+var worn := ""  # the car whose look is on
+var trail_kept: ShaderMaterial
+var trail_mat: ShaderMaterial  # its trail in a colour that was bought (null: its own)
+
+
 func _trails_under() -> void:
+	if trail_mat != null:  # (the same height as the crossing's own material, or as the ground's)
+		for key: String in ["lift_c", "lift_h", "lift_r0", "lift_r1"]:
+			trail_mat.set_shader_parameter(key, (on_upper["mat"] as ShaderMaterial).get_shader_parameter(key) if not on_upper.is_empty() else (Vector2.ZERO if key == "lift_c" else 1.0 if key == "lift_r1" else 0.0))
 	for n: Node2D in [wind, smoke, leaves, dust, wake, tear, mud, slick, fx.over]:
 		var at := top.get_index() + (1 if n == fx.over else 0)
 		world.move_child(n, at - (1 if n.get_index() < top.get_index() else 0))
 		n.use_parent_material = on_upper.is_empty()  # (up on a bridge, they're at its height too)
 		n.material = null if on_upper.is_empty() else on_upper["mat"]
+		if trail_mat != null and n != fx.over:
+			n.use_parent_material = false
+			n.material = trail_mat
 
 
 ## Graphite skids whenever it slides; past a hard slide the tyres start ripping the paper itself.

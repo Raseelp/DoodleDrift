@@ -581,6 +581,21 @@ func _draw_life(n: Node2D) -> void:
 			n.draw_circle(b["p"], 3.0, Color(0.12, 0.12, 0.16, 0.14))
 
 
+## Speed switch (docs/perf-60fps-plan.md): flags, balloons, fountains, steam and standing pigeons are worked out every other
+## frame, in the frames between the crowd's (spectators.gd HALF_RATE), so the two never come together. Pigeons in the air near
+## the car: every frame. False: always every frame.
+const HALF_AIR := true
+
+
+func _air_now() -> bool:
+	if not HALF_AIR or crowd._skip:
+		return true
+	for b: Dictionary in birds:
+		if float(b["t"]) >= 0.0 and (b["p"] as Vector2).distance_squared_to(cam.position) < 810000.0:
+			return true
+	return false
+
+
 ## Over everything: the water of the fountain, and the pigeons.
 func _draw_air(n: Node2D) -> void:
 	var up := Vector2.UP.rotated(cam_rot)
@@ -601,7 +616,7 @@ func _draw_air(n: Node2D) -> void:
 	var dark := PackedVector2Array()
 	var flat: Array = []
 	for b: Dictionary in birds:
-		if (b["p"] as Vector2).distance_to(near) > 900.0:
+		if (b["p"] as Vector2).distance_squared_to(near) > 810000.0 or not on_page(b["p"]):
 			continue
 		var p: Vector2 = (b["p"] as Vector2) + up * float(b["h"]) * 0.45
 		var e: float = b["look"]

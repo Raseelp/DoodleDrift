@@ -108,11 +108,14 @@ var _humps_near: Array = []  # the crests the shader has now (the 4 nearest)  # 
 ## mode: "ground" (the ground's height), "lift" (plus a rise round a point: the upper road where the track
 ## crosses itself), "uvh" (plus a height carried in each corner's UV.x, in thousands of px: decks, piers,
 ## railings, anything that stands up off the ground).
+const Looks = preload("res://scripts/looks.gd")
+
+
 static func shader_code(premul: bool, mode: String) -> String:
 	var extra := ""
 	var inked := mode == "uvh" or mode == "gorge"
 	var keep := "smoothstep(riv_c[i].x, riv_c[i].x + 14.0, road_dist(w, i * 16))"
-	if mode == "lift":
+	if mode == "lift" or mode == "trail":
 		extra = "h += lift_h * (1.0 - smoothstep(lift_r0, lift_r1, distance(w, lift_c)));"
 	elif mode == "uvh":
 		extra = "h += UV.x * 1000.0;"
@@ -213,7 +216,7 @@ void vertex() {
 	%s
 	VERTEX = (inverse(MODEL_MATRIX) * vec4(seen(w, h), 0.0, 1.0)).xy;
 }
-""" % ["blend_premul_alpha" if premul else "blend_mix", SEEN + (INKED if inked else ""), keep, extra + ("\n\tat = vec3(w, h);" if inked else "")]
+""" % ["blend_premul_alpha" if premul else "blend_mix", SEEN + (INKED if inked else ""), keep, extra + ("\n\tat = vec3(w, h);" if inked else "")] + (Looks.TINT_CODE if mode == "trail" else "")
 
 
 func setup(game: Node) -> void:

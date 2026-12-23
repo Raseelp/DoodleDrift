@@ -20,7 +20,7 @@ Built 2026-12-22 (phases 0 and 1 of the to-do list). The numbers are in `scripts
 | Checkpoint rush | the drifting, counted silently |
 | Just drive | nothing |
 
-They are paid at the end and whenever the game is paused, so leaving through the pause loses nothing. The save keeps `[points] earned` (only grows, opens maps) and `[points] left` (to spend, phase 4).
+They are paid at the end and whenever the game is paused, so leaving through the pause loses nothing. The save keeps `[points] earned` (only grows, opens maps) and `[points] left` (to spend in the garage, docs/looks.md).
 
 ## The numbers
 
@@ -31,7 +31,7 @@ They are paid at the end and whenever the game is paused, so leaving through the
 | Parking lot | Inazuma | 10,500 | 2:00 | 14,500 | 850,000 |
 | Winter village | Kaze S2 | 12,500 | 2:00 | 17,000 | 1,700,000 |
 
-Paint prices, proposed only (phase 4 builds the shop): smoke 15,000, wheels 25,000, a plain colour 40,000. At about 4,500 points a minute that is 3, 6 and 9 minutes of driving.
+Paint prices (docs/looks.md, `PRICE` in scripts/looks.gd): smoke 15,000, wheels 25,000, a plain colour 40,000. At about 4,500 points a minute that is 3, 6 and 9 minutes of driving.
 
 ## How it was measured
 

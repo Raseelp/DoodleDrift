@@ -534,6 +534,20 @@ static func top_pic(id: String) -> Texture2D:
 	return _pics[path]
 
 
+const CarBake = preload("res://scripts/car_bake.gd")
+
+
+## Your own car, in the look you gave it (car_bake.gd): from the side, and small from above. A rival's is always car_pic, top_pic.
+static func my_pic(id: String) -> Texture2D:
+	var made := CarBake.side_of(id)
+	return made if made != null else car_pic(id)
+
+
+static func my_top(id: String) -> Texture2D:
+	var made := CarBake.top_of(id)
+	return made if made != null else top_pic(id)
+
+
 static var _cars := {}
 
 

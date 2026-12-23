@@ -1063,6 +1063,7 @@ func _forget_wins() -> void:
 		_set_dev("car", Vehicles.STARTER)
 	garage.refresh()
 	menu.fresh()
+	g._wear(g._my_car())
 
 
 func _game_on(key: String) -> bool:

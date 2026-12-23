@@ -51,7 +51,6 @@ var seen_frame := -1
 var cells := {}  # the loose things by where they stand: Vector2i (a square of CELL px) -> [them]
 var astray: Array = []  # and those that have been knocked (they are looked for wherever they are)
 var far_most := 760.0
-var blob: Texture2D  # a soft round shadow
 const CELL := 512.0
 const NEAR_CAR := 340.0  # px: standing things this near the car are drawn each frame (over it or under it); the rest are drawn once
 var cells_drawn := false
@@ -686,30 +685,21 @@ func _throw_up(c: Variant, k: int) -> void:
 
 ## One of the sheets' pictures, its foot at p of the page, `up` page px higher.
 func _pic(n: Node2D, name_: String, p: Vector2, up := 0.0, ang := 0.0, tint := Color.WHITE, size := 1.0, mid := -1.0, flat := 0.0) -> void:
-	var e: Array = land.head["sprites"][name_]
+	var e: Array = land.spots[name_]
 	var s := land.px / float(land.head["texel"]) * size
 	n.draw_set_transform(p + Vector2(0.0, -up).rotated(YAW), YAW + ang, Vector2(s, s * (1.0 - 0.62 * flat)))  # (flat: lying down, seen from above)
-	var foot := Vector2(e[5], e[6])
-	var wide := Vector2(e[3], e[4])
+	var foot: Vector2 = e[2]
+	var wide: Vector2 = (e[1] as Rect2).size
 	if mid >= 0.0:
 		foot = foot.lerp(wide * 0.5, mid)
 	elif ang != 0.0:  # (it turns about its middle)
 		foot = wide * 0.5
-	n.draw_texture_rect_region(land.sheet[e[0]], Rect2(-foot, wide), Rect2(e[1], e[2], e[3], e[4]), tint)
-
-
-var disc: ImageTexture = null
+	n.draw_texture_rect_region(e[0], Rect2(-foot, wide), e[1], tint)
 
 
 ## A round dot (one small picture: drawing a circle as a many-sided shape costs the phone far more).
 func _dot(n: Node2D, c: Vector2, r: float, col: Color) -> void:
-	if disc == null:
-		var im := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-		for y in 64:
-			for x in 64:
-				im.set_pixel(x, y, Color(1, 1, 1, clampf(32.0 - Vector2(x + 0.5, y + 0.5).distance_to(Vector2(32, 32)), 0.0, 1.0)))
-		disc = ImageTexture.create_from_image(im)
-	n.draw_texture_rect(disc, Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), false, col)
+	n.draw_texture_rect_region(land.sheet["a"], Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), land.disc_at, col)
 
 
 func _shade(n: Node2D, p: Vector2, r: float, a := 0.2) -> void:
@@ -793,19 +783,6 @@ func _in_view(want: Callable) -> Array:
 
 ## Loose things: all their shadows first (one picture, drawn together), then the things.
 func _draw_many(n: Node2D, list: Array, standing_shade := true) -> void:
-	if blob == null:
-		var gr := Gradient.new()
-		gr.set_color(0, Color(0.3, 0.33, 0.55, 1.0))
-		gr.set_color(1, Color(0.3, 0.33, 0.55, 0.0))
-		gr.add_point(0.7, Color(0.3, 0.33, 0.55, 0.85))
-		var t := GradientTexture2D.new()
-		t.gradient = gr
-		t.fill = GradientTexture2D.FILL_RADIAL
-		t.fill_from = Vector2(0.5, 0.5)
-		t.fill_to = Vector2(1.0, 0.5)
-		t.width = 64
-		t.height = 64
-		blob = t
 	n.draw_set_transform(Vector2.ZERO, YAW, Vector2(1.0, 0.6))
 	for o: Dictionary in list:
 		if o.has("whole") or not standing_shade and int(o["state"]) == 0:
@@ -813,7 +790,7 @@ func _draw_many(n: Node2D, list: Array, standing_shade := true) -> void:
 		var r := clampf(float(o["r"]) * 0.8, 6.0, 150.0) if o.has("z0") else 11.0
 		var a := 0.2 - 0.12 * clampf(float(o["z"]) / 60.0, 0.0, 1.0)
 		var at_ := ((o["p"] as Vector2) + Vector2(r * 0.35, -r * 0.2).rotated(YAW)).rotated(-YAW) / Vector2(1.0, 0.6)
-		n.draw_texture_rect(blob, Rect2(at_ - Vector2(r, r) * 1.15, Vector2(r, r) * 2.3), false, Color(1, 1, 1, a * 1.15))
+		n.draw_texture_rect_region(land.sheet["a"], Rect2(at_ - Vector2(r, r) * 1.15, Vector2(r, r) * 2.3), land.blob_at, Color(1, 1, 1, a * 1.15))
 	for o: Dictionary in list:
 		if not o.has("z0"):
 			_pic(n, o["name"], o["p"], float(o["z"]) * 0.75, o["ang"])
@@ -841,8 +818,12 @@ func _draw_folk(n: Node2D, back: bool) -> void:
 	if fr != folk_frame:  # (who is on the screen: looked for once a frame, for both layers)
 		folk_frame = fr
 		folk_seen.clear()
-		for f in folk:
-			if _seen(f["p"]):
+		var half := view / cam.zoom * 0.5  # (as _seen, worked out once for all of them)
+		var mid := cam.get_screen_center_position()
+		var turn := Transform2D(-cam_rot, Vector2.ZERO)
+		for f: Dictionary in folk:
+			var d := turn * ((f["p"] as Vector2) - mid)
+			if absf(d.x) < half.x + 160.0 and d.y > -half.y - 160.0 and d.y < half.y + 340.0:
 				if not f.has("nm"):
 					f["nm"] = ["man0%d" % int(f["coat"]), "man1%d" % int(f["coat"]), "man2%d" % int(f["coat"])]
 				folk_seen.append(f)

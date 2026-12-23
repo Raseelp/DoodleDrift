@@ -840,7 +840,7 @@ func _start_card(n: Node2D) -> void:
 		Lino.text(n, Lino.car_name(g.car_id), box.position + Vector2(24, 62), 56)
 		Lino.cap(n, "you", box.position + Vector2(26, 98), 27, Lino.PALE)
 		Pages.window(n, "moon", Rect2(box.position + Vector2(168, 18), Vector2(84, 70)), false, Lino.PAPER)
-		var mine := Lino.car_pic(g.car_id)
+		var mine := Lino.my_pic(g.car_id)
 		if mine != null:
 			n.draw_texture_rect(mine, Rect2(box.position + Vector2(6, 118), Vector2(262, 161)), false)
 		var theirs := Lino.car_pic(r.id)
@@ -950,7 +950,7 @@ func _draw_place(n: Node2D, top: float, part := -1) -> void:
 					order.append(one)
 		for i in order.size():
 			var one: Racer = order[i]
-			var pic := Lino.top_pic(g.car_id if one == you else one.id)
+			var pic := (Lino.my_top(g.car_id) if one == you else Lino.top_pic(one.id))
 			var px := Vector2(lx + 18 + i * 60, top + 82)
 			if pic != null:
 				n.draw_texture_rect(pic, Rect2(px, Vector2(48, 48)), false, Color(1, 1, 1, 0.22 if one.out else 1.0))

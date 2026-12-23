@@ -284,7 +284,22 @@ static func bar_of(cfg: ConfigFile, before: int) -> Dictionary:
 		if not Ladder.is_open(cfg, map):
 			var far := Ladder.toward(cfg, map)
 			return {"map": map, "a": mini(before, far.x), "b": far.x, "g": far.y}
-	return {}
+	return paint_bar(cfg, before)
+
+
+const Looks = preload("res://scripts/looks.gd")
+
+
+## Every map open: the cheapest thing there is to buy for the car you drive, filled by the points left to spend ({}: it has all).
+static func paint_bar(cfg: ConfigFile, before: int) -> Dictionary:
+	var car := String(cfg.get_value("dev", "car", Ladder.Vehicles.STARTER))
+	var it := Looks.next(cfg, car) if Looks.ON and Looks.BODY.has(car) else []
+	if it.is_empty():
+		return {}
+	var left := Looks.left(cfg)
+	var price := int(it[3])
+	var made := maxi(0, int(cfg.get_value("points", "earned", 0)) - before)
+	return {"buy": [car, it[0], it[1]], "n": "%s %s" % [it[1], it[0]], "c": it[2], "a": clampi(left - made, 0, price), "b": mini(left, price), "g": price}
 
 
 ## The bar of the run just ended. When its points opened a map ([news] in the save says so until its page was shown), that
@@ -326,8 +341,12 @@ static func next_thing(cfg: ConfigFile, map: String, car: String) -> Dictionary:
 static func next_bar(ci: CanvasItem, y: float, t: float, o: Dictionary, at: float, al := 1.0) -> void:
 	var v := lerpf(o["a"], o["b"], Lino.ss(0.0, 1.0, seg(t, at, at + 1.1)))
 	var goal := "/ " + Lino.thousands(int(o["g"]))
-	Lino.icon(ci, "lock", Vector2(52, y + 22), 0.62, Color(Lino.INK, al))
-	Lino.text(ci, NAMES[o["map"]], Vector2(78, y + 34), 38, Color(Lino.INK, al))
+	if o.has("buy"):
+		Lino.block(ci, Rect2(28, y + 2, 38, 38), Color(o["c"], al), 4, {"n": 0, "line": Color(Lino.INK, al), "lw": 3.0})
+		Lino.text(ci, ("buy " if v >= float(o["g"]) else "") + String(o["n"]), Vector2(78, y + 34), 38, Color(Lino.INK, al))
+	else:
+		Lino.icon(ci, "lock", Vector2(52, y + 22), 0.62, Color(Lino.INK, al))
+		Lino.text(ci, NAMES[o["map"]], Vector2(78, y + 34), 38, Color(Lino.INK, al))
 	Lino.text(ci, goal, Vector2(694, y + 33), 30, Color(Lino.MUT, al), 1)
 	Lino.text(ci, Lino.thousands(int(v)), Vector2(694 - Lino.width(" " + goal, 30), y + 34), 38, Color(Lino.INK, al), 1)
 	Lino.cuts(ci, 26, y + 54, 668, 24, 26, 26.0 * clampf(v / maxf(1.0, o["g"]), 0.0, 1.0), Color(Lino.GOLD, al), Color(DIM_PAPER, al))
@@ -559,8 +578,8 @@ static func line_card(ci: CanvasItem, t: float, total: int, left: int, bonus: in
 
 # ---------------------------------------------------------------- how a race ended, in the banner
 
-static func _car(ci: CanvasItem, id: String, at: Vector2, w: float, al: float) -> void:
-	var tex := Lino.top_pic(id)
+static func _car(ci: CanvasItem, id: String, at: Vector2, w: float, al: float, yours := false) -> void:
+	var tex := Lino.my_top(id) if yours else Lino.top_pic(id)
 	if tex != null:
 		ci.draw_set_transform_matrix(base * Transform2D(PI * 0.5, Vector2.ONE * w / tex.get_width(), 0.0, at))
 		ci.draw_texture(tex, -tex.get_size() * 0.5, Color(1, 1, 1, al))
@@ -579,7 +598,7 @@ static func art_duel(ci: CanvasItem, t: float, al: float, mine: String, theirs: 
 	for i in 8:
 		for j in 2:
 			ci.draw_rect(Rect2(e + j * 13, 468 + i * 12, 13, 12), Color(Lino.PAPER if (i + j) % 2 else Lino.INK, al))
-	for c: Array in [[b, 538.0, theirs], [a, 494.0, mine]]:
+	for c: Array in [[b, 538.0, theirs, false], [a, 494.0, mine, true]]:
 		for d: float in [-9.0, 9.0]:
 			var x := 84.0
 			while x < float(c[0]) - 38.0:
@@ -587,7 +606,7 @@ static func art_duel(ci: CanvasItem, t: float, al: float, mine: String, theirs: 
 				x += 14.0
 		var in_ := clampf((float(c[0]) - 100.0) / 40.0, 0.0, 1.0)  # (it comes in over the strip's left end, not from outside it)
 		if in_ > 0.0:
-			_car(ci, c[2], Vector2(c[0], c[1]), 116.0, al * in_)
+			_car(ci, c[2], Vector2(c[0], c[1]), 116.0, al * in_, c[3])
 
 
 ## An elimination: the five in the order they finished, yours on red, those that went out crossed off. out: when each cross
@@ -603,7 +622,7 @@ static func art_elim(ci: CanvasItem, t: float, al: float, order: Array, mine: in
 		base = base * Transform2D(0.0, Vector2.ONE * Lino.pop(t - at0, 0.14, 0.2), 0.0, Vector2(136 + i * 112, y))
 		back(ci)
 		Lino.block(ci, Rect2(-52, -46, 104, 92), Color(Lino.RED if i == mine else (Color("a9a59c" if grey else "c9971f") if gone else Lino.PAPER), al), 10 + i, {"line": Color(Lino.INK, al), "lw": 4.0, "n": 0})
-		_car(ci, order[i], Vector2.ZERO, 108.0, al * (0.5 if gone else 1.0))
+		_car(ci, order[i], Vector2.ZERO, 108.0, al * (0.5 if gone else 1.0), i == mine)
 		base = keep
 		back(ci)
 		if gone:
@@ -626,8 +645,8 @@ static func hero_car(ci: CanvasItem, t: float, id: String) -> void:
 		back(ci)
 
 
-static func _car_side(ci: CanvasItem, id: String, x: float, y: float, w: float) -> void:
-	var pic := Lino.car_pic(id)
+static func _car_side(ci: CanvasItem, id: String, x: float, y: float, w: float, yours := false) -> void:
+	var pic := Lino.my_pic(id) if yours else Lino.car_pic(id)
 	if pic != null:
 		ci.draw_texture_rect(pic, Rect2(x, y, w, w * pic.get_height() / pic.get_width()), false)
 
@@ -638,7 +657,7 @@ static func hero_own(ci: CanvasItem, t: float, id: String, says: String, paint: 
 		return
 	burst(ci, t - 0.55, 5, Vector2(360, 560), 440, 320, 40, 2.0)
 	about(ci, Vector2(360, 580), Lino.pop(t - 0.5, 0.24))
-	_car_side(ci, id, 55, 365, 610)
+	_car_side(ci, id, 55, 365, 610, true)
 	back(ci)
 	if says == "" or t <= 1.1:
 		return
@@ -657,7 +676,7 @@ static func hero_both(ci: CanvasItem, t: float, mine: String, theirs: String) ->
 	_car_side(ci, theirs, 300.0 + lerpf(500.0, 0.0, Lino.out3(seg(t, 0.4, 0.8))), 330, 390)
 	if t > 0.7:
 		about(ci, Vector2(300, 650), Lino.pop(t - 0.7, 0.24))
-		_car_side(ci, mine, 14, 470, 580)
+		_car_side(ci, mine, 14, 470, 580, true)
 		back(ci)
 
 
@@ -764,7 +783,7 @@ static func hero_duel(ci: CanvasItem, t: float, street: Texture2D, tint: Color, 
 	ci.draw_rect(r, Color(Lino.INK, 0.86 * (1.0 - lit) * al))
 	var a := Lino.out3(seg(t, 1.6, 2.0))
 	if a > 0.0:  # (cut off at the picture's sides while they drive in)
-		_side_in(ci, Lino.car_pic(mine), Rect2(lerpf(-400.0, 22.0, a), 634, 370, 370.0 * 400.0 / 650.0), r)
+		_side_in(ci, Lino.my_pic(mine), Rect2(lerpf(-400.0, 22.0, a), 634, 370, 370.0 * 400.0 / 650.0), r)
 		_side_in(ci, Lino.car_pic(theirs), Rect2(lerpf(760.0, 346.0, a), 432, 350, 350.0 * 400.0 / 650.0), r)
 	if t > 1.95:
 		put(ci, Vector2(352, 640), Lino.pop(t - 1.95))

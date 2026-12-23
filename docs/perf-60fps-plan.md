@@ -543,3 +543,54 @@ Not measured on the phone since the two bug passes.
 - **To check on the phone:** the screen's rate (`dumpsys display` / `SurfaceFlinger`) while holding a side, before and after.
 - **If steps remain:** the game's own 60 timer and the screen's 60 are two clocks that drift past each other; next try
   is letting the screen alone set the pace.
+
+### 2026-12-23: winter park and parking lot (Raseel on the phone: about 30 FPS, and 40 to 50 in front of the mall)
+Measured on the PC only (eliminations, driven by the test driver); not on the phone yet.
+
+| | Things drawn a frame | Preparing the drawing | Scripts |
+|---|---|---|---|
+| Winter, before | 763 to 803 | 2.6 to 2.7 ms | 2.5 to 2.6 ms |
+| Winter, after | 261 to 272 | 1.2 ms | 2.3 to 2.4 ms |
+| Parking lot, before | 259 to 262 | 1.3 to 1.4 ms | 2.7 to 2.9 ms |
+| Parking lot, after | 206 to 208 | 1.15 ms | 2.4 to 2.5 ms |
+
+- **Winter, painted pieces** (winter_land.gd `HIDE_FAR`): every quarter in memory was drawn, about three in four of them
+  off the screen. Those are hidden now (each looked at every third frame, 70 px to spare), and empty ones are not made.
+  72 stops while driving, on a phone, a phone on its side and a tablet: not one pixel different from drawing them all.
+- **Winter, small things** (winter_land.gd `JOIN`): nine sheets, a shadow and a dot are one picture (3464 x 3530), so a
+  square's rocks and posts are one draw, not one for each change of sheet.
+- **Parking lot and airport, asphalt** (mall_land.gd `PIECE`): 3 x 3 squares are one piece (372 -> 70, 320 -> 72).
+  Airport elimination: 259 -> 222 things drawn.
+- **Parking lot, what is in the air** (mall_map.gd `HALF_AIR`): flags, balloons, fountains, steam and standing pigeons every
+  other frame, between the crowd's frames. Pigeons flying near the car: every frame.
+- **Crowd** (spectators.gd): who is on the page is worked out with less repeated work.
+- Loading time and memory: about the same. Start over, leaving, turning the screen, knocking things over: no errors.
+- **Next, on the phone:** both eliminations, with the FPS and which part is late (processor or graphics chip).
+
+### 2026-12-23: car looks (phase 4), checked for speed
+PC only; not on the phone yet. The pictures keep their look.
+
+- **Making a car's pictures** (car_bake.gd): shrinking, fixing the edges and copying go to another thread, a row is read a
+  frame after it was drawn, and the eight cars are built one a frame. Longest stop 200 to 270 ms -> 28 to 41 ms (the first car
+  after the start 82 ms: its shader is made ready); each of the eight rows about 40 ms -> 17 to 22 ms at 60 a second. It takes
+  0.95 s in all instead of 0.6 s, with the game running. Against the pictures before: at most 1 of 255 different.
+- **Smoke tab** (paint_page.gd `_dot`): its 140 circles are drawn from a few ready spots. A frame 5.2 -> 1.9 ms.
+- **Fine as it was:** the garage and the paint page (the 3D car is not drawn again while it stands), the trail's colour, and
+  races: winter and parking lot eliminations with a special paint and a blue trail against a plain car, 4.8 / 4.75 and
+  4.9 / 4.9 ms a frame, same number of things drawn. The pictures were ready before the race began.
+- **On the phone:** the first use of the paints' shader, and the upload of the finished sheet (about 12 MB, once a look).
+
+### 2026-12-23: after the second bug pass over phases 3 and 4
+PC only. The looks are the same (paint page pictures: at most 1 of 255 different).
+
+- **"use it" on the page of a won paint** (pause_note.gd `_special_done`, car_bake.gd `stand_in`): 30 to 33 ms -> 3 to 8 ms.
+  Reading the 3D car's picture back stays (3 to 4 ms); shrinking it and its edges go to another thread. The stand-in is there
+  0.05 to 0.12 s after the tap (the car comes in at 0.5 s), the real picture at about 1 s.
+- **Opening the paint page:** the first time 110 ms -> 12, each later time 55 -> 4 to 7 ms. The cars' own 3D shader was let go
+  with the last car and compiled again at each visit: live_car.gd keeps it (`ink`). And front.gd makes that page's car ready
+  once the garage has stood still for 0.6 s (`side_done`): the first compile (about 70 ms) falls there, where little moves.
+  Tapped sooner than that, the page opens as before. The garage holds the paint page's 3D picture (930x571) from then on.
+- **Garage in and out seven times:** nothing left over (nodes, orphans, memory the same). Opening it with a painted car still
+  takes one frame of 20 to 26 ms (a plain one 13), 40 the first time.
+- **All together:** city elimination, storm at night, special paint, red wheels and blue trail 3.9 ms a frame, a plain car
+  3.6 to 3.9; the evening before it 3.8 against 3.7. (Run before the paint page change, which races do not use.)

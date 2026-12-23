@@ -590,7 +590,8 @@ func _follow(delta: float) -> void:
 	if d.length() > 1.0:
 		d = d.normalized()
 		point = d if point == Vector2.ZERO else Vector2.from_angle(lerp_angle(point.angle(), d.angle(), 1.0 - exp(-delta * 10.5)))
-	arrow.queue_redraw()
+	if _air_now():
+		arrow.queue_redraw()
 
 
 func _draw_hud(n: Node2D) -> void:
@@ -639,6 +640,11 @@ func pause_stats() -> Array:
 func _lap_frac() -> float:
 	var n := float(city.way.size())
 	return clampf(((lap_no - 1) + shown / n) / (race.laps if race != null else _laps()), 0.0, 1.0) if n > 0 else 0.0
+
+
+## Whether what is in the air is drawn again this frame.
+func _air_now() -> bool:
+	return true
 
 
 ## A layer of its own over the buildings (the maps draw what flies on it). The red arrow that pointed along the lap was

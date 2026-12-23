@@ -16,6 +16,7 @@ const RATES := {"slick": 130.0, "mud": 150.0, "tear": 95.0, "smoke": 170.0, "for
 const MAX_BITS := 230
 const FLOOR := 0.02
 
+var tint := Callable()  # (Color) -> Color: its trail in another colour (looks.gd)
 var kind := ""  # the car's effect ("": it has none of its own)
 var bits: Array = []  # {p, v, age, life, r, cell, col, turn, spin, flip, arc}
 var acc := 0.0
@@ -159,6 +160,11 @@ func _quad(p: Vector3, x: Vector3, y: Vector3, uv: PackedVector2Array, col: Colo
 
 
 func _commit() -> void:
+	if pts.is_empty():  # (all of it too faint to draw)
+		return
+	if tint.is_valid():
+		for i in cols.size():
+			cols[i] = tint.call(cols[i])
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = pts

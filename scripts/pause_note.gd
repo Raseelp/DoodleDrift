@@ -112,6 +112,7 @@ func _process(_delta: float) -> void:
 				_freeze()
 		"frozen":
 			_row_on(dt)
+			_special_on(dt)
 			asked_t += dt
 			if asked_t > ASK:
 				asked = ""
@@ -168,6 +169,62 @@ func _freeze() -> void:
 	grey.visible = not info.has("win")
 	_show_hud(false)
 	note_at = (size - note) * 0.5  # always in the middle, so it's always found in the same place
+
+
+const SpecialPage = preload("res://scripts/ui/special_page.gd")
+const Looks = preload("res://scripts/looks.gd")
+const LiveCar = preload("res://scripts/ui/live_car.gd")
+const CarBake = preload("res://scripts/car_bake.gd")
+var live: LiveCar  # the car in the special paint it won (ui/special_page.gd)
+var painted := false  # and it is ready to be seen
+var waited := 0.0  # s
+
+
+func _special() -> bool:
+	return info.has("win") and info["win"].has("special")
+
+
+func _special_on(dt: float) -> void:
+	if not _special():
+		return
+	if live == null:
+		live = LiveCar.new()
+		add_child(live)
+	painted = live.from_side(info["win"]["special"], {"paint": Looks.SPECIAL}, Vector2i(1020, 626))
+	if not painted and t > 0.95 and waited < 4.0:
+		waited += dt
+		t = 0.951  # (the red line waits for it; not for ever: then its picture stands in)
+	for at: Array in [[1.0, "rip_a", -6.0], [1.95, "ui/best", -3.0]]:
+		if t - dt < float(at[0]) and t >= float(at[0]):
+			Sfx.ui(at[1], at[2])
+			if at[0] > 1.5:
+				Game.vibrate(30)
+
+
+## From the page of the special paint to the lap's own.
+func _special_done(use: bool) -> void:
+	if phase != "frozen" or not _special():
+		return
+	Sfx.tap()
+	if use:
+		var cfg: ConfigFile = g._load()
+		Looks.use(cfg, info["win"]["special"], "paint", Looks.SPECIAL)
+		cfg.save(g.SAVE)
+		g._wear(info["win"]["special"])
+		if live != null and painted:  # (the next page shows the car before its own picture is made: it came in in its old paint and changed)
+			CarBake.stand_in(get_tree(), info["win"]["special"], live.get_texture().get_image())
+	info = {"win": info["win"]["after"]}
+	if live != null:
+		live.queue_free()
+		live = null
+	t = 0.0
+	tap.drop()
+	dark_t = 0.0
+	_cross_off(info["win"].get("shown", []))
+	_opened()
+
+
+var dark_t := 9.0  # s since the ink of that page began to go
 
 
 ## Whether the run's points opened a map, by its page's bar.
@@ -314,7 +371,10 @@ func _draw_ink(n: Node2D) -> void:
 		"slowing":
 			return
 		"growing":
-			Pages.over_line(n, t + _from(), info["win"])
+			if _special():
+				SpecialPage.cover(n, t + _from(), info["win"])
+			else:
+				Pages.over_line(n, t + _from(), info["win"])
 			return
 		"counting":
 			if t < 0.2 and kind == "pause":  # (the sheet slides away under the first number)
@@ -347,8 +407,13 @@ func _draw_ink(n: Node2D) -> void:
 
 
 func _draw_page(n: Node2D, tt: float, taps: Array) -> void:
-	if info.has("win"):
+	if _special():
+		SpecialPage.page(n, tt, info["win"], live if painted else null, taps, tap)
+	elif info.has("win"):
 		Pages.win(n, tt, info["win"], taps, tap)
+		if dark_t < 0.3:
+			dark_t = t
+			n.draw_rect(Rect2(Vector2.ZERO, size), Color(Lino.INK, 1.0 - smoothstep(0.0, 0.3, dark_t)))
 	elif info.has("lost"):
 		Pages.lost(n, tt, info["lost"], taps, tap)
 	else:
@@ -388,6 +453,8 @@ func _tap(what: String) -> Callable:
 					Sfx.tap()
 					g.drive_again()
 					_still_here()
+		"use it", "later":
+			return func(): _special_done(what == "use it")
 		"next", "hero", "bar":
 			return func(): _on_to(what)
 		"settings":
@@ -415,7 +482,10 @@ func _owed(what: String) -> Callable:
 func _on_to(what: String) -> void:
 	if phase != "frozen" or t < CRASH_WAIT:
 		return
-	var to: Dictionary = info.get("win", info).get("to", {}).get(what, {}) if what != "bar" else {"map": (info.get("win", info.get("lost", {}))["bar"] as Dictionary)["map"]}
+	var bar: Dictionary = info.get("win", info.get("lost", {})).get("bar", {})
+	var to: Dictionary = info.get("win", info).get("to", {}).get(what, {}) if what != "bar" else {"map": bar.get("map", "")}
+	if what == "bar" and bar.has("buy"):
+		to = {"buy": bar["buy"]}
 	if to.has("again"):
 		_tap("again").call()
 		return
@@ -426,6 +496,9 @@ func _on_to(what: String) -> void:
 		if to.has("race"):
 			preload("res://scripts/ui/front.gd").went(g, to["race"])
 			g.map_requested.emit(to["race"])
+		elif to.has("buy"):
+			HomeMenuS.arrive = "paint:" + ":".join(to["buy"])
+			g._home()
 		elif to.has("car"):
 			HomeMenuS.arrive = "car:" + String(to["car"])
 			g._home()

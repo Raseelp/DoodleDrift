@@ -180,6 +180,14 @@ func setup(game: Node) -> void:
 		car_from = "maps"
 		car_i = maxi(0, Vehicles.ORDER.find(arrive.trim_prefix("car:")))
 		open("car")
+	elif arrive.begins_with("paint:"):  # (what the bar at the end of a run was for: a thing for the car driven)
+		came = true
+		_sync()
+		car_from = "maps"
+		car_i = maxi(0, Vehicles.ORDER.find(arrive.get_slice(":", 1)))
+		cfg = g._load()
+		paints = PaintPage.new(self, arrive.get_slice(":", 1), arrive.get_slice(":", 2), arrive.get_slice(":", 3))
+		open("paint")
 	elif arrive == "pit":
 		came = true
 		open("pit")
@@ -320,6 +328,8 @@ func back() -> bool:
 				open(car_from)
 			else:
 				open("pit")
+		"paint":
+			_go("car", -1)
 		"sheet":
 			open("maps")
 		"settings":
@@ -351,6 +361,18 @@ func _process(delta: float) -> void:
 	if not roll_now.is_empty() and page != "car" and not (tr_from == "car" and _tr_e() < 1.0):
 		roll_now = {}  # (the showroom's frames go with it, once it has slid away)
 		roll_last = {}
+	if page != "car" and page != "paint" and _tr_e() >= 1.0:
+		for c: LiveCar in [live_car, live_side]:
+			if c != null:
+				c.queue_free()
+		live_car = null
+		live_side = null
+		side_done = false
+	if page == "car" and not side_done and Looks.ON and t > 0.6 and _tr_e() >= 1.0 and not down and choose_t < 0.0 and (chg_from == "" or t - chg_t > 3.0) \
+			and Vehicles.owns(cfg, Vehicles.ORDER[car_i]):
+		# (the paint page's car made ready while the garage stands still: at the tap on "paint" it was a long stop, the first time most)
+		var on_id: String = Vehicles.ORDER[car_i]
+		side_done = _live(true).from_side(on_id, Looks.on(cfg, on_id), PaintPage.LIVE_PX)
 	if g.state != "home":  # the car is off: the pit's pieces fade, and this goes
 		modulate.a = move_toward(modulate.a, 0.0, delta * 4.0)
 		if modulate.a <= 0.0:
@@ -403,7 +425,7 @@ func _process(delta: float) -> void:
 			draw_map = null
 	if page == "maps" and _maps_moving():
 		maps_t = t
-	if page in ["home", "car", "pit"] or page == "maps" and t - maps_t < 0.5 or t < 1.0 or slide != 0.0 or shake > 0.0:
+	if page in ["home", "car", "pit"] or page == "paint" and paints != null and paints.moves() or page == "maps" and t - maps_t < 0.5 or t < 1.0 or slide != 0.0 or shake > 0.0:
 		queue_redraw()  # (the still pages are drawn again only when touched: _gui_input)
 
 
@@ -680,6 +702,9 @@ func _draw_page(pg: String, v: Vector2) -> void:
 				_in_middle(_show, v)
 			else:
 				_cars(v)
+		"paint":
+			if paints != null:
+				_in_middle(paints.draw, v)
 		"settings":
 			_settings(v)
 		"tests":
@@ -778,7 +803,7 @@ func _pit_bar() -> void:
 	var card := Rect2(16, b - 16 - 200, v.x - 32, 200)
 	Lino.block(self, card, Lino.INK, 82, {"n": 2})
 	var car: String = sp.garage.driven()  # (read fresh: a swap saves the new car after this page opened)
-	var pic := Lino.car_pic(car)
+	var pic := Lino.my_pic(car)
 	if pic != null:
 		var ph := 112.0
 		draw_texture_rect(pic, Rect2(card.position + Vector2(14, 18), Vector2(ph * pic.get_width() / pic.get_height(), ph)), false)
@@ -982,8 +1007,38 @@ func _roll(id: String, n: String) -> Texture2D:
 	return roll_now[path]
 
 
+const LIVE_PX := Vector2i(930, 974)
+const CarBake = preload("res://scripts/car_bake.gd")
 var roll_now := {}  # the showroom's frames drawn this time and the time before (a texture let go before the screen is painted shows white)
 var roll_last := {}
+
+
+var live_car: LiveCar  # (_live)
+var side_done := false  # it was made ready from the garage
+var live_side: LiveCar  # the paint page's own (both are seen while one page slides over the other)
+var paints: PaintPage  # the page of a car's looks
+const LiveCar = preload("res://scripts/ui/live_car.gd")
+const PaintPage = preload("res://scripts/ui/paint_page.gd")
+const Looks = preload("res://scripts/looks.gd")
+
+
+## The 3D car the garage shows in place of its film while it wears something, and the paint page; made when first wanted.
+func _live(side := false) -> LiveCar:
+	if side:
+		if live_side == null:
+			live_side = LiveCar.new()
+			add_child(live_side)
+		return live_side
+	if live_car == null:
+		live_car = LiveCar.new()
+		add_child(live_car)
+	return live_car
+
+
+## The paint page of a car, at one of its things if asked for.
+func _paint(id: String, kind := "", name := "") -> void:
+	paints = PaintPage.new(self, id, kind, name)
+	_go("paint", 1)
 
 
 ## The garage: the showroom (the design's V3.PG.show, with v7's "choose"). The design's numbers; above the floor's lower
@@ -1020,10 +1075,25 @@ func _show(v: Vector2) -> void:
 	else:  # (standing: its floor with the last frame over it; some cars have their body in one, some in the other)
 		frame = _roll(id, "in73")
 		floor_ = true
+	var side_in: Texture2D
 	var out_a := t - choose_t - 0.15 if choose_t >= 0.0 else -1.0
 	if out_a >= 0.0:
 		frame = _roll(id, "out%02d" % mini(8, int(out_a * 30.0))) if out_a < 0.3 else null
 		floor_ = false
+	# (one that wears something isn't in the film: it is drawn live, moving as the film does)
+	var look := Looks.on(cfg, shown)
+	var worn: bool = not Looks.plain(look) or look["smoke"] != "" and chg_from != ""
+	if chg_from != "" and b < 0.0:
+		var coming := Looks.on(cfg, id)
+		if not Looks.plain(coming) or coming["smoke"] != "":
+			_live().ready_with(id, coming)  # (built while the other drives off)
+	if worn and frame != null:
+		if out_a < 0.0 or out_a < LiveCar.OUT:
+			var off := out_a if out_a >= 0.0 else (a if chg_from != "" and b < 0.0 else -1.0)
+			_live().stage(shown, look, b if chg_from != "" else 99.0, off, LIVE_PX, get_process_delta_time())
+			frame = live_car.get_texture() if live_car.good == shown else null
+			if frame == null and off < 0.0 and (chg_from == "" or b >= LiveCar.OUT):
+				side_in = Lino.my_pic(id)  # (until it is built)
 	var d := 1.0 if chg_from == "" or b < 0.0 else clampf((b - 0.2) / 0.7, 0.0, 1.0)
 	var no := 1.0 - clampf((a - 0.1) / 0.2, 0.0, 1.0) if chg_from != "" and b < 0.0 else (clampf((b - 0.05) / 0.2, 0.0, 1.0) if chg_from != "" else 1.0)
 	var bu := 1.0 if chg_from == "" or b < 0.0 else Lino.out3(clampf((b - 0.1) / 0.35, 0.0, 1.0))
@@ -1046,12 +1116,24 @@ func _show(v: Vector2) -> void:
 	draw_colored_polygon(P.call([[360.0 - fe, 643 - U], [90, 636 - U], [230, 643 - U], [400, 637 - U], [560, 644 - U], [360.0 + fe, 638 - U], [360.0 + fe, 1180 - U], [360.0 - fe, 1180 - U]]), Lino.PAPER)
 	var cr := Rect2(360.0 - 535.0 * 0.69, 366 - U, 1070.0 * 0.69, 1120.0 * 0.69)
 	if floor_:
-		var fl := _roll(id, "floor")
+		var fl := _roll("evo" if worn else id, "floor")  # (the others have their car on it)
 		if fl != null:
 			draw_texture_rect(fl, cr, false)
+	if side_in != null:
+		var at: Vector3 = CarBake.SIDE_AT[id]
+		var q := cr.size.x / CarBake.FILM.x / at.x
+		draw_texture_rect(side_in, Rect2(cr.get_center() - Vector2(at.y, at.z) * q, Vector2(CarBake.SIDE) * q), false)
 	if frame != null:
 		draw_texture_rect(frame, cr, false)
 	draw_colored_polygon(P.call([[360.0 - fe, 1126 - U], [120, 1119 - U], [300, 1127 - U], [470, 1120 - U], [620, 1128 - U], [360.0 + fe, 1121 - U], [360.0 + fe, 1609], [360.0 - fe, 1609]]), STAGE)
+	# its paints, wheels and trail
+	if Looks.ON and own:
+		var pb := Rect2(214, 912, 292, 86)
+		var pd := down and not strayed and Rect2(Vector2(360.0 + (pb.position.x - 360.0) * ku + mid_x, top + pb.position.y * ku), pb.size * ku).has_point(press)
+		Lino.block(self, pb, Lino.DIM if pd else Lino.INK, 5, {"n": 2})
+		for i in 3:
+			draw_rect(Rect2(234 + i * 26, 934, 26, 42), [Color("e2993f"), Color("b9301f"), Color("2f66b8")][i])
+		Lino.text(self, "paint", Vector2(330, 974), 60, Lino.PAPER)
 	# the arrows to the next car
 	for side in [[66.0, -1], [654.0, 1]]:
 		var x: float = side[0]
@@ -1066,6 +1148,10 @@ func _show(v: Vector2) -> void:
 		var c := Vector2(360.0 + (float(side[0]) - 360.0) * ku, top + (1064.0 - SHOW_UP) * ku)
 		var w: int = side[1]
 		hits.append([Rect2(c - Vector2(60, 60), Vector2(120, 120)), func(): _swipe(w)])
+	if Looks.ON and own:
+		hits.append([Rect2(360.0 - 146.0 * ku, top + 912.0 * ku, 292.0 * ku, 86.0 * ku), func():
+			_tap()
+			_paint(id)])
 	# back, and where this car is among them
 	Lino.icon(self, "back", Vector2(58 - mid_x, top + 86), 1.35, Lino.PAPER)
 	hits.append([Rect2(-mid_x, top, 150, 160), func(): back()])
@@ -1266,7 +1352,7 @@ func _home(v: Vector2) -> void:
 		if tu < 1.0:  # (the car tearing it, at its end)
 			var a2 := _road_mid(k, tu)
 			var a1 := _road_mid(k, maxf(0.0, tu - 0.02))
-			var car := Lino.top_pic(_car())
+			var car := Lino.my_top(_car())
 			if car != null:
 				var cs := 150.0 * k / car.get_height()
 				_tf(a2, (a2 - a1).angle() + PI / 2.0, Vector2.ONE * cs)
@@ -1819,7 +1905,7 @@ func _bar_maps() -> void:
 	if PICK:  # your car, in a small block left of the settings: the garage
 		var cr := Rect2(506, _top() + 30.0, 96, 80)
 		Lino.block(self, cr, Lino.INK, 7, {"n": 2})
-		var tex := Lino.top_pic(_car())
+		var tex := Lino.my_top(_car())
 		if tex != null:
 			_tf(cr.get_center(), PI * 0.5, Vector2.ONE * 80.0 / maxf(tex.get_width(), tex.get_height()))
 			draw_texture(tex, -tex.get_size() / 2.0)
@@ -1966,7 +2052,7 @@ func _desc_pic(id: String, at: Vector2) -> void:
 	_tf(at)
 	var box := PackedVector2Array([Vector2(0, 0), Vector2(220, 0), Vector2(220, 232), Vector2(0, 232)])
 	draw_rect(Rect2(0, 0, 220, 232), Color("efe9db"))
-	var me := Lino.top_pic(_car())
+	var me := Lino.my_top(_car())
 	var B3 := func(c: Array, n: int) -> PackedVector2Array:  # (a curve, kept inside the box)
 		var o := PackedVector2Array()
 		for i in n + 1:
@@ -2146,7 +2232,7 @@ func _slide_in(x0: float, y: float, h: float, u: float) -> void:
 			var q := _bez(line, s / 24.0)
 			pts.append(Vector2(x0 + maxf(q.x, 42.0), q.y))
 		draw_polyline(pts, RUBBER, 11.0, true)
-	var tex := Lino.top_pic(_car())
+	var tex := Lino.my_top(_car())
 	if tex != null:
 		_tf(Vector2(cx, c), deg_to_rad(rot), Vector2.ONE * 128.0 / maxf(tex.get_width(), tex.get_height()))
 		draw_texture(tex, -tex.get_size() / 2.0)
@@ -2432,7 +2518,7 @@ func _sheet(v: Vector2) -> void:
 	for i in cars.size():
 		var x := 36.0 + i * 131.0
 		var has := mine.has(cars[i])
-		var pic := Lino.car_pic(cars[i], "" if has else "ink")
+		var pic := Lino.my_pic(cars[i]) if has else Lino.car_pic(cars[i], "ink")
 		if pic != null:
 			draw_texture_rect(pic, Rect2(x - 6, 1140 + b, 140, 140.0 * pic.get_height() / pic.get_width()), false)
 		Lino.cap(self, Lino.car_name(cars[i]), Vector2(x + 62, 1254 + b), 26, Lino.INK if has else Lino.LOCKED, 0)

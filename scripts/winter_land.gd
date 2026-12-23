@@ -33,6 +33,19 @@ var lock := Mutex.new()
 var ground: Node2D
 var stands: Node2D
 var sheet := {}  # the moving things' pictures
+## Speed (docs/perf-60fps-plan.md): the small things' sheets, a soft shadow and a round dot joined into one picture, so that a
+## square's rocks, posts and their shadows are one draw (each change of picture was one: 250 to 350 a frame).
+const JOIN := ["a", "l0", "l1", "l2", "l3", "l4", "l5", "l6", "l7"]
+const GAP := 2  # px between them, clear
+var joined: Image
+var apart := {}  # those not in it (handed over with it: until then nothing is drawn)
+var shift := {}  # a sheet -> where it lies in the joined one
+var spots := {}  # a small picture's name -> [its sheet, where on it, its foot]
+var blob_at := Rect2()
+var disc_at := Rect2()
+## And the painted pieces that are off the screen are not drawn (all that were in memory were: four of five for nothing).
+const HIDE_FAR := true
+const EDGE := 70.0  # px beyond the screen: each piece is looked at every third frame
 
 
 func _lay() -> void:
@@ -96,7 +109,9 @@ func start() -> void:
 	todo = [_read_grid]
 	for k: String in head["sheets"]:  # (a and b; and the pieces that can be knocked about, l0, l1...: lap_loose.py)
 		todo.append(_read_sheet.bind(k))
+	todo.append(_join_sheets)
 	todo.append(_read_tiles)
+	g.get_viewport().size_changed.connect(_show_all)
 	all = 40
 
 
@@ -112,7 +127,61 @@ func _read_grid() -> void:
 func _read_sheet(name_: String) -> void:
 	var img := Image.new()
 	img.load_webp_from_buffer(_part(head, from, int(head["sheets"][name_])))
-	sheet[name_] = ImageTexture.create_from_image(img)
+	var k := JOIN.find(name_)
+	if k < 0:
+		shift[name_] = Vector2.ZERO
+		apart[name_] = ImageTexture.create_from_image(img)
+		return
+	img.convert(Image.FORMAT_RGBA8)
+	var step := img.get_width() + GAP
+	if joined == null:  # (three across and three down: no bigger than the oldest phones take)
+		joined = Image.create_empty(step * 3, step * 3 + 64 + GAP, false, Image.FORMAT_RGBA8)
+	var to := Vector2i(k % 3, k / 3) * step
+	joined.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), to)
+	shift[name_] = Vector2(to)
+
+
+func _join_sheets() -> void:
+	var y := joined.get_height() - 64 - GAP
+	var blob := _blob()
+	joined.blit_rect(blob, Rect2i(0, 0, 64, 64), Vector2i(0, y))
+	blob_at = Rect2(0, y, 64, 64)
+	joined.blit_rect(_disc(), Rect2i(0, 0, 64, 64), Vector2i(64 + GAP, y))
+	disc_at = Rect2(64 + GAP, y, 64, 64)
+	var t := ImageTexture.create_from_image(joined)
+	joined = null
+	sheet = apart
+	for k: String in JOIN:
+		sheet[k] = t
+	for name_: String in head["sprites"]:  # (worked out once: hundreds are drawn a frame)
+		var e: Array = head["sprites"][name_]
+		spots[name_] = [sheet[e[0]], Rect2(Vector2(e[1], e[2]) + (shift[e[0]] as Vector2), Vector2(e[3], e[4])), Vector2(e[5], e[6])]
+
+
+## A soft round shadow.
+func _blob() -> Image:
+	var gr := Gradient.new()
+	gr.set_color(0, Color(0.3, 0.33, 0.55, 1.0))
+	gr.set_color(1, Color(0.3, 0.33, 0.55, 0.0))
+	gr.add_point(0.7, Color(0.3, 0.33, 0.55, 0.85))
+	var t := GradientTexture2D.new()
+	t.gradient = gr
+	t.fill = GradientTexture2D.FILL_RADIAL
+	t.fill_from = Vector2(0.5, 0.5)
+	t.fill_to = Vector2(1.0, 0.5)
+	t.width = 64
+	t.height = 64
+	var img := t.get_image()
+	img.convert(Image.FORMAT_RGBA8)
+	return img
+
+
+func _disc() -> Image:
+	var im := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			im.set_pixel(x, y, Color(1, 1, 1, clampf(32.0 - Vector2(x + 0.5, y + 0.5).distance_to(Vector2(32, 32)), 0.0, 1.0)))
+	return im
 
 
 func _read_tiles() -> void:
@@ -192,6 +261,7 @@ func show_at(p: Vector2) -> void:
 	var best := -1
 	var best_d := INF
 	var m := metres(p)
+	_window()
 	for k in range(scan_, tiles.size(), 3):
 		var t: Dictionary = tiles[k]
 		var d := _off(t, m)
@@ -205,6 +275,8 @@ func show_at(p: Vector2) -> void:
 			if d < best_d:
 				best_d = d
 				best = k
+		elif int(t["state"]) == 2:
+			_hide_far(t, m)
 	if best >= 0 and busy.size() < FETCH and ups.size() < 8:
 		tiles[best]["state"] = 1
 		busy[best] = WorkerThreadPool.add_task(_unpack.bind(best, int(tiles[best]["k"])))
@@ -216,13 +288,60 @@ func _unpack(k: int, part: int) -> void:
 	var h := int(head["piece"]) / 2
 	var quarters: Array = []
 	for q in 4:  # (each with a pixel of its neighbour all round it, as the whole has)
-		quarters.append(img.get_region(Rect2i((q % 2) * h, (q / 2) * h, h + 2, h + 2)))
+		var part_ := img.get_region(Rect2i((q % 2) * h, (q / 2) * h, h + 2, h + 2))
+		quarters.append(null if part_.is_invisible() else part_)  # (nothing stands there: nothing to draw)
 	lock.lock()
 	got_[k] = quarters
 	lock.unlock()
 
 
-## One quarter of a picture; the picture is up once all four are.
+## What of the page is on the screen, from its middle, in metres: how far up and down, how far to each side in the middle, and how
+## much further each metre up. (What the camera node takes in is a good deal more: the slant.)
+var top_ := -INF
+var foot_ := INF
+var side_ := INF
+var more_ := 0.0
+
+
+func _window() -> void:
+	top_ = -INF
+	foot_ = INF
+	side_ = INF
+	more_ = 0.0
+	if not HIDE_FAR or absf(g.cam_rot - g.YAW) > 0.001:  # (turned: not worked out for that)
+		return
+	var z: float = g.cam.zoom.x * g.depth.spread.x
+	var half: Vector2 = (g.view * 0.5 + Vector2.ONE * EDGE) / z
+	var pitch: Vector2 = g.depth.pitch
+	var eye: float = g.depth.eye_d
+	top_ = -half.y / maxf(0.05, pitch.y - half.y * pitch.x / eye) / px
+	foot_ = half.y / (pitch.y + half.y * pitch.x / eye) / px
+	side_ = half.x / px
+	more_ = half.x * pitch.x / eye
+
+
+## Which quarters of a picture are on the screen, seen from m.
+func _hide_far(t: Dictionary, m: Vector2) -> void:
+	var half := float(t["size"]) * 0.5
+	var x := float(t["x"]) - m.x
+	var y := m.y - float(t["y"])  # (down the screen from here)
+	for node: Node2D in (t["node"] as Node).get_children():
+		var q: int = node.get_meta("q")
+		var x0 := x + (q % 2) * half
+		var y0 := y + (q / 2) * half
+		var wide := side_ - more_ * maxf(y0, top_)  # (widest at its upper edge)
+		node.visible = y0 < foot_ and y0 + half > top_ and x0 < wide and x0 + half > -wide
+
+
+## The screen has another shape now (and in a pause nothing is looked at): all of them, until they are looked at again.
+func _show_all() -> void:
+	for t: Dictionary in tiles:
+		if t.has("node"):
+			for node: Node2D in (t["node"] as Node).get_children():
+				node.visible = true
+
+
+## One quarter of a picture (null: an empty one); the picture is up once all four are.
 func _show(t: Dictionary, q: int, img: Image) -> void:
 	if not t.has("node"):
 		var holder := Node2D.new()
@@ -230,6 +349,11 @@ func _show(t: Dictionary, q: int, img: Image) -> void:
 		(stands if int(t["part"]) == 1 else ground).add_child(holder)
 		t["node"] = holder
 		t["ups"] = 0
+	t["ups"] = int(t["ups"]) + 1
+	if int(t["ups"]) == 4:
+		t["state"] = 2
+	if img == null:
+		return
 	var mesh := ArrayMesh.new()
 	var pts := PackedVector2Array()
 	var uvs := PackedVector2Array()
@@ -258,14 +382,12 @@ func _show(t: Dictionary, q: int, img: Image) -> void:
 	node.texture = ImageTexture.create_from_image(img)
 	node.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	node.use_parent_material = true
+	node.set_meta("q", q)
 	(t["node"] as Node).add_child(node)
 	var box_ := Rect2(at(float(t["x"]), float(t["y"])), Vector2.ZERO)  # (the slant moves what is drawn off where its net lies: it is looked
 	for c_ in [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:  # for on the screen as the whole picture, and more, not as its own quarter)
 		box_ = box_.expand(at(float(t["x"]) + c_.x * float(t["size"]), float(t["y"]) - c_.y * float(t["size"])))
 	RenderingServer.canvas_item_set_custom_rect(node.get_canvas_item(), true, box_.grow(400.0))
-	t["ups"] = int(t["ups"]) + 1
-	if int(t["ups"]) == 4:
-		t["state"] = 2
 
 
 ## Every thread is done before the map is gone.

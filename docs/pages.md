@@ -8,8 +8,8 @@ The drawings are Raseel's approved ones: `FINAL-SPEC-after-the-user-test.md` in 
 - **Red button when nothing new was won** (`Pages.next_thing`): this map's duel, its elimination, the next open map, "hard targets", then "again".
 - **Points open a map** (`Pages.run_bar`): on the end page the bar fills, its row turns gold and grows into the map's page (`row_opens`). On a page that already gives a prize, the map's page comes after a tap on a button. After leaving through the pause it comes in the menu (`moments.gd`). Shown once; `[news] open` in the save keeps it until then.
 - **The last map won** has its own page (`Pages.hero_all`) in place of "everything unlocked".
-- **The hard target** can be beaten now and the win is kept (`[skins] won_<car>`); the paints themselves come in phase 4.
-- **Left out until phase 4:** the bar for the next paint once every map is open.
+- **The hard target** can be beaten now and the win is kept (`[skins] won_<car>`); the paints themselves are in docs/looks.md.
+- **The bar for the next paint** once every map is open came with phase 4 (docs/looks.md).
 - **Weather signs** on rows and start cards show what phase 3 brings; every race is still by day and dry.
 - **The steering hint** shows in the drift trial, just drive and the rush, not in a duel or an elimination.
 - On a lower screen only the picture gives way; on a wide one the lower part stays 720 wide in the middle.

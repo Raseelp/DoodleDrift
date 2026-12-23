@@ -124,7 +124,11 @@ func _walls() -> void:
 	pass
 
 
-## The tarmac, in squares that are drawn when near.
+## Speed (docs/perf-60fps-plan.md): so many of its squares each way are one piece (one draw each was 60 to 100 a frame).
+const PIECE := 3
+
+
+## The tarmac, in pieces that are drawn when near.
 func _tarmac(part_: int, lots := _ground_lots(), tint := Color(0.87, 0.88, 0.91)) -> void:
 	var tex: Texture2D = load("res://art/ink/tarmac.png")
 	var box := _bounds(lots[0])
@@ -132,11 +136,14 @@ func _tarmac(part_: int, lots := _ground_lots(), tint := Color(0.87, 0.88, 0.91)
 		box = box.merge(_bounds(q))
 	var y0 := floori(box.position.y / 300.0)
 	var y1 := ceili(box.end.y / 300.0)
+	var pieces := {}  # Vector2i -> [its points, their places in the picture, its triangles]
 	for y in range(y0 + (y1 - y0) * part_ / 4, y0 + (y1 - y0) * (part_ + 1) / 4):
 		for x in range(floori(box.position.x / 300.0), ceili(box.end.x / 300.0)):
-			var pts := PackedVector2Array()
-			var uv := PackedVector2Array()
-			var tri := PackedInt32Array()
+			var key := Vector2i(floori(x / float(PIECE)), floori(y / float(PIECE)))
+			var held_: Array = pieces.get(key, [PackedVector2Array(), PackedVector2Array(), PackedInt32Array()])
+			var pts: PackedVector2Array = held_[0]
+			var uv: PackedVector2Array = held_[1]
+			var tri: PackedInt32Array = held_[2]
 			var tile := _box(x * 300.0, y * 300.0, x * 300.0 + 300.0, y * 300.0 + 300.0)
 			for lot: PackedVector2Array in lots:
 				var held := Geometry2D.intersect_polygons(tile, lot)
@@ -153,24 +160,25 @@ func _tarmac(part_: int, lots := _ground_lots(), tint := Color(0.87, 0.88, 0.91)
 							uv.append(q / 340.0)
 						for t in Geometry2D.triangulate_polygon(part):
 							tri.append(n + t)
-			if pts.is_empty():
-				continue
-			var arr: Array = []
-			arr.resize(Mesh.ARRAY_MAX)
-			arr[Mesh.ARRAY_VERTEX] = pts
-			arr[Mesh.ARRAY_TEX_UV] = uv
-			arr[Mesh.ARRAY_INDEX] = tri
-			var mesh := ArrayMesh.new()
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-			var node := MeshInstance2D.new()
-			node.mesh = mesh
-			node.texture = tex
-			node.modulate = tint
-			node.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-			node.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
-			g.world.add_child(node)
-			g.world.move_child(node, st.layer.get_index())  # (under all that is painted on it)
-			edges.append([node, _bounds(pts)])
+			if not pts.is_empty():
+				pieces[key] = [pts, uv, tri]
+	for m: Array in pieces.values():
+		var arr: Array = []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = m[0]
+		arr[Mesh.ARRAY_TEX_UV] = m[1]
+		arr[Mesh.ARRAY_INDEX] = m[2]
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var node := MeshInstance2D.new()
+		node.mesh = mesh
+		node.texture = tex
+		node.modulate = tint
+		node.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		node.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+		g.world.add_child(node)
+		g.world.move_child(node, st.layer.get_index())  # (under all that is painted on it)
+		edges.append([node, _bounds(m[0])])
 
 
 ## The lines of the lap: its edges, a broken middle, the crossings where people walk over.

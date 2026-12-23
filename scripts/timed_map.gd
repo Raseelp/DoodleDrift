@@ -420,13 +420,16 @@ func _finish(kind: String) -> void:
 	if POINTS:
 		Ladder.add_points(cfg, maxi(0, int(final_t) - paid))
 		paid = maxi(paid, int(final_t))
-	if hit and final_t >= DriftPoints.hard(_map_key()) and not Ladder.skin(cfg, car_id):
-		Ladder.win_skin(cfg, car_id)  # (its special paint: won now, given once there are paints)
+	var paint_won: bool = hit and final_t >= DriftPoints.hard(_map_key()) and not Ladder.skin(cfg, car_id)
+	if paint_won:
+		Ladder.win_skin(cfg, car_id)  # (its special paint: looks.gd)
 	Ladder.news(cfg, before)
 	cfg.save(SAVE)
 	win = {}
 	if hit:
 		win = _duel_page(cfg, left) if Ladder.fresh(cfg, before).has(_map_key() + "_duel") else _hit_page(cfg, left)
+	if paint_won and SpecialPage.ON and not win.is_empty():
+		win = SpecialPage.of(win, car_id, win)
 	res = {"t": final_t, "last": last_best, "hit": hit, "up": up, "left": left}
 	gap_on = false
 	lap_done = clock
@@ -441,6 +444,9 @@ func _finish(kind: String) -> void:
 	Game.vibrate(25)
 
 
+const SpecialPage = preload("res://scripts/ui/special_page.gd")
+
+
 ## What the page of any lap that reached the target has.
 func _over(cfg: ConfigFile, left: int) -> Dictionary:
 	return {"a": LINE_HIT, "burst": [1.9 if left > 0 else 0.1, 470.0, 270.0], "line": [left, left * DriftPoints.LEFT_PTS], "tag": "Drift trial, " + Front._place_name(_map_key()),
@@ -451,7 +457,7 @@ func _over(cfg: ConfigFile, left: int) -> Dictionary:
 ## What the page of a target reached shows, read while the loading cover is up: read at the line it was a jolt with the car still going.
 func _page_pics() -> void:
 	var map := _map_key()
-	page_pics = [Lino.car_pic(car_id), Lino.car_pic(String(Ladder.PRIZE.get(map, "")))]
+	page_pics = [Lino.my_pic(car_id), Lino.car_pic(String(Ladder.PRIZE.get(map, "")))]
 	for path: String in ["res://art/ui/win/paint_%s.webp" % car_id, "res://art/ui/win/duel_city.webp" if map == "city" else "res://art/ui/maps/m_%s.webp" % map]:
 		if ResourceLoader.exists(path):
 			page_pics.append(load(path))

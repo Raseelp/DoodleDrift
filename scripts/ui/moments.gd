@@ -246,7 +246,7 @@ func _duel() -> void:
 	if u1 > 0.0:
 		Lino.text(self, Lino.car_name(mine), Vector2(40 - (1.0 - u1) * 400 + sh, top + 120), 90, Lino.PAPER)
 		Lino.cap(self, "you", Vector2(44 - (1.0 - u1) * 400, top + 156), 24, Lino.PALE)
-		var pic := Lino.car_pic(mine)
+		var pic := Lino.my_pic(mine)
 		if pic != null:
 			var w := v.x * 0.62
 			draw_texture_rect(pic, Rect2(-(1.0 - u1) * v.x + 30 + sh, top + 190, w, w * pic.get_height() / pic.get_width()), false)

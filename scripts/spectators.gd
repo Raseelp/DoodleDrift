@@ -202,16 +202,24 @@ func _draw() -> void:
 func _draw_people() -> void:
 	var car: Vector2 = g.pos
 	var list: Array = []
-	for p in (near if NEAR_LIST else people):
+	var mid: Vector2 = g.cam.get_screen_center_position()  # (as drift.gd on_page, worked out once for all of them)
+	var half: Vector2 = g.view / g.cam.zoom * 0.5
+	var turn := Transform2D(-float(g.cam_rot), Vector2.ZERO)
+	var up := Vector2(0, -5.0).rotated(g.cam_rot)
+	for p: Dictionary in (near if NEAR_LIST else people):
 		if p.get("down", false):
 			continue
 		var at: Vector2 = p["p"]
-		if at.distance_squared_to(car) > DRAW * DRAW or p.get("hid", false) or not g.on_page(at):  # (off the page: need not be drawn)
+		if at.distance_squared_to(car) > DRAW * DRAW or p.get("hid", false):
+			continue
+		var d := turn * (at - mid)
+		if absf(d.x) >= half.x + 170.0 or d.y <= -half.y - 260.0 or d.y >= half.y + 170.0:  # (off the page: need not be drawn)
 			continue
 		var c := cos(float(p["look"]))
 		var fx := signf(c) * maxf(0.75, minf(1.0, absf(c) * 2.2)) if c != 0.0 else 1.0  # never thinner than this
 		var hype := float(p.get("hype", 0.0))
-		at += Vector2(0, -absf(sin(float(p["jump"]))) * 5.0 * hype).rotated(g.cam_rot)  # a little bounce
+		if hype > 0.0:
+			at += up * absf(sin(float(p["jump"]))) * hype  # a little bounce
 		var cheer: bool = hype > 0.5 and (p["cheer"] as PackedVector2Array).size() > 0
 		if QUAD_LINES:  # (its strokes as triangles, made once: Brush.line_quads)
 			var qk := "qc" if cheer else "q"
