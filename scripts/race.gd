@@ -408,8 +408,10 @@ func _my_wide() -> float:
 func _between(a: Racer, b: Racer) -> float:
 	var k := maxf(0.0, b.far) / EACH
 	var i := int(k)
-	if i + 1 >= a.times.size():
+	if i >= a.times.size():
 		return 0.0
+	if i + 1 == a.times.size():  # (less than one step in front: from the last one kept to where it is now)
+		return maxf(0.0, t - a.times[i]) * (1.0 - clampf((k - i) / maxf(0.001, a.far / EACH - i), 0.0, 1.0))
 	return maxf(0.0, t - lerpf(a.times[i], a.times[i + 1], k - i))
 
 

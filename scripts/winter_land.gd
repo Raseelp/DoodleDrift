@@ -254,7 +254,7 @@ var up := PackedByteArray()  # and whether any of it is here or on its way
 func show_at(p: Vector2) -> void:
 	var t0 := Time.get_ticks_usec()
 	var sent := 0
-	var most := 1 if ups.size() <= 2 else 2  # (while driving: one a frame, two if they pile up)
+	var most := 1 if ups.size() <= 2 else 2 if ups.size() <= 4 else 3  # (while driving: one a frame, two or three if they pile up: at 30 frames a second two came too late)
 	while not ups.is_empty():  # (a whole picture sent to the graphics chip at once cost the phone 7 ms: a quarter is 1 to 2)
 		var u: Array = ups.pop_front()
 		_show(u[0], u[1], u[2])

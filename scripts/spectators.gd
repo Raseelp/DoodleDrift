@@ -200,6 +200,8 @@ func _refresh_near(car: Vector2, behind: float) -> void:
 	people = people.filter(func(p: Dictionary) -> bool: return float(p["len"]) >= behind and not p.get("down", false))
 	var reach := (DRAW + REFRESH + 200.0) * (DRAW + REFRESH + 200.0)
 	near = people.filter(func(p: Dictionary) -> bool: return p.has("to") or (p["p"] as Vector2).distance_squared_to(car) < reach)  # (those going there and back always: the cars wait for them)
+	if cut_.size() > near.size() * 2 + 100:  # (a road without end: those left behind are not kept for ever)
+		cut_.clear()
 	near_from = car
 	near_count = people.size()
 	near_src = people

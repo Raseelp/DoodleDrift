@@ -46,6 +46,7 @@ func step(delta: float) -> void:
 	join()
 	now += delta
 	if leaves.is_empty():
+		catch_up()  # (they all went at once, and that wasn't ready to be drawn)
 		return
 	_look(cars, mine)
 	rot_ = g.cam_rot

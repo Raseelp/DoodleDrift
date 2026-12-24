@@ -67,6 +67,7 @@ func step(delta: float) -> void:
 	join()
 	now += delta
 	if blobs.is_empty():
+		catch_up()  # (they all went at once, and that wasn't ready to be drawn)
 		return
 	_look(cars, mine)
 	if own_ != null and mine == 0:

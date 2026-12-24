@@ -687,4 +687,14 @@ The main chat took pictures of the screen from 12:41 to 13:13, so some of the "b
 - **Found in the check and mended:** `city_map.gd` start over waits for the crowd's work before it stands people up again.
 - **Stopped here on Raseel's word.** Not finished on the PC: every colour, water too, through the old and the new night was compared for one
   hour of the evening only (the same), not for full night, rain and mist; quick repeated start overs on the parking lot and winter maps.
+- **Bug pass on this part (2026-12-24, main chat), PC only:** old and new night compared on all four maps, eight hours and weathers at three
+  places each: the same (8 of 255 at most); only the evening after a night differs, where the old one kept faint lamp glows. Start overs
+  and leaving at odd moments on the city, parking lot and winter: nothing left behind. Tyre marks and rips: point for point the same. Mended:
+  smoke, leaves and dust could stay drawn when all of it went in one late frame (`catch_up`); the crowd's cut strokes (`cut_`) were kept for
+  ever on an endless road; the winter ground came late at 30 frames a second (three pieces a frame when many wait); the two new files were
+  missing from `start_pieces.gd`. Also `race.gd _between`: a lead under 56 px read 0.0 s.
+- **Speed check of that bug pass (PC, winter, 24 s each at 30 and 45 frames a second):** nothing else in it costs time. Three ground pieces a
+  frame against two: the same pieces in all, none late on the screen either way; three at once in 31% and 20% of the frames, 0.54 against
+  0.37 ms here (on the phone about 1 ms more in such a frame, a guess). Kept, as two did come late on the phone in 9 of 1188 frames.
+  To be timed there: if it shows, back to two in `show_at`.
 - **Still to do on the phone:** `LEAN`, all three maps on lap 1 and the last lap, the chase, the fifth getaway in the storm, the rush.
