@@ -66,13 +66,13 @@ func add(st: Dictionary) -> void:
 
 
 ## How far the sea keeps off it where the port begins beside it: a rounded coast, not the square of its ground.
-func _shore(st: Dictionary) -> PackedVector2Array:
+static func _shore(st: Dictionary, along := 560.0, deep := 660.0) -> PackedVector2Array:
 	var out := PackedVector2Array()
 	var odd: float = float(st["at"]) * 0.01
 	for k in 48:
 		var a := TAU * k / 48.0
 		var w := 1.0 + 0.035 * sin(a * 3.0 + odd) + 0.02 * sin(a * 7.0 + odd)
-		out.append(Vector2(st["c"]) + Vector2(st["u"]) * cos(a) * 560.0 * w + Vector2(st["back"]) * sin(a) * (float(st["half"]) + 660.0) * w)
+		out.append(Vector2(st["c"]) + Vector2(st["u"]) * cos(a) * along * w + Vector2(st["back"]) * sin(a) * (float(st["half"]) + deep) * w)
 	if Geometry2D.is_polygon_clockwise(out):
 		out.reverse()
 	return out

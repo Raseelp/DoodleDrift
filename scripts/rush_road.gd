@@ -267,7 +267,8 @@ func _to_station(dir: float) -> Array:
 	return segs + [[RUN + OUT, 0.0, 0.0]]
 
 
-func lay_station() -> Dictionary:
+## `long`, `deep`, `page`: the ground it takes. `quay`: it may stand by the sea (false: always on the land's side).
+func lay_station(long := LONG, deep := DEEP, page := PAGE, quay := true) -> Dictionary:
 	var first := r.randi() % 2
 	var heading: float = g.road_dir
 	if absf(wrapf(-2.35 - heading, -PI, PI)) < 0.5:
@@ -275,10 +276,10 @@ func lay_station() -> Dictionary:
 	elif absf(wrapf(0.2 - heading, -PI, PI)) < 0.5:
 		first = 1
 	var by_sea := -1
-	if place == "docks" and waits < 3:  # (on the side the sea is)
+	if place == "docks" and (waits < 3 or not quay):  # (on the side the sea is)
 		var sea: float = g.street.sea_side(g.lens[g.lens.size() - 1])
 		for e in 2:
-			if signf(Vector2.from_angle((-2.35 if e == 0 else 0.2) + PI * 0.5).dot(Vector2.UP.rotated(g.YAW))) == sea:
+			if signf(Vector2.from_angle((-2.35 if e == 0 else 0.2) + PI * 0.5).dot(Vector2.UP.rotated(g.YAW))) == (sea if quay else -sea):
 				by_sea = e
 	for k in 6:
 		var keep: int = g.road.size()
@@ -294,12 +295,12 @@ func lay_station() -> Dictionary:
 		side = 1.0 if Vector2.from_angle(g.road_dir + PI * 0.5).dot(back) > 0.0 else -1.0
 		var c: Vector2 = g.road[i]
 		var half: float = g.widths[i] * 0.5
-		var band := PackedVector2Array([c - u * LONG - back * (half + PAGE), c + u * LONG - back * (half + PAGE), c + u * LONG + back * (half + DEEP), c - u * LONG + back * (half + DEEP)])
+		var band := PackedVector2Array([c - u * long - back * (half + page), c + u * long - back * (half + page), c + u * long + back * (half + deep), c - u * long + back * (half + deep)])
 		if _free(band, i):
 			waits = 0
 			g.history.append("station")
 			var st := {"i": i, "c": c, "u": u, "back": back, "side": side, "half": half, "band": band, "place": place, "n": stretch,
-				"at": g.lens[i], "by_sea": place == "docks" and g.street.sea_side(g.lens[i]) == side, "la": g.lens[i] - LONG, "lb": g.lens[i] + LONG, "end_len": g.lens[g.lens.size() - 1] + 2600.0}
+				"at": g.lens[i], "by_sea": place == "docks" and g.street.sea_side(g.lens[i]) == side, "la": g.lens[i] - long, "lb": g.lens[i] + long, "end_len": g.lens[g.lens.size() - 1] + 2600.0}
 			return st
 		g.road.resize(keep)
 		g.widths.resize(keep)

@@ -35,6 +35,22 @@ class Car:
 		cy = at.y + t.y * speed * 0.04
 		reach2 = (long + wide + 48.0) * (long + wide + 48.0)
 
+	## As it is now (for work that goes on while the cars do: fx_thread.gd).
+	func copy() -> Car:
+		var c := Car.new()
+		c.p = p
+		c.f = f
+		c.s = s
+		c.t = t
+		c.n = n
+		c.v = v
+		c.long = long
+		c.wide = wide
+		c.cx = cx
+		c.cy = cy
+		c.reach2 = reach2
+		return c
+
 	## How far a place is outside the car itself, px (less than 0: in it).
 	func gap(at: Vector2) -> float:
 		if p == Vector2.INF:

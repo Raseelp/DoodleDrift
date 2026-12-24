@@ -190,6 +190,9 @@ func _read_tiles() -> void:
 		for part in 2:
 			if int(e[2 + part]) < 0:
 				continue
+			mids.append(Vector2(float(e[0]) + size * 0.5, float(e[1]) - size * 0.5))
+			stood.append(part)
+			up.append(0)
 			tiles.append({"x": float(e[0]), "y": float(e[1]), "size": size, "mid": Vector2(float(e[0]) + size * 0.5, float(e[1]) - size * 0.5), "part": part, "k": int(e[2 + part]), "state": 0})
 
 
@@ -236,16 +239,30 @@ func show_round(_seen: Rect2) -> void:
 var scan_ := 0
 
 
+## Speed switch (docs/perf-60fps-plan.md): the quarters of what has been left behind get the next pictures (to fill a picture that is
+## there takes the phone 0.5 ms, to make one 1.3; one comes up nearly every frame), and all lie on the same few nets. False: a new
+## one each time. (All of them in one texture array, drawn in one go, was tried: to write in one that is on the screen took 10 ms.)
+const REUSE := true
+var spare: Array = []  # [quarter, the frame it was last there]
+var nets := {}  # part * 4 + quarter -> [its net, the box it is looked for in], both from the picture's corner
 var ups: Array = []  # [tile, quarter, its picture]: put up one a frame
+var mids := PackedVector2Array()  # of each tile, what is asked of all of them every frame: its middle,
+var stood := PackedByteArray()  # its part,
+var up := PackedByteArray()  # and whether any of it is here or on its way
 
 
 func show_at(p: Vector2) -> void:
 	var t0 := Time.get_ticks_usec()
-	while not ups.is_empty():  # (a whole picture sent to the graphics chip at once cost the phone 7 ms: a quarter is 2)
+	var sent := 0
+	var most := 1 if ups.size() <= 2 else 2  # (while driving: one a frame, two if they pile up)
+	while not ups.is_empty():  # (a whole picture sent to the graphics chip at once cost the phone 7 ms: a quarter is 1 to 2)
 		var u: Array = ups.pop_front()
 		_show(u[0], u[1], u[2])
-		if Time.get_ticks_usec() - t0 > (2500 if g.state == "play" else 8000):
-			break  # (always one; more while there is time to spare this frame)
+		if u[2] == null:
+			continue  # (nothing on it: nothing sent)
+		sent += 1
+		if sent >= most if g.state == "play" else Time.get_ticks_usec() - t0 > 8000:
+			break
 	for k: int in busy.keys():
 		if WorkerThreadPool.is_task_completed(busy[k]):
 			WorkerThreadPool.wait_for_task_completion(busy[k])
@@ -262,14 +279,25 @@ func show_at(p: Vector2) -> void:
 	var best_d := INF
 	var m := metres(p)
 	_window()
+	var half: Vector2 = g.view / g.cam.zoom * 0.5 / px + Vector2.ONE * (float(tiles[0]["size"]) * 0.5 + 3.0) if not tiles.is_empty() else Vector2.ZERO
 	for k in range(scan_, tiles.size(), 3):
+		var c := mids[k] - m  # (_off, worked out here: over a hundred of them a frame)
+		if stood[k] == 1 and c.y < 0.0:
+			c.y = minf(0.0, c.y + STANDS_UP)
+		var d := maxf(maxf(absf(c.x) - half.x, absf(c.y) - half.y), 0.0) / READY
+		if d >= 1.0 and up[k] == 0:
+			continue  # (far off, and nothing of it here)
 		var t: Dictionary = tiles[k]
-		var d := _off(t, m)
 		if int(t["state"]) == 2 and d > FAR:  # (and the screen moves on)
+			for old: Node in (t["node"] as Node).get_children():
+				if REUSE and spare.size() < 80:
+					(t["node"] as Node).remove_child(old)
+					spare.append([old, Engine.get_process_frames()])
 			(t["node"] as Node).queue_free()
 			t.erase("node")
 			t.erase("ups")
 			t["state"] = 0
+			up[k] = 0
 		elif int(t["state"]) == 0 and d < 1.0:
 			d += 0.04 * int(t["part"])  # (the ground first)
 			if d < best_d:
@@ -279,12 +307,14 @@ func show_at(p: Vector2) -> void:
 			_hide_far(t, m)
 	if best >= 0 and busy.size() < FETCH and ups.size() < 8:
 		tiles[best]["state"] = 1
-		busy[best] = WorkerThreadPool.add_task(_unpack.bind(best, int(tiles[best]["k"])))
+		up[best] = 1
+		busy[best] = WorkerThreadPool.add_task(_unpack.bind(best, tiles[best]))
 
 
-func _unpack(k: int, part: int) -> void:
+## On another thread: its picture in quarters.
+func _unpack(k: int, t: Dictionary) -> void:
 	var img := Image.new()
-	img.load_webp_from_buffer(_part(head, from, part))
+	img.load_webp_from_buffer(_part(head, from, int(t["k"])))
 	var h := int(head["piece"]) / 2
 	var quarters: Array = []
 	for q in 4:  # (each with a pixel of its neighbour all round it, as the whole has)
@@ -325,6 +355,12 @@ func _hide_far(t: Dictionary, m: Vector2) -> void:
 	var half := float(t["size"]) * 0.5
 	var x := float(t["x"]) - m.x
 	var y := m.y - float(t["y"])  # (down the screen from here)
+	if y >= foot_ or y + half * 2.0 <= top_ or x >= side_ - more_ * top_ or x + half * 2.0 <= -(side_ - more_ * top_):  # (all of it off the screen, as it was)
+		if t.has("hid"):
+			return
+		t["hid"] = true
+	else:
+		t.erase("hid")
 	for node: Node2D in (t["node"] as Node).get_children():
 		var q: int = node.get_meta("q")
 		var x0 := x + (q % 2) * half
@@ -337,6 +373,7 @@ func _hide_far(t: Dictionary, m: Vector2) -> void:
 func _show_all() -> void:
 	for t: Dictionary in tiles:
 		if t.has("node"):
+			t.erase("hid")
 			for node: Node2D in (t["node"] as Node).get_children():
 				node.visible = true
 
@@ -354,7 +391,34 @@ func _show(t: Dictionary, q: int, img: Image) -> void:
 		t["state"] = 2
 	if img == null:
 		return
-	var mesh := ArrayMesh.new()
+	t.erase("hid")
+	var node: MeshInstance2D = null
+	if not spare.is_empty() and Engine.get_process_frames() - int(spare[0][1]) > 4:  # (drawn no more)
+		node = spare.pop_front()[0]
+		var old := node.texture as ImageTexture
+		if old.get_size() == Vector2(img.get_size()) and old.get_format() == img.get_format():
+			old.update(img)
+			node.visible = true
+		else:
+			node.free()
+			node = null
+	if node == null:
+		node = MeshInstance2D.new()
+		node.texture = ImageTexture.create_from_image(img)
+		node.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		node.use_parent_material = true
+	var net := _net(int(t["part"]), q, float(t["size"]))
+	node.mesh = net[0]
+	node.position = at(float(t["x"]), float(t["y"]))
+	node.set_meta("q", q)
+	(t["node"] as Node).add_child(node)
+	RenderingServer.canvas_item_set_custom_rect(node.get_canvas_item(), true, net[1])
+
+
+## [the net a quarter of a picture lies on, the box it is looked for in].
+func _net(part: int, q: int, size: float) -> Array:
+	if nets.has(part * 4 + q):
+		return nets[part * 4 + q]
 	var pts := PackedVector2Array()
 	var uvs := PackedVector2Array()
 	var idx := PackedInt32Array()
@@ -364,9 +428,9 @@ func _show(t: Dictionary, q: int, img: Image) -> void:
 	for j in HALF + 1:
 		for i in HALF + 1:
 			var u := Vector2(i + (q % 2) * HALF, j + (q / 2) * HALF) / CUTS
-			var e := (u - Vector2(0.5, 0.5)) * (2.0 * LAP_OVER / n) if int(t["part"]) == 0 else Vector2.ZERO
+			var e := (u - Vector2(0.5, 0.5)) * (2.0 * LAP_OVER / n) if part == 0 else Vector2.ZERO
 			u += e  # (the ground's lie a little over each other, so that no paper shows between them)
-			pts.append(at(float(t["x"]) + u.x * float(t["size"]), float(t["y"]) - u.y * float(t["size"])))
+			pts.append(at(u.x * size, -u.y * size))
 			uvs.append((u * n + Vector2.ONE - from_) / (n * 0.5 + 2.0))  # (a pixel of its neighbour lies all round it)
 			if i < HALF and j < HALF:
 				var a := j * (HALF + 1) + i
@@ -376,18 +440,13 @@ func _show(t: Dictionary, q: int, img: Image) -> void:
 	arr[Mesh.ARRAY_VERTEX] = pts
 	arr[Mesh.ARRAY_TEX_UV] = uvs
 	arr[Mesh.ARRAY_INDEX] = idx
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	var node := MeshInstance2D.new()
-	node.mesh = mesh
-	node.texture = ImageTexture.create_from_image(img)
-	node.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	node.use_parent_material = true
-	node.set_meta("q", q)
-	(t["node"] as Node).add_child(node)
-	var box_ := Rect2(at(float(t["x"]), float(t["y"])), Vector2.ZERO)  # (the slant moves what is drawn off where its net lies: it is looked
+	var box_ := Rect2(Vector2.ZERO, Vector2.ZERO)  # (the slant moves what is drawn off where its net lies: it is looked
 	for c_ in [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:  # for on the screen as the whole picture, and more, not as its own quarter)
-		box_ = box_.expand(at(float(t["x"]) + c_.x * float(t["size"]), float(t["y"]) - c_.y * float(t["size"])))
-	RenderingServer.canvas_item_set_custom_rect(node.get_canvas_item(), true, box_.grow(400.0))
+		box_ = box_.expand(at(c_.x * size, -c_.y * size))
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	nets[part * 4 + q] = [mesh, box_.grow(400.0)]
+	return nets[part * 4 + q]
 
 
 ## Every thread is done before the map is gone.
@@ -395,6 +454,9 @@ func stop() -> void:
 	for k: int in busy:
 		WorkerThreadPool.wait_for_task_completion(busy[k])
 	busy.clear()
+	for e: Array in spare:
+		(e[0] as Node).free()
+	spare.clear()
 
 
 # ---------------------------------------------------------------- the grid

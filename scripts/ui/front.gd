@@ -32,6 +32,7 @@ const Vehicles = preload("res://scripts/vehicles.gd")
 const HomeMenu = preload("res://scripts/home_menu.gd")
 const MapDraw = preload("res://scripts/ui/map_draw.gd")
 const Pages = preload("res://scripts/ui/pages.gd")
+const Ways = preload("res://scripts/ui/getaways.gd")  # (the police chase's five getaways)
 const SteerHint = preload("res://scripts/ui/steer_hint.gd")
 
 ## The maps in their order on the page, then the coming-soon page. Names as in the design.
@@ -44,6 +45,8 @@ const ARC_PAGES := [
 		"desc": "One road with no end. No clock, no points. Leave whenever you like."},
 	{"id": "rush_run", "name": "checkpoint rush", "modes": ["rush"], "map": "open_road", "mi": 1, "pic": "res://art/ui/maps/m_rush_run.webp", "kit": "open_road", "pumps": RUSH_PUMPS,
 		"desc": "Reach the next petrol station before the tank runs dry. A red line ends it too. Now and then a rival races you there."},
+	{"id": "chase_run", "name": "police chase", "modes": ["getaway", "chase"] if Ways.ON else ["chase"], "map": "open_road", "mi": 2, "pic": "res://art/ui/maps/m_chase.webp", "kit": "",
+		"desc": "The ring fills while the police are close behind you. Full means caught. A red line wrecks your car. Close to them, a drift pays up to double."},
 ]
 static var part := 0  # 0 the maps, 1 the arcade
 static var part_i := [0, 0]  # each part's last page
@@ -162,7 +165,7 @@ func setup(game: Node) -> void:
 		_recall()
 	elif PARTS:  # (the home menu's open road: the arcade, on its free run or checkpoint rush)
 		part = 1 if String(HomeMenu.MAPS[clampi(HomeMenu.map_i, 0, HomeMenu.MAPS.size() - 1)]["id"]) == "open_road" else 0
-		map_i = clampi(HomeMenu.mode_i, 0, 1) if part == 1 else clampi(HomeMenu.map_i, 0, _pages().size() - 1)
+		map_i = clampi(HomeMenu.mode_i, 0, ARC_PAGES.size() - 1) if part == 1 else clampi(HomeMenu.map_i, 0, _pages().size() - 1)
 		part_i[part] = map_i
 	else:
 		map_i = clampi(HomeMenu.map_i, 0, _pages().size() - 1)
@@ -251,6 +254,8 @@ static func went(game: Node, mode: String) -> void:
 
 ## The newest way to play a map that is open.
 func _newest(p: Dictionary) -> int:
+	if p["id"] == "chase_run":
+		return 0  # (its getaways, whatever was won there)
 	var at := 0
 	for i in p["modes"].size():
 		if _open(p["modes"][i]):
@@ -579,7 +584,7 @@ func _car() -> String:
 
 
 func _open(id: String) -> bool:
-	if id in ["open_road", "endless", "rush", "soon", "free", "rush_run"]:
+	if id in ["open_road", "endless", "rush", "soon", "free", "rush_run", "chase", "getaway", "chase_run"]:
 		return true
 	return Ladder.is_open(cfg, id)
 
@@ -612,6 +617,15 @@ func _stations() -> int:
 		for key in cfg.get_section_keys("rush"):
 			if key.begins_with("stations_"):
 				best = maxi(best, int(cfg.get_value("rush", key, 0)))
+	return best
+
+
+func _chase_best() -> int:
+	var best := 0
+	if cfg.has_section("chase"):
+		for key in cfg.get_section_keys("chase"):
+			if key.begins_with("points_"):
+				best = maxi(best, int(cfg.get_value("chase", key, 0)))
 	return best
 
 
@@ -744,6 +758,7 @@ func _ask_pics() -> void:
 			all.append_array(["res://art/ui/maps/m_%s.webp" % id, "res://art/ui/maps/kit_%s.webp" % id, _fade_of(id)])
 	for p: Dictionary in ARC_PAGES:
 		all.append(String(p["pic"]))
+	all.append_array(["res://art/ui/maps/t_winter_blue.webp", "res://art/ui/maps/t_winter_red.webp", "res://art/ui/chase/red.webp", "res://art/ui/chase/blue.webp"])  # (the police chase's page)
 	var dc: Dictionary = (load("res://scripts/drift.gd") as Script).get_script_constant_map()
 	for pp: Dictionary in (dc.get("PAPERS", {}) as Dictionary).values():  # (the settings page's paper swatches: read in its first frame, a jolt)
 		all.append(String(pp.get("tex", "")))
@@ -950,10 +965,17 @@ func _car_page(id: String, x: float, here: bool) -> void:
 		if Ladder.PRIZE[m] == id:
 			map = m
 	if PICK:  # a car not yet yours: its lock, and where to win it (the design's confirmed showroom)
-		var say: String = "win it " + Ladder.PLACE[map] if map != "" else "on a coming map"
+		var chase: bool = Ways.ON and id == Ways.PRIZE
+		var say: String = "win it in the police chase" if chase else "win it " + Ladder.PLACE[map] if map != "" else "on a coming map"
 		Lino.block(self, br, Lino.PAPER, 312, {"line": Lino.INK, "lw": 5, "n": 0})
 		Lino.icon(self, "lock", Vector2(br.position.x + 58, br.get_center().y - 2), 2.0, Lino.INK)
-		Lino.text(self, say, Vector2(br.position.x + 106, br.get_center().y + 20), Lino.fit(say, 60, br.size.x - 106 - (84.0 if map != "" else 24.0)), Lino.INK)
+		Lino.text(self, say, Vector2(br.position.x + 106, br.get_center().y + 20), Lino.fit(say, 60, br.size.x - 106 - (84.0 if map != "" or chase else 24.0)), Lino.INK)
+		if chase:
+			_arrow(Vector2(br.end.x - 50, br.get_center().y), Lino.INK)
+			if here:
+				hits.append([br, func():
+					_to_getaways()
+					_go("maps", 1)])
 		if map != "":
 			_arrow(Vector2(br.end.x - 50, br.get_center().y), Lino.INK)
 			if here:
@@ -1186,6 +1208,16 @@ func _show(v: Vector2) -> void:
 	for m: String in Ladder.PRIZE:
 		if Ladder.PRIZE[m] == id:
 			map = m
+	if Ways.ON and id == Ways.PRIZE:
+		var how := "win it in the police chase"
+		Lino.block(self, br, Lino.PAPER, 4, {"n": 0})
+		Lino.icon(self, "lock", Vector2(92, br.position.y + 86), 2.0, Lino.INK)
+		Lino.text(self, how, Vector2(140, br.position.y + 110), Lino.fit(how, 60, 470), Lino.INK)
+		_arrow(Vector2(648, br.position.y + 89), Lino.INK)
+		hits.append([br, func():
+			_to_getaways()
+			_go("maps", 1)])
+		return
 	if map == "":  # (no lock: it isn't there to be won yet)
 		Lino.block(self, br, STAGE, 4, {"line": Lino.PALE, "n": 0})
 		Lino.text(self, "later", Vector2(360, br.position.y + 124), 96, Lino.PALE, 0)
@@ -1856,6 +1888,8 @@ func _maps_mid(v: Vector2) -> void:
 			_pic_in(_pic(_fade_of(id)), r, v)
 		elif here and draw_map != null and draw_map.id == id:
 			pass  # (drawn with its kit and tools, below)
+		elif id == "chase_run" and _prize_left():
+			_prize_in(r, v)
 		else:
 			_pic_in(_pic(String(_pages()[j].get("pic", "res://art/ui/maps/m_%s.webp" % id))), r, v)
 			if r.end.x > -mid_x and r.position.x < v.x - mid_x:  # (checkpoint rush: a small pump beside each station, by the road)
@@ -1881,7 +1915,7 @@ func _maps_mid(v: Vector2) -> void:
 
 ## A neighbour's picture, cut at the page's sides: while the page slides over another, what
 ## hangs past its side was drawn over that page.
-func _pic_in(tex: Texture2D, r: Rect2, v: Vector2) -> void:
+func _pic_in(tex: Texture2D, r: Rect2, v: Vector2, col := Color.WHITE) -> void:
 	if tex == null:
 		return
 	var a := maxf(r.position.x, -mid_x)
@@ -1890,7 +1924,52 @@ func _pic_in(tex: Texture2D, r: Rect2, v: Vector2) -> void:
 		return
 	var ts := tex.get_size()
 	var src := Rect2((a - r.position.x) / r.size.x * ts.x, 0.0, (b - a) / r.size.x * ts.x, ts.y)
-	draw_texture_rect_region(tex, Rect2(a, r.position.y, b - a, r.size.y), src)
+	draw_texture_rect_region(tex, Rect2(a, r.position.y, b - a, r.size.y), src, col)
+
+
+## The police chase's page while its getaways still have the Okami to give.
+func _prize_left() -> bool:
+	return Ways.ON and Ways.done(cfg) < Ways.WAYS.size()
+
+
+## Its picture until then: that car, in the siren's paint (r: where the picture goes; the drawing's numbers are for one 540 wide at (90, 108)).
+func _prize_in(r: Rect2, v: Vector2) -> void:
+	var k := r.size.x / PW
+	var o := r.position - Vector2(90.0, PY) * k
+	var z := 330.0 * 1.42 * k
+	for e: Array in [["red", -74.0, 0.78], ["blue", 74.0, 0.42]]:
+		_pic_in(_pic("res://art/ui/chase/%s.webp" % e[0]), Rect2(o + Vector2(360.0 + float(e[1]) * 1.42, 372.0) * k - Vector2(z, z) * 0.5, Vector2(z, z)), v, Color(1, 1, 1, e[2]))
+	var car := Lino.car_pic(Ways.PRIZE)
+	if car != null:
+		_pic_in(car, Rect2(o + Vector2(96.0, 196.0) * k, Vector2(540.0, 540.0 * car.get_height() / car.get_width()) * k), v)
+
+
+## How much the getaway is the chosen one of the two (it goes over in 0.22 s).
+func _getaway_w(id: String) -> float:
+	var chosen := int(mode_of.get(id, 0))
+	var f := Lino.out3(clampf((t - float(sel_at.get(id, -9.0))) / 0.22, 0.0, 1.0)) if int(sel_from.get(id, chosen)) != chosen else 1.0
+	return f if chosen == 0 else 1.0 - f
+
+
+## The two ways to play it (drawings: phase5-getaways): the getaway to drive now with what the five win under it, and the endless chase.
+func _chase_rows(id: String, x: float, dy: float, here: bool) -> void:
+	var chosen := int(mode_of.get(id, 0))
+	var left := _prize_left()
+	var w := _getaway_w(id)
+	var u := minf(clampf((t - float(sel_at.get(id, -9.0)) - 0.06) / 0.6, 0.0, 1.0), clampf((t - car_in_at) / 0.65, 0.0, 1.0))
+	if left and w > 0.02:
+		var h := 84.0 * w
+		var r := Rect2(x + 34, 1080.0 + dy - (1.0 - w) * 40.0, 652, h)
+		Lino.block(self, r, Lino.GOLD, 6, {"n": 3})
+		if w > 0.9:
+			var pic := Lino.car_pic(Ways.PRIZE)
+			if pic != null:
+				draw_texture_rect(pic, Rect2(x + 44, r.position.y - 2, 132, 132.0 * pic.get_height() / pic.get_width()), false)
+			var s := "five getaways win the " + Lino.car_name(Ways.PRIZE)
+			Lino.text(self, s, Vector2(x + 186, r.position.y + 51), Lino.fit(s, 42, 480), Lino.INK)
+	_row(id, "getaway", 0, Rect2(x + 34, 936.0 + dy, 652, lerpf(108.0, 150.0, w)), w, u if chosen == 0 else 1.0, chosen == 0, here)
+	_row(id, "chase", 1, Rect2(x + 34, lerpf(1064.0, 1184.0 if left else 1108.0, w) + dy, 652, lerpf(150.0, 108.0, w)), 1.0 - w, u if chosen == 1 else 1.0, chosen == 1, here)
+	Lino.cap(self, "Ring full: caught. Red line: wrecked." if chosen == 0 else "Two minutes free pays 3,000 points.", Vector2(x + 360, 1350.0 + dy), 28, Lino.INK, 0)
 
 
 ## The top: back and settings only (the design's topBar).
@@ -1989,6 +2068,20 @@ func _map_page(k: int, x: float, here: bool) -> void:
 		_tf(Vector2.ZERO)
 	elif here and tools_for == id:
 		_put_down(id, kr, t - tools_t0 - 0.2)
+	elif id == "chase_run":  # (two crossed pencils, the siren's colours)
+		for e: Array in [["blue", 396.0, 671.0, 7.0, 0.82], ["red", 380.0, 692.0, -5.5, 0.76]]:
+			var pen := _pic("res://art/ui/maps/t_winter_%s.webp" % e[0])
+			var kk := kr.size.x / 420.0
+			var w := (456.0 if e[0] == "blue" else 543.0) * float(e[4]) * kk
+			_tf(Vector2(x + 360.0 + (float(e[1]) - 360.0) * kk, kr.position.y + (float(e[2]) - KY) * kk), deg_to_rad(float(e[3])), Vector2.ONE * w / pen.get_width())
+			draw_texture(pen, -pen.get_size() / 2.0)
+		var tag := _getaway_w(id) if _prize_left() else 0.0  # (endless doesn't win it: gone with the gold strip)
+		if tag > 0.02:
+			var pk := pr.size.x / PW
+			_tf(pr.position + Vector2(520.0 - 90.0, 590.0 - PY - 22.0) * pk, deg_to_rad(-5.0), Vector2.ONE * pk * tag)
+			Lino.block(self, Rect2(-150, -38, 300, 76), Lino.GOLD, 5, {"n": 2, "line": Lino.INK, "lw": 5.0})
+			Lino.text(self, "win this car", Vector2(0, 18), 48, Lino.INK, 0)
+		_tf(Vector2.ZERO)
 	else:  # (an arcade page: the open road's kit)
 		draw_texture_rect(_pic("res://art/ui/maps/kit_%s.webp" % p.get("kit", id)), kr, false)
 	# the name, and the best
@@ -2000,6 +2093,17 @@ func _map_page(k: int, x: float, here: bool) -> void:
 		if st > 0:
 			Lino.cap(self, "best", Vector2(x + 660, 790 + dy), 27, Lino.PALE, 1)
 			Lino.text(self, str(st), Vector2(x + 660, 856 + dy), 60, Lino.GOLD, 1)
+	elif id == "chase_run" and Ways.ON:
+		var many := Ways.done(cfg)
+		Lino.text(self, p["name"], Vector2(x + 58, 850 + dy), Lino.fit(p["name"], 108, 370.0), Lino.PAPER)
+		Ways.doors(self, Vector2(x + 452, 794 + dy), 38, 7, many, many, {"next": Lino.GOLD})
+	elif id == "chase_run":
+		var most := _chase_best()
+		Lino.text(self, p["name"], Vector2(x + 58, 850 + dy), Lino.fit(p["name"], 108, 430.0 if most > 0 else 596.0), Lino.PAPER)
+		if most > 0:
+			var ms := Lino.thousands(most)
+			Lino.cap(self, "best", Vector2(x + 660, 790 + dy), 27, Lino.PALE, 1)
+			Lino.text(self, ms, Vector2(x + 660, 856 + dy), Lino.fit(ms, 60, 140), Lino.GOLD, 1)
 	elif p.has("desc"):
 		Lino.text(self, p["name"], Vector2(x + 66, 850 + dy), Lino.fit(p["name"], 104, 596.0), Lino.PAPER)
 	else:  # (three gold cuts: its target, its duel, its elimination; a tap: everything so far)
@@ -2011,6 +2115,9 @@ func _map_page(k: int, x: float, here: bool) -> void:
 		if pl <= Ladder.THROUGH and not drawing:
 			_stamp(str(pl) + Lino.ordinal(pl), Vector2(x + 360, pr.position.y) + Vector2(200, 560.0 - PY) * _pic_k(), maxf(0.6, _pic_k()))
 	# the ways to play
+	if id == "chase_run" and Ways.ON:
+		_chase_rows(id, x, dy, here)
+		return
 	var modes: Array = p["modes"]
 	var chosen := int(mode_of.get(id, 0))
 	if not _open(modes[chosen]):
@@ -2086,6 +2193,23 @@ func _desc_pic(id: String, at: Vector2) -> void:
 		for tr: Vector2 in [Vector2(30, 40), Vector2(52, 70), Vector2(200, 170)]:
 			draw_circle(tr, 10.0, Lino.INK, true, -1.0, true)
 			draw_rect(Rect2(tr.x - 1.5, tr.y, 3, 16), Lino.INK)
+	elif id == "chase_run":
+		var rc := Vector2(110, 116)
+		for e: Array in [["red", 36.0, 0.78], ["blue", 184.0, 0.62]]:  # (the paint, only inside the box)
+			var tex := _pic("res://art/ui/chase/%s.webp" % e[0])
+			var full := Rect2(float(e[1]) - 165.0, -15.0, 330.0, 330.0)
+			var in_ := full.intersection(Rect2(0, 0, 220, 232))
+			draw_texture_rect_region(tex, in_, Rect2((in_.position - full.position) / 330.0 * tex.get_size(), in_.size / 330.0 * tex.get_size()), Color(1, 1, 1, float(e[2])))
+		draw_arc(rc, 84.0, 0.0, TAU, 60, Color("cfc8b8"), 22.0, true)
+		draw_arc(rc, 84.0, -PI * 0.5, -PI * 0.5 + 340.0 / 84.0, 44, Lino.RED, 22.0, true)
+		draw_arc(rc, 96.0, 0.0, TAU, 60, Lino.INK, 3.0, true)
+		draw_arc(rc, 72.0, 0.0, TAU, 48, Lino.INK, 3.0, true)
+		for e: Array in [[me, Vector2(114, 84), 8.0, 84.0], [Lino.top_pic("shelby"), Vector2(108, 150), 2.0, 88.0]]:
+			var tex: Texture2D = e[0]
+			if tex != null:
+				_tf(at + (e[1] as Vector2), deg_to_rad(float(e[2])), Vector2.ONE * float(e[3]) / maxf(tex.get_width(), tex.get_height()))
+				draw_texture(tex, -tex.get_size() / 2.0)
+				_tf(at)
 	else:
 		var cc := Vector2(110, 150)
 		var r := 82.0
@@ -2155,6 +2279,8 @@ func _row(map: String, mode: String, i: int, r: Rect2, w: float, u: float, chose
 		kind = "free"
 	elif mode == "rush":
 		kind = "rush"
+	elif mode in ["chase", "getaway"]:
+		kind = mode
 	var open_ := _open(mode)
 	var jig := sin(t * 60.0) * 8.0 * shake / 0.4 if shake > 0.0 and shake_row == i else 0.0
 	r.position.x += jig
@@ -2173,10 +2299,14 @@ func _row(map: String, mode: String, i: int, r: Rect2, w: float, u: float, chose
 		draw_colored_polygon(PackedVector2Array([Vector2(x0 + 44, y + h - 4), Vector2(x0 + 686, y + h - 4), Vector2(x0 + 686, y + 12),
 			Vector2(x0 + 697, y + 18), Vector2(x0 + 697, y + h + 11), Vector2(x0 + 54, y + h + 11)]), Lino.INK)
 		Lino.block(self, r, Lino.PAPER, i + 3, {"line": Lino.INK, "lw": 5.0})
-	var name: String = {"time": "drift trial" if DriftPoints.ON else "time attack", "duel": "duel", "knockout": "elimination", "free": "just drive" if DriftPoints.JUST_DRIVE else "free run", "rush": "checkpoint rush"}[kind]
-	var arc := PARTS and kind in ["free", "rush"]  # (an arcade page: the page has the mode's name; the row says where)
+	var name: String = {"time": "drift trial" if DriftPoints.ON else "time attack", "duel": "duel", "knockout": "elimination", "free": "just drive" if DriftPoints.JUST_DRIVE else "free run", "rush": "checkpoint rush", "chase": "police chase", "getaway": "getaways"}[kind]
+	var arc := PARTS and (kind in ["free", "rush"] or kind == "chase" and not Ways.ON)  # (an arcade page: the page has the mode's name; the row says where)
 	if arc:
 		name = "the open road"
+	elif kind == "chase":
+		name = "endless"
+	elif kind == "getaway":
+		name = "getaway %d" % (Ways.now(cfg) + 1)
 	var tc: Color = Lino.PAPER if on else (Lino.INK if open_ else SHUT_TEXT)
 	var gc: Color = Lino.PALE if on else (Lino.MUT if open_ else SHUT_TEXT)
 	var tx := x0 + (lerpf(62.0, 204.0, w) if open_ else 62.0)
@@ -2184,13 +2314,22 @@ func _row(map: String, mode: String, i: int, r: Rect2, w: float, u: float, chose
 	if low:
 		Lino.text(self, name, Vector2(tx, cy), Lino.fit(name, 44, 360.0), tc)
 	else:
-		Lino.text(self, name, Vector2(tx, cy + 4), Lino.fit(name, lerpf(50.0, 60.0, w), lerpf(360.0, 330.0, w)), tc)
-	var sub := ("day, evening, night" if kind == "free" else "get to the next petrol") if arc else _sub(map, kind, open_)
+		Lino.text(self, name, Vector2(tx, cy + 4), Lino.fit(name, lerpf(50.0, 60.0, w), lerpf(360.0, 300.0 if kind == "chase" else 330.0, w)), tc)
+	var sub := ("day, evening, night" if kind == "free" else "stay in front of the police" if kind == "chase" else "get to the next petrol") if arc else _sub(map, kind, open_)
 	Lino.cap(self, sub, Vector2(tx, cy + (34 if low else 42)), Lino.fit(sub, 26 if low else 27, 330.0 if on else 380.0, true), gc)
 	# on the right: the sky it is driven under; beside it the lock, or the car won in the duel
 	if kind == "free":
 		for q in 3:
 			Pages.window(self, ["sun", "dusk", "moon"][q], Rect2(x0 + 548 + q * 46, cy - 50, 42, 100), false, Lino.PAPER if on else Lino.INK)
+	elif kind == "chase" and Ways.ON:
+		for q in 3:
+			Pages.window(self, ["sun", "dusk", "moon"][q], Rect2(x0 + 546 + q * 42, y + 14, 42, h - 28.0), false, Lino.PAPER if on else Lino.INK)
+	elif kind == "getaway" and not _prize_left():
+		Ways.door(self, Vector2(x0 + 598, cy - 30), 64, 2)
+	elif kind == "getaway":
+		Pages.window(self, Ways.WAYS[Ways.now(cfg)]["sky"], Rect2(x0 + 672.0 - (h - 28.0) * 1.02, y + 14, (h - 28.0) * 1.02, h - 28.0), false, Lino.PAPER if on else Lino.INK)
+	elif kind == "chase":
+		_siren(Vector2(x0 + 606, cy + 3), 1.12, Lino.PAPER if on else Lino.INK)
 	elif kind == "rush":
 		Lino.icon(self, "pump", Vector2(x0 + 618, cy), 2.1, Lino.PAPER if on else Lino.INK)
 	else:
@@ -2217,6 +2356,21 @@ func _row(map: String, mode: String, i: int, r: Rect2, w: float, u: float, chose
 				queue_redraw()])
 		else:
 			hits.append([r, func(): pass])  # (chosen already; drive starts it)
+
+
+## The police siren of the chase's row: half red, half blue, on a pale foot, with short lines round it.
+func _siren(c: Vector2, k: float, col: Color) -> void:
+	_tf(c, 0.0, Vector2(k, k))
+	for side: float in [-1.0, 1.0]:
+		var dome := PackedVector2Array([Vector2(30.0 * side, 14)])
+		for i in 9:
+			dome.append(Vector2(side * cos(i * PI / 16.0) * 30.0, -4.0 - sin(i * PI / 16.0) * 28.0))
+		dome.append(Vector2(0, 14))
+		draw_colored_polygon(dome, Color("e0452c") if side < 0.0 else Color("4f86e0"))
+		draw_line(Vector2(58.0 * side, -24), Vector2(44.0 * side, -14), col, 6.0, true)
+		draw_line(Vector2(30.0 * side, -56), Vector2(24.0 * side, -42), col, 6.0, true)
+	draw_rect(Rect2(-42, 14, 84, 14), col)
+	_tf(Vector2.ZERO)
 
 
 ## Your car slides into the chosen row and leaves two black lines of rubber behind it (the design's slideIn).
@@ -2319,6 +2473,13 @@ func _sub(map: String, kind: String, open_: bool) -> String:
 		"free":
 			var s := _free_best()
 			return "your best is " + Lino.thousands(s) if s > 0 else "one road, no end"
+		"chase":
+			var most := _chase_best() if Ways.ON else 0
+			return "your best " + Lino.thousands(most) if most > 0 else "stay in front of the police"
+		"getaway":
+			var i := Ways.now(cfg)
+			var most := Ways.furthest(cfg, i)
+			return "%.1f km, furthest %s m" % [Ways.WAYS[i]["km"], Lino.thousands(most)] if most > 0 and _prize_left() else "%.1f km to the garage" % Ways.WAYS[i]["km"]
 		"rush":
 			var n := _stations()
 			return "your best is %d stations" % n if n > 0 else "get to the next petrol"
@@ -2367,6 +2528,18 @@ func _drive() -> void:
 		g.again_requested.emit()  # (main.gd: a fresh run, the page rubbed away over it)
 	else:
 		g.map_requested.emit(mode)
+
+
+## To the police chase's page, on its getaways: where the Okami is won.
+func _to_getaways() -> void:
+	_tap()
+	part = 1
+	for i in _pages().size():
+		if _pages()[i]["id"] == "chase_run":
+			map_i = i
+	part_i[part] = map_i
+	mode_of["chase_run"] = 0
+	_sync()
 
 
 ## A map still shut (the design's M8 to M10, third round): its picture in faded colour with a lock, what opens it, a

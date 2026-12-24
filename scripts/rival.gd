@@ -66,6 +66,7 @@ var silent := false  # everything stopped
 var turn := 0  # (race.gd: which of the frames are its own, for its effects)
 var waited := 0.0  # s of them not worked out yet
 var frames := 0
+var painted := false  # (its siren lies on the road as paint: chase_paint.gd)
 var heard := true  # (race.gd: of several, only the nearest ones)
 
 
@@ -215,6 +216,9 @@ func drift_on(delta: float) -> void:
 	if at.pos.distance_squared_to(g.pos) > SEEN * SEEN:
 		each = 6
 	if (frames + turn) % each != 0:
+		haze.catch_up()
+		if trail != null and trail.has_method("catch_up"):
+			trail.catch_up()
 		return
 	haze.step(waited)
 	if trail != null:
@@ -257,21 +261,26 @@ func _trail(delta: float) -> void:
 
 ## Its picture as the camera sees it, and its shadow (drift.gd _draw_top).
 func _draw_car(n: Node2D) -> void:
+	draw_over(n)
+
+
+func draw_over(n: Node2D, on := Transform2D.IDENTITY) -> void:
 	var rel: float = at.heading - g.cam_rot
 	var i := int(roundf(fposmod(rel, TAU) / TAU * 64.0)) % 64
 	var rest: float = wrapf(rel - TAU * i / 64.0, -PI, PI) + g.cam_rot
 	var px := float(car["px"])
 	var src := Rect2((i % 8) * px, (i / 8) * px, px, px)
 	var box := Rect2(Vector2.ONE * size * -0.5, Vector2.ONE * size)
-	n.draw_set_transform(at.pos + Vector2(-6, 8).rotated(g.cam_rot), rest, Vector2(1.0, g.car_tall))
+	var put := func(p: Vector2, turned: float) -> void: n.draw_set_transform_matrix(on * Transform2D(turned, Vector2(1.0, g.car_tall), 0.0, p))
+	put.call(at.pos + Vector2(-6, 8).rotated(g.cam_rot), rest)
 	n.draw_texture_rect_region(tex, box, src, Color(0.1, 0.08, 0.05, 0.28))
-	if car.get("siren", false):
-		n.draw_set_transform(at.pos, g.cam_rot, Vector2(1.0, g.car_tall))
+	if car.get("siren", false) and not painted:
+		put.call(at.pos, g.cam_rot)
 		Siren.road(n, g.clock, rel, at.hd["CAR_LEN"], g.SHEET_TILT_COS, 1.0)
-	n.draw_set_transform(at.pos, rest, Vector2(1.0, g.car_tall))
+	put.call(at.pos, rest)
 	n.draw_texture_rect_region(tex, box, src)
 	if car.get("siren", false):
-		n.draw_set_transform(at.pos, g.cam_rot, Vector2(1.0, g.car_tall))
+		put.call(at.pos, g.cam_rot)
 		Siren.lamps(n, g.clock, rel, at.hd["CAR_LEN"], g.SHEET_TILT_COS, 1.0)
 	n.draw_set_transform(Vector2.ZERO)
 
@@ -455,7 +464,7 @@ func _draw_torn(n: Node2D) -> void:
 	var parts: Array = g._mark_parts()
 	for k in 2:
 		if tear[k] != null:
-			g._tear_tris(tear[k], parts)
+			g._tear_live(tear[k], parts)
 	g._draw_parts(n, parts)
 
 

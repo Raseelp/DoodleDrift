@@ -57,7 +57,7 @@ func _draw_page(n: Node2D, tt: float, taps: Array) -> void:
 		taps.append([cr, "continue"])
 
 
-static func _lost(g: Node, info: Dictionary) -> Dictionary:
+func _lost(g: Node, info: Dictionary) -> Dictionary:
 	var many: int = info["stations"]
 	var best: int = info["best"]
 	var why := String(info["why"])

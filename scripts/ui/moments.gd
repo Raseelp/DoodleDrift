@@ -141,7 +141,7 @@ func _next() -> void:
 static func _from(cfg: ConfigFile) -> String:
 	var map := String(cfg.get_value("ui", "last_map", ""))
 	if not Ladder.KEPT.has(map):
-		return {"free": "just drive", "rush_run": "checkpoint rush"}.get(map, "")
+		return {"free": "just drive", "rush_run": "checkpoint rush", "chase_run": "police chase"}.get(map, "")
 	return ["drift trial", "duel", "elimination"][clampi(int(cfg.get_value("ui", "last_mode", 0)), 0, 2)] + ", " + _place(map)
 
 
@@ -289,6 +289,8 @@ func _car() -> void:
 	var top := _top()
 	if map != "":
 		Lino.cap(self, "won in the %s duel" % _place(map).trim_prefix("the "), Vector2(v.x / 2, top + 64), 26, Lino.PALE, 0)
+	elif id == Front.Ways.PRIZE:
+		Lino.cap(self, "won in the police chase", Vector2(v.x / 2, top + 64), 26, Lino.PALE, 0)
 	var nu := Lino.pop(t - 1.2, 0.2) if t > 1.2 else 0.0
 	if nu > 0.0:
 		var name := Lino.car_name(id)
@@ -331,7 +333,8 @@ func _car() -> void:
 			draw_circle(c, 7, Lino.INK)
 			Lino.cap(self, names[i], c + Vector2(0, 96), 24, Lino.PALE, 0)
 	if t > 2.3:
-		Lino.text(self, "%d of %d cars" % [mini(int(cur.get("owned", 1)), Ladder.PRIZE.size() + 1), Ladder.PRIZE.size() + 1], Vector2(v.x / 2, band.end.y + 280), 46, Lino.GOLD, 0)
+		var many := Ladder.PRIZE.size() + (2 if Front.Ways.ON else 1)  # (the first car, those of the duels, and the police's)
+		Lino.text(self, "%d of %d cars" % [mini(int(cur.get("owned", 1)), many), many], Vector2(v.x / 2, band.end.y + 280), 46, Lino.GOLD, 0)
 	_buttons("drive", func():
 		if not try:
 			var cfg: ConfigFile = g._load()

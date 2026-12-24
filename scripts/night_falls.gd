@@ -75,11 +75,13 @@ void fragment() {
 var snows := false
 
 
-func setup(snow: bool, view: Vector2) -> void:
+func setup(snow: bool, view: Vector2, lean := false) -> void:
 	snows = snow
 	var m := ShaderMaterial.new()
 	m.shader = Shader.new()
 	m.shader.code = HEAD + (SNOW if snows else RAIN)
+	if lean:  # (light_tex is the light as it is laid on already: night.gd SOFT)
+		m.shader.code = m.shader.code.replace("vec3 light = texture(light_tex, uv).rgb;", "return texture(light_tex, uv).rgb;\n	vec3 light = vec3(0.0);")
 	material = m
 	fit(view)
 	RenderingServer.canvas_item_set_custom_rect(get_canvas_item(), true, Rect2(-1e7, -1e7, 2e7, 2e7))

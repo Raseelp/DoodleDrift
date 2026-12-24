@@ -1,4 +1,4 @@
-extends Node2D
+extends "res://scripts/fx_thread.gd"
 ## The Nishiki's own trail: a wake, as if it swam down the road. One ribbon of water laid along the slide, opening as it
 ## ages, its flow drawn in long lines, a bank of foam along either edge; then it thins into strands, tears and is gone.
 ## All of it is one draw, from the smoke's picture (art/ink/smoke.png: its round blobs are the foam, the solid middle of
@@ -29,12 +29,14 @@ var head_t := -1.0
 var idx := PackedInt32Array()
 var now := 0.0
 var count := 0
+var from_ := Vector2.ZERO  # where the player's car is
 var density := 1.0
 var rng := RandomNumberGenerator.new()
 
 
 ## Called every frame while it drives: its two ends at the car, how fast and how sideways.
 func emit(_delta: float, vdir: float, speed: float, slip: float, top: float, ends: Array) -> void:
+	join()
 	var go := clampf(speed / maxf(1.0, top * 0.45), 0.0, 1.0)
 	var drift := clampf((slip - 0.15) / 0.4, 0.0, 1.0) * go
 	if drift <= 0.0:
@@ -63,19 +65,28 @@ func emit(_delta: float, vdir: float, speed: float, slip: float, top: float, end
 
 
 func step(delta: float) -> void:
+	join()
 	now += delta
 	if places.is_empty():
 		return
 	while not places.is_empty() and now - float(places[0]["born"]) >= LIFE:
 		places.pop_front()
+	rot_ = g.cam_rot
+	from_ = g.pos
+	_go(_make, places.size() > 6)
 	queue_redraw()
+
+
+func _draw() -> void:
+	_put(tex)
 
 
 func _half(age: float, w: float) -> float:
 	return (4.5 + 22.0 * pow(minf(1.0, age / 1.1), 0.7)) * w
 
 
-func _draw() -> void:
+func _make() -> void:
+	made_ = []
 	var n := places.size()
 	if n < 2:
 		return
@@ -94,13 +105,13 @@ func _draw() -> void:
 	var shade := PackedVector2Array()
 	var white := PackedVector2Array()
 	var uv := PackedVector2Array()
-	var lit := Vector2(-1.0, -1.0).rotated(g.cam_rot)
+	var lit := Vector2(-1.0, -1.0).rotated(rot_)
 	var was_l := PackedVector2Array()
 	var was_e := PackedVector2Array()
 	var was_f := PackedVector2Array()
 	for i in n:
 		var s: Dictionary = row[i]
-		if (s["p"] as Vector2).distance_squared_to(g.pos) > FAR * FAR:  # (well off the screen)
+		if (s["p"] as Vector2).distance_squared_to(from_) > FAR * FAR:  # (well off the screen)
 			was_l.clear()
 			continue
 		var age: float = now - float(s["born"])
@@ -192,5 +203,5 @@ func _draw() -> void:
 	while idx.size() < pts.size() / 4 * 6:
 		var q := idx.size() / 6 * 4
 		idx.append_array(PackedInt32Array([q, q + 1, q + 2, q, q + 2, q + 3]))
-	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), idx.slice(0, pts.size() / 4 * 6), pts, cols, uvs, PackedInt32Array(), PackedFloat32Array(), tex.get_rid())
+	made_ = [idx.slice(0, pts.size() / 4 * 6), pts, cols, uvs]
 

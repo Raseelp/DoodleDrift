@@ -201,8 +201,11 @@ static func block(ci: CanvasItem, r: Rect2, col := INK, s := 1, o := {}) -> void
 			closed1.append(poly[0])
 			ci.draw_polyline(closed1, Color(PAPER, 0.8), 3.0, true)
 		if not sh[1].is_empty() and (o.has("line") or (night and not o.get("flat", false))):
-			for c in sh[1]:  # (the nicks over the edge line, as before)
-				ci.draw_colored_polygon(tf * (c as PackedVector2Array), g)
+			var m: Array = sh[2]  # (the nicks over the edge line, as before, in one)
+			var cols := PackedColorArray()
+			cols.resize((m[0] as PackedVector2Array).size())
+			cols.fill(g)
+			RenderingServer.canvas_item_add_triangle_array(ci.get_canvas_item(), (m[1] as PackedInt32Array).slice((int(m[2]) - 2) * 3), tf * (m[0] as PackedVector2Array), cols)
 		return
 	ci.draw_colored_polygon(poly, col)
 	if o.has("line"):

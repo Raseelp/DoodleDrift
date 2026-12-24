@@ -63,3 +63,5 @@ Added 2026-12-20 for the checkpoint rush, cut by tools/pack_sounds.py. BigSoundB
   rush/thunder_1 to _4 3113 3114 3115 3116 ("Thunder #2" to "#5"); rush/wind 0152 ("Strong wind #2")
 Freesound (freesound.org/s/<id>), CC0, over the petrol of 0524:
 - rush/can_1 839843 ("Metal Canister", TommyListens); rush/can_2 650573 ("Metal Canister Impact Hard", h2p34)
+
+Added 2026-12-23 for the police chase. Freesound (freesound.org/s/<id>), CC0: rush/siren 800708 ("SS2000 wail seamless", ThePeasantJoe)

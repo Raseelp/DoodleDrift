@@ -594,3 +594,97 @@ PC only. The looks are the same (paint page pictures: at most 1 of 255 different
   takes one frame of 20 to 26 ms (a plain one 13), 40 the first time.
 - **All together:** city elimination, storm at night, special paint, red wheels and blue trail 3.9 ms a frame, a plain car
   3.6 to 3.9; the evening before it 3.8 against 3.7. (Run before the paint page change, which races do not use.)
+
+### 2026-12-23: police chase, checked for speed
+PC only (window 1080 wide, cut short by the PC's screen). Drawn pixel for pixel as before (18 pairs of the ring, the points and the gold strip,
+by day, dusk and night, and the strokes and blocks on their own).
+
+- **Heaviest: what is written on the screen**, not the siren. On a stopped picture it was 59 of 242 draws and 0.5 ms of script.
+  - `rush_heat.gd`: the 26 strokes at the edges go in one draw (each was its own). The checkpoint rush gets this too.
+  - `chase_gauge.gd _keep`: the ring and the points' block are nodes of their own, drawn again only when what they show changes;
+    the drift and the gold strip each frame, only while there are any.
+  - `ui/lino.gd block`: the small cuts over a block's edge line (all blocks at night) go in one draw. Every page gets this.
+- **Driving, two runs each:** day 3.2 and 3.6 -> 2.7 and 2.8 ms a frame, night 3.7 and 4.3 -> 3.1 and 3.4; about 35 fewer draws.
+  The checkpoint rush, with the same changes: 2.9 and 2.9.
+- **Left as it is:** the siren's paint (2 draws, under 0.1 ms of the graphics chip here; `BIG` is the whole width of a sprite, so one covers
+  about 9% of a 720x1604 screen by day and 16% by night, and its ground shader works on the corners only); `police.light()` 0.03 ms off the screen.
+- **Caught:** no stop as the page comes (three runs, worst frame 17 ms at 60 a second); the page 2.0 ms.
+- Pause, go on, caught and again three times: the ring and the points come and go with the rest, no orphans.
+- **On the phone:** real FPS, and how much of the chip the siren's paint takes.
+
+### 2026-12-24: the chase's escape, checked for speed
+PC only.
+
+- **Changed, `chase_gauge.gd _gold`:** the gold in the rim is a node of its own (part 1; the points' block is now 2, what comes and goes 3).
+  In a burst it runs out every frame, and the whole ring was drawn again for it: at 60 frames a second 100% of them, 0.17-0.18 ms each.
+  Now the ring is drawn in about 22% of them and the gold (0.03 ms) in all: about 0.1 ms a frame less in a burst. While it only fills there
+  is little to gain. Too small to show in the whole frame's time, which differs more than that from run to run (burst 2.9-5.5 ms).
+  The ring old and new in 7 states, day and night: 0 pixels different.
+- **Left as it is:** the fire 0.07 ms a frame, only in the burst; `escape.gd step` with the bend and the edge 0.006-0.009 ms;
+  `Brush.fill` far down the road 0.019 ms a shape instead of 0.010, only as a place is drawn.
+- **A long run,** to 34600 px: 3.1-3.6 ms a frame all the way, no slower at the end. `police.drove` had 2475 numbers by then (10 KB),
+  the road stays at about 520 points, no orphans.
+- **Single slow frames** (71 and 72 ms in two runs with the new ring, 99 ms in one with the old) were not there in four more runs, two of
+  each; the worst was 27 ms. No cause found.
+- **On the phone:** real FPS in a burst.
+
+### 2026-12-24: the five getaways, checked for speed
+PC only. The fifth (night, storm) and the first (by day), driven by a test to the garage, through the door and on to the win page.
+
+- **Changed:**
+  - `rush_sky.gd`: the four thunder sounds are read as the game is made. Each clap read its file from the disk while driving: a stop of 10 and
+    22 ms in two runs, under 1 ms since. The checkpoint rush had it too.
+  - `chase_gauge.gd _points`: the number is a part of its own (3; what comes and goes is 4 now). While points came in the whole block was drawn
+    again every frame, 0.25-0.27 ms; now the number every frame (0.08) and the block in about 25% of them (0.23): about 0.14. The endless chase too.
+  - `getaway.gd pic`: the car on the win page is read in the background from the moment the game turns in. It was read as it popped up: 5 ms here,
+    64 ms the very first time from the disk.
+  - The points' block old and new in 6 states, with and without its night edge: 0 pixels different.
+- **Left as it is:** the garage's mesh 0.9-1.6 ms, once, far up the road (that frame 12 ms with the piece of road, as others with one);
+  the door 0.35 and the ground under it 0.12-0.17 ms a frame for 0.27 s (5.0-5.1 ms a frame in all, no more than driving there);
+  the way in 0.02; the picture on the win page 0.25-0.33 ms, the page 1.4-1.8 ms a frame once it stands;
+  the chase's page in the menu 1.4 ms a drawing (the rush's 1.3), `_chase_best` 0.01 of it, and nothing is drawn while it stands still.
+- **On the phone:** real FPS, above all the fifth in the storm.
+
+### 2026-12-24: the getaways a second time, after the bug pass
+PC only, at 60 frames a second. Getaways 2 to 5 driven to the win page; caught and wrecked in the getaway and in the endless chase.
+
+- **Changed, `rush_heat.gd`:** the race's tune is read in the background beforehand (`_choose`, `_chosen`) and held. It was read from the disk as
+  the police set off, or a race of the checkpoint rush began: 4.5-5 ms here, 18 and 22 ms in runs just after the files were copied. Now
+  `step` is 1.2-1.8 ms in that frame, most of it starting the player.
+- **Left as it is:**
+  - `night.gd relight`: the patch made again takes 0.11-0.22 ms a frame (0.56 at the most) for the 17 frames of the door; the fullest patch
+    of a rush road, 8 lamps, 0.10. By day it is made too, 0.11, unseen.
+  - `police.come_by` under 0.01 ms, `_open_edge` 0.004, the sea cut by 48 points 0.024 against 0.021 by 4.
+  - Caught and wrecked: no slow frame, but one of 60 ms as the strip first read the car's small picture. The menu reads it before in a real game.
+- **Seen, not of the getaways, not touched:** `street.gd top_up_pool` makes canvases while driving, mostly 1-4 ms, 15 and 22 ms once each; single
+  steps of the ground being laid out up to 13 ms. `radio.gd` reads the next track from the disk as one ends. Worth a look on the phone.
+- **The eight look changes after it, nothing changed for speed:** the red ink after dark (`night.gd` SHADE, RED_K) is sums only, no more
+  lookups: a full 1080x2400 screen of the night effect 0.67-0.73 ms without and 0.70-0.72 with it, 0.78-0.84 and 0.80-0.84 on a wet road (the
+  effect drawn 40 times over, a PC's graphics chip): about 0.01 ms. The chase's page in the menu 1.4-1.8 ms a drawing, also as it goes over
+  from one row to the other, nothing while it stands; the small doors 0.014 each; the strip on the lost page 0.17.
+
+### 2026-12-24: on the phone, its fast cores held at 1.23 GHz (warm, 41-43 degrees, battery 48%)
+Eliminations. NOT in the game on the phone yet (measured in a second app, "DD perf").
+
+| Map | Before | Lap 1 after | Last lap (dark, rain or snow), before LEAN |
+|---|---|---|---|
+| Parking lot | 38.5 | 49.9 to 51.9 | 39.5 |
+| City | 35.3 | 50.9 to 52.8 | 38.4 |
+| Winter village | 36 to 40 | 43.2 to 48.1 | 39.5 |
+
+The main chat took pictures of the screen from 12:41 to 13:13, so some of the "before" may read low. 55 to 60 is not reached yet.
+
+- **Switches, each one alone puts the old way back:** `night.gd THIN` (evening without the glass) and `LEAN` (below), `fx_thread.gd THREAD`
+  (smoke, leaves, dust, spray and tyre smoke on another core), `drift.gd LIVE_KEPT`, `winter_land.gd REUSE` (ground pictures used again),
+  `winter_map.gd LIFE_HALF` (people, cows and smoke at 30 a second), `spectators.gd AHEAD` and `mall_map.gd AIR_AHEAD` (crowd, fountain,
+  birds, flags and fire on another core, `made_ahead.gd`). `game.gd` puts the game's thread first (Android, no switch).
+- **What the dark laps cost, one thing off at a time (city):** the glass 4.5 to 5 ms a frame, rain and lamps under 1 ms each.
+- **`LEAN`:** the lamps' light with its reflections on the wet road is worked out in the light's own small picture, and the glass only lays it
+  on. PC: the same picture (3 of 255 at most, city and winter, dry, wet and misty), and in place in the first frame after the camera moves.
+  **Its gain on the phone is not measured yet.**
+- **Tried and dropped:** the world drawn into a picture of its own for the glass to read (28 FPS against 38); winter's ground as one array
+  of pictures (writing to it while it is on the screen stopped the phone for 44 ms).
+- **Found in the check and mended:** `city_map.gd` start over waits for the crowd's work before it stands people up again.
+- **Stopped here on Raseel's word.** Not finished on the PC: every colour, water too, through the old and the new night was compared for one
+  hour of the evening only (the same), not for full night, rain and mist; quick repeated start overs on the parking lot and winter maps.
+- **Still to do on the phone:** `LEAN`, all three maps on lap 1 and the last lap, the chase, the fifth getaway in the storm, the rush.

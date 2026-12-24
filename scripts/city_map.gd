@@ -264,6 +264,8 @@ func _reset() -> void:
 	if weather != null:
 		weather.again()
 	_found()
+	if crowd.ahead != null:
+		crowd.ahead.join()  # (nobody is changed while they are being drawn on another core)
 	for p: Dictionary in roadside.put_back():  # (whatever was knocked over stands again)
 		p.erase("down")
 		if not crowd.people.any(func(o: Dictionary) -> bool: return is_same(o, p)):  # (hit a moment ago: not taken out yet)

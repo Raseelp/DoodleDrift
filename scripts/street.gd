@@ -2760,7 +2760,7 @@ func _paint_pencil(c: Node2D, jobs: Array) -> void:
 			"poly_c":
 				c.draw_polyline(jb[1], jb[3], float(jb[2]), true)
 			"fill":
-				c.draw_colored_polygon(jb[1], jb[2])
+				Brush.fill(c, jb[1], jb[2])
 			"disc":
 				c.draw_circle(jb[1], float(jb[2]), jb[3], true, -1.0, false)
 			"ring":

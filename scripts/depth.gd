@@ -99,6 +99,8 @@ var focus_now := Vector2.ZERO
 const SHADE := Color(0.16, 0.17, 0.24, 0.2)  # what a deck overhead throws on the ground
 const PAGE_STEP := 12.0  # how thick a sheet is drawn: its edge is a step down onto the next one
 var _seams_near: Array = []
+static var _no_line := PackedVector2Array()  # (a river that isn't there)
+static var _no_path := PackedVector2Array()
 var _rv_near: Array = []  # the rivers the shader knows about (the CPU uses the same ones)
 var flats: Array = []  # [centre, radius, end_len]: where the hills give way to a big structure's own level
 var humps: Array = []
@@ -451,10 +453,13 @@ func update(delta: float, focus: Vector2, car_ground: float) -> void:
 			rb.append(Vector4.ZERO)
 			rbox.append(Vector4.ZERO)
 			rc.append(Vector4.ZERO)
-			for q in 16:
-				rl.append(Vector2(1e7, 1e7))
-			for q in 32:
-				rp.append(Vector2(1e7, 1e7))
+			if _no_line.is_empty():  # (made once: a map has mostly no river near)
+				_no_line.resize(16)
+				_no_line.fill(Vector2(1e7, 1e7))
+				_no_path.resize(32)
+				_no_path.fill(Vector2(1e7, 1e7))
+			rl.append_array(_no_line)
+			rp.append_array(_no_path)
 	_rv_near = rv
 	# the page edges near the camera
 	var near_seams: Array = (g.seams as Array).filter(func(sm): return absf(float(sm["y"]) - focus.y) < 2200.0)

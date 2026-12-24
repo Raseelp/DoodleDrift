@@ -141,4 +141,9 @@ static func forget(cfg: ConfigFile) -> void:
 	for section in ["knockout", "elimination_lost", "news", "points", "ladder", "skins", "looks"]:
 		if cfg.has_section(section):
 			cfg.erase_section(section)
+	for k in range(1, 6):  # (the getaways: ui/getaways.gd)
+		if cfg.has_section_key("chase", "far_%d" % k):
+			cfg.erase_section_key("chase", "far_%d" % k)
+	if cfg.has_section_key("chase", "got"):
+		cfg.erase_section_key("chase", "got")
 	cfg.set_value("garage", "won", [])

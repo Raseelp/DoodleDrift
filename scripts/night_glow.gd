@@ -77,7 +77,7 @@ const CAR := """
 """ % TOED
 const CAR_END := """
 	kind = CUSTOM1.z;
-	float k = smoothstep(0.15, 0.4, dark);
+	float k = smoothstep(0.15, 0.4, dark) * (1.0 - out_);
 	float size = CUSTOM1.w;
 	if (kind > 1.5 && kind < 3.5) k *= mix(0.2, 0.7, brake) * (kind < 2.5 ? 1.4 : 1.0);
 	if (kind > 2.5 && kind < 3.5) size = mix(26.0, 46.0, brake);
@@ -116,6 +116,7 @@ func setup(night: Node) -> void:
 	ground = ground.replace("void vertex() {\n	vec2 w = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;", PLACE + """
 uniform sampler2D spot : repeat_disable, filter_linear;
 uniform sampler2D beam : repeat_disable, filter_linear;
+uniform float out_ = 0.0;
 uniform float brake = 0.0;
 uniform vec2 rot = vec2(1.0, 0.0);
 uniform vec2 tall = vec2(1.0);
@@ -378,6 +379,7 @@ func _cars() -> void:
 			m.set_shader_parameter("lift_r0", up["r0"])
 			m.set_shader_parameter("lift_r1", up["r1"])
 	car_mats[0].set_shader_parameter("brake", n_.tail)
+	car_mats[0].set_shader_parameter("out_", n_.mine_out)
 	_car(0, g.pos, g.heading, n_.mine if n_.mine != "" else g.car_id)
 	var n := 1
 	for c: Array in n_.cars:

@@ -1,10 +1,9 @@
-extends Node2D
+extends "res://scripts/fx_thread.gd"
 ## Tyre particles. Whenever the rear tyres lay a skid, even a light one: pale tyre smoke and dark rubber bits, as in Absolute Drift.
 ## While it tears the paper, a soft graphite smudge and rolled eraser crumbs as well.
 ## Each kind is one MultiMesh, so each is one draw call however many particles are alive.
 ## This node sits under the car (smudge, rubber, crumbs); `over` sits above it (smoke).
 
-const Wash = preload("res://scripts/wash.gd")
 const FxLight = preload("res://scripts/fx_light.gd")
 const FpsMeter = preload("res://scripts/ui/fps_meter.gd")
 const CAP := {"smoke": 135, "rubber": 240, "smudge": 135, "crumbs": 255}
@@ -24,6 +23,8 @@ var alive := {}
 var tail := {}  # the oldest slot that may still be in use: only tail..head is walked each step (the rest is empty)
 var mm := {}
 var bufs := {}  # per kind: 12 floats an instance (2D transform, then colour), sent in one call
+var wrote_ := {}  # which kinds have changed,
+var some_ := {}  # and which had any when they were last worked out
 var acc := {"smoke": 0.0, "rubber": 0.0, "smudge": 0.0, "crumbs": 0.0}
 var cars := []  # in a race: all of them (wash.gd),
 var mine := 0  # and which is its own
@@ -80,6 +81,7 @@ func _layer(kind: String, parent: Node2D, tex: Texture2D) -> void:
 ## Called every frame while playing: `wheels` are the two rear tyres (each particle picks one at random:
 ## most frames make only one, so counting through them always picked the same tyre).
 func emit(delta: float, wheels: Array, vdir: float, speed: float, slip: float, top_speed: float, marking: bool, ripping: bool) -> void:
+	join()
 	if not marking or speed <= 40.0:
 		return
 	var light := 0.3  # a light slide still makes this share of a full one
@@ -108,6 +110,7 @@ func emit(delta: float, wheels: Array, vdir: float, speed: float, slip: float, t
 
 ## Two cars touching: rubber and grit thrown out from where they met, and a puff of smoke.
 func burst(at: Vector2, dir: Vector2, power: float) -> void:
+	join()
 	for _n in int(5 * power) + 2:
 		var a := dir.angle() + rng.randf_range(-1.6, 1.6)
 		_push("smoke", {"p": at + Vector2(rng.randf_range(-6, 6), rng.randf_range(-6, 6)), "v": Vector2.from_angle(a) * rng.randf_range(15, 45),
@@ -158,12 +161,36 @@ func _push(kind: String, p: Dictionary) -> void:
 ## Called every frame in every state, so what is in the air settles and fades after a crash too.
 ## Only what changes on screen is written again: a bit that has stopped, and is not fading in or out, is skipped.
 func step(delta: float) -> void:
+	join()
 	now += delta
+	var in_use := 0
+	for kind in CAP:
+		in_use += int(alive[kind])
+	_look(cars, mine)
+	_go(_work.bind(delta), in_use > 20)
+	queue_redraw()  # (nothing is drawn by this node itself: it is when the work is taken)
+
+
+func _draw() -> void:
+	_arrive()
+
+
+## What has changed goes to the graphics chip.
+func _done() -> void:
 	for kind in CAP:
 		var m: MultiMesh = mm[kind]
+		if wrote_.get(kind, false):
+			m.buffer = bufs[kind]
+			wrote_[kind] = false
+		var n: int = CAP[kind] if some_.get(kind, false) else 0
+		if m.visible_instance_count != n:
+			m.visible_instance_count = n
+
+
+func _work(delta: float) -> void:
+	for kind in CAP:
+		some_[kind] = alive[kind] != 0
 		if alive[kind] == 0:
-			if m.visible_instance_count != 0:
-				m.visible_instance_count = 0
 			continue
 		var floats: bool = kind == "smoke" or kind == "smudge"
 		var spins: bool = kind != "rubber"
@@ -200,16 +227,9 @@ func step(delta: float) -> void:
 			span -= 1
 		tail[kind] = t0
 		var t_in := 0.25 if floats else 0.05
-		var near := []  # (the cars that come through it)
-		var own: Wash.Car = null
-		if kind == "smoke" and not cars.is_empty():
-			own = cars[mine]
-			var box := Rect2()
-			for j in span:
-				var i := (t0 + j) % n
-				if life[i] > 0.0:
-					box = Rect2(px[i], py[i], 0.0, 0.0) if box == Rect2() else box.expand(Vector2(px[i], py[i]))
-			near = Wash.near(cars, mine, box)
+		var near := near_ if kind == "smoke" else []  # (the cars that come through it)
+		var own: Wash.Car = own_ if kind == "smoke" else null
+		var box := Rect2()
 		var gone_by := 0.0  # (inside the loop: when its fade out begins)
 		for j in span:
 			var i := (t0 + j) % n
@@ -263,6 +283,8 @@ func step(delta: float) -> void:
 			elif t > 0.05 and t < lf - t_out:
 				wake[i] = born[i] + lf - t_out  # settled: skipped until its fade begins
 				continue
+			if own != null:
+				box = Rect2(px[i], py[i], 1.0, 1.0) if box == Rect2() else box.expand(Vector2(px[i], py[i]))
 			gone_by = lf * 0.4 if floats else lf - t_out
 			var a := 1.0
 			if t < t_in:
@@ -311,10 +333,10 @@ func step(delta: float) -> void:
 		d["wake"] = wake
 		d["peak"] = peak
 		bufs[kind] = b
+		if kind == "smoke":
+			box_ = box
 		if wrote:  # (only sent to the GPU when something changed)
-			m.buffer = b
-		if m.visible_instance_count != n:
-			m.visible_instance_count = n
+			wrote_[kind] = true
 
 
 # ---- the sprites, drawn once in code

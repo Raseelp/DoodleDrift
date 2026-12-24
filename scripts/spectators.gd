@@ -9,6 +9,7 @@ const StartPage = preload("res://scripts/start_page.gd")
 const KINDS := ["stick", "blob", "cap", "hoodie", "stick", "hips", "cheer", "drink", "phone", "camera", "blob", "stick", "kid"]
 const Brush = preload("res://scripts/brush.gd")
 const FpsMeter = preload("res://scripts/ui/fps_meter.gd")
+const MadeAhead = preload("res://scripts/made_ahead.gd")
 const SEE := 650.0  # people this close to the car turn to watch it
 const DRAW := 1500.0  # only people this close are drawn (and only those on the page: as far as its corner reaches when the camera is drawn back)
 
@@ -21,9 +22,13 @@ var drew := false
 ## again when the car has gone a little way (every person in the city was gone through every frame: 1 to 2 ms on
 ## the phone). Far off they stand still until the car comes (none of it is on the screen then). False: the old way.
 const NEAR_LIST := true
-## Speed switch (docs/perf-60fps-plan.md): the people's strokes drawn as one set of triangles. False: draw_multiline,
-## one item for the renderer per stroke.
-const QUAD_LINES := false  # (tried: ~1200 renderer items fewer, but its extra script time cost as much as it saved)
+## Speed switch (docs/perf-60fps-plan.md): the people's strokes and colours are made into one set of triangles on another core
+## (made_ahead.gd), and drawn in the frame after they are worked out. False: here, and draw_multiline, one item for the
+## renderer per stroke.
+const AHEAD := true
+var ahead: MadeAhead
+var cut_ := {}  # a figure's strokes as triangles, by its strokes, which way and how narrow it is (only the other core uses it)
+var see_ := []  # [the car, the middle of the screen, half of it, how it is turned] as the work began
 ## Speed switch: the people worked out and drawn again every other frame, the time of both frames at once (they move
 ## with the page every frame all the same; their bounce, turning and walking go at 30 a second). False: every frame.
 const HALF_RATE := true
@@ -41,6 +46,9 @@ func setup(game: Node) -> void:
 	g = game
 	rng.randomize()
 	z_index = 1
+	if AHEAD:
+		ahead = MadeAhead.new()
+		add_child(ahead)
 
 
 ## After each new piece of road: a crowd at its tight corners, walkers on its downtown pavements.
@@ -108,9 +116,14 @@ func update(delta: float) -> void:
 		_waited += delta
 		_skip = not _skip
 		if _skip:
+			if AHEAD and ahead.task_ != -1:
+				ahead.join()
+				queue_redraw()
 			return
 		delta = _waited
 		_waited = 0.0
+	if AHEAD:
+		ahead.join()
 	var car: Vector2 = g.pos
 	var close := false
 	var behind: float = g.lens[0]
@@ -167,11 +180,19 @@ func update(delta: float) -> void:
 			p["look"] = float(p["look"]) + wrapf(want - float(p["look"]), -PI, PI) * (1.0 - exp(-delta * float(p["rate"])))
 		# excited: the car sliding past close
 		var near: bool = d2 < 280.0 * 280.0 and g.cheered()
+		if not near and float(p.get("hype", 0.0)) <= 0.0:
+			continue
 		p["jump"] = float(p["jump"]) + delta * (11.0 if near else 0.0)
 		p["hype"] = clampf(float(p.get("hype", 0.0)) + (delta * 3.0 if near else -delta * 1.2), 0.0, 1.0)
 	near_dirty = gone
 	if close or drew:
-		queue_redraw()  # (once more after the last one leaves, to clear them)
+		if AHEAD:
+			see_ = [car, g.cam.get_screen_center_position(), g.view / g.cam.zoom * 0.5, float(g.cam_rot)]
+			ahead.start(_people_ahead)
+			if gone:
+				ahead.join()  # (one is hit: a doll from this frame on)
+		if not AHEAD or ahead.task_ == -1:
+			queue_redraw()  # (once more after the last one leaves, to clear them)
 	drew = close
 
 
@@ -195,7 +216,10 @@ func watching(at: Vector2, r: float) -> bool:
 
 func _draw() -> void:
 	FpsMeter.begin()
-	_draw_people()
+	if AHEAD:
+		ahead.hand(self)
+	else:
+		_draw_people()
 	FpsMeter.end("draw:crowd")
 
 
@@ -221,11 +245,40 @@ func _draw_people() -> void:
 		if hype > 0.0:
 			at += up * absf(sin(float(p["jump"]))) * hype  # a little bounce
 		var cheer: bool = hype > 0.5 and (p["cheer"] as PackedVector2Array).size() > 0
-		if QUAD_LINES:  # (its strokes as triangles, made once: Brush.line_quads)
-			var qk := "qc" if cheer else "q"
-			if not p.has(qk):
-				p[qk] = Brush.line_quads(p["cheer"] if cheer else p["segs"])
-			list.append([at, fx, PackedVector2Array(), int(float(p["rate"]) * 100.0), p[qk]])
-		else:
-			list.append([at, fx, p["cheer"] if cheer else p["segs"], int(float(p["rate"]) * 100.0)])
+		list.append([at, fx, p["cheer"] if cheer else p["segs"], int(float(p["rate"]) * 100.0)])
 	Brush.people(self, list, g.cam_rot)  # (upright, however the place is turned)
+
+
+## The same on another core: the colours first, then all the strokes.
+func _people_ahead(to: MadeAhead) -> void:
+	var car: Vector2 = see_[0]
+	var half: Vector2 = see_[2]
+	var turn := Transform2D(-float(see_[3]), Vector2.ZERO)
+	var right := Vector2.RIGHT.rotated(see_[3])
+	var down := Vector2.DOWN.rotated(see_[3])
+	var up := down * -5.0
+	var lines := PackedVector2Array()
+	var shirt := Brush.dab()
+	for p: Dictionary in (near if NEAR_LIST else people):
+		if p.get("down", false):
+			continue
+		var at: Vector2 = p["p"]
+		if at.distance_squared_to(car) > DRAW * DRAW or p.get("hid", false):
+			continue
+		var d := turn * (at - (see_[1] as Vector2))
+		if absf(d.x) >= half.x + 170.0 or d.y <= -half.y - 260.0 or d.y >= half.y + 170.0:
+			continue
+		var c := cos(float(p["look"]))
+		var fx := signf(c) * maxf(0.75, minf(1.0, absf(c) * 2.2)) if c != 0.0 else 1.0
+		var hype := float(p.get("hype", 0.0))
+		if hype > 0.0:
+			at += up * absf(sin(float(p["jump"]))) * hype
+		var segs: PackedVector2Array = p["cheer"] if hype > 0.5 and (p["cheer"] as PackedVector2Array).size() > 0 else p["segs"]
+		var step := roundi(fx * 64.0)  # (a 64th of its width at most off)
+		var cuts: Dictionary = cut_.get_or_add(segs, {})
+		if not cuts.has(step):
+			cuts[step] = Brush.line_quads(Transform2D(Vector2(step / 64.0, 0.0), Vector2.DOWN, Vector2.ZERO) * segs)
+		var stand := Transform2D(right, down, at)
+		to.add(stand * shirt, Brush.SHIRTS[int(float(p["rate"]) * 100.0) % Brush.SHIRTS.size()])
+		lines.append_array(stand * (cuts[step] as PackedVector2Array))
+	to.add(lines, Color(Brush.INK, 0.95))

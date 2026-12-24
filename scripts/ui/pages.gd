@@ -388,7 +388,7 @@ static func _win_at(s: Dictionary, o: Dictionary) -> Dictionary:
 		cy = lerpf(cy, (232.0 + Y) * 0.5 + 18.0, minf(1.0, k))
 	else:
 		cy -= d * 0.5
-	return {"Y": Y, "cy": cy, "hk": lerpf(1.0, 0.62, k), "z": lerpf(176.0, 124.0, minf(k, 1.0)), "by": lerpf(236.0, 194.0, minf(k, 1.0)), "sy": lerpf(290.0, 240.0, minf(k, 1.0))}
+	return {"Y": Y, "cy": cy, "hk": lerpf(1.0, 0.62, k), "z": lerpf(176.0, 124.0, minf(k, 1.0)), "by": lerpf(236.0, 194.0, minf(k, 1.0)), "sy": lerpf(290.0, 240.0, minf(k, 1.0)) + float(o.get("sub_y", 0.0))}
 
 
 static func _lower(Y: float, m: float) -> PackedVector2Array:

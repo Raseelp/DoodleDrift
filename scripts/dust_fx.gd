@@ -1,10 +1,9 @@
-extends Node2D
+extends "res://scripts/fx_thread.gd"
 ## The Tsuki's own trail: moon dust. Fine grains of gold, violet and indigo puff out behind the sliding rears and
 ## hang there, thinning out, with small stars opening and closing among them. Where each grain is now is worked out
 ## from where it started (nothing is kept up every frame), and they all go in one draw, from one picture
 ## (art/ink/dust.png, made by tools/dust_texture.py).
 
-const Wash = preload("res://scripts/wash.gd")
 const GRAINS := [Color(0.53, 0.48, 0.79), Color(0.22, 0.23, 0.46), Color(0.95, 0.72, 0.27), Color(0.83, 0.63, 0.25)]
 const STARS := [Color(1.0, 0.9, 0.6), Color(1.0, 0.9, 0.6), Color(0.72, 0.67, 0.95)]
 const MAX_GRAINS := 300
@@ -25,6 +24,7 @@ var rng := RandomNumberGenerator.new()
 
 ## Called every frame while it drives: the rears' contact points, how fast and how sideways.
 func emit(delta: float, vdir: float, speed: float, slip: float, top: float, rears: Array) -> void:
+	join()
 	var go := clampf(speed / maxf(1.0, top * 0.45), 0.0, 1.0)
 	var drift := clampf((slip - 0.15) / 0.45, 0.0, 1.0) * go
 	if drift <= 0.0:
@@ -48,16 +48,30 @@ func emit(delta: float, vdir: float, speed: float, slip: float, top: float, rear
 
 
 func step(delta: float) -> void:
+	join()
 	now += delta
 	if grains.is_empty():
 		return
+	_look(cars, mine)
+	if own_ != null and mine == 0:
+		own_.set_to(g.pos, g.heading, g.vdir, g.speed)  # (your own car: where it is by now)
+	rot_ = g.cam_rot
+	_go(_work.bind(delta), grains.size() > 20)
+	queue_redraw()  # (once more after the last one goes, so it's wiped)
+
+
+func _draw() -> void:
+	_put(tex)
+
+
+func _work(delta: float) -> void:
 	for i in range(grains.size() - 1, -1, -1):
 		if now - float(grains[i][2]) >= float(grains[i][3]):
 			grains[i] = grains[-1]
 			grains.pop_back()
-	if not cars.is_empty() and not grains.is_empty():
+	if not near_.is_empty() and not grains.is_empty():
 		_part(delta)
-	queue_redraw()  # (once more after the last one goes, so it's wiped)
+	_make()
 
 
 ## Where a grain is (but for how far it has risen).
@@ -67,10 +81,7 @@ func _at(d: Array) -> Vector2:
 
 ## It makes way for the cars that come through it.
 func _part(delta: float) -> void:
-	var box := Rect2(_at(grains[0]), Vector2.ZERO)
-	for k in range(0, grains.size(), 12):
-		box = box.expand(_at(grains[k]))
-	for c: Wash.Car in Wash.near(cars, mine, box):
+	for c: Wash.Car in near_:
 		var k := c.firm(delta)
 		for d: Array in grains:
 			var at := _at(d)
@@ -81,13 +92,18 @@ func _part(delta: float) -> void:
 				d[0] += way * k + c.t * c.v * 0.1 * k * delta
 
 
-func _draw() -> void:
+func _make() -> void:
+	made_ = []
 	var n := grains.size()
 	if n == 0:
+		box_ = Rect2()
 		return
-	var own: Wash.Car = cars[mine] if not cars.is_empty() else null  # (drawn over the cars then: none of it over its own)
-	var up := Vector2.UP.rotated(g.cam_rot)
-	var side := Vector2.RIGHT.rotated(g.cam_rot)
+	box_ = Rect2(_at(grains[0]), Vector2.ONE)
+	for k in range(0, n, 12):
+		box_ = box_.expand(_at(grains[k]))
+	var own := own_  # (drawn over the cars then: none of it over its own)
+	var up := Vector2.UP.rotated(rot_)
+	var side := Vector2.RIGHT.rotated(rot_)
 	var pts := PackedVector2Array()
 	var cols := PackedColorArray()
 	var uvs := PackedVector2Array()
@@ -126,4 +142,4 @@ func _draw() -> void:
 	while idx.size() < n * 6:
 		var q := idx.size() / 6 * 4
 		idx.append_array(PackedInt32Array([q, q + 1, q + 2, q, q + 2, q + 3]))
-	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), idx.slice(0, n * 6), pts, cols, uvs, PackedInt32Array(), PackedFloat32Array(), tex.get_rid())
+	made_ = [idx.slice(0, n * 6), pts, cols, uvs]

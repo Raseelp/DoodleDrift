@@ -16,7 +16,9 @@ const Heat = preload("res://scripts/rush_heat.gd")
 const RushNote = preload("res://scripts/rush_note.gd")
 
 ## Everything that can be taken out alone: set one to false and the rest still works.
-const WITH := {
+var WITH := {  # (a mode built on this one switches off what it has no use for: chase.gd)
+	"stations": true,  # petrol stations along the road (off: the place changes just the same)
+	"fuel": true,  # a tank that empties
 	"stop": true,  # the stop at a station (off: the tank fills as the car drives through)
 	"notes": true,  # what is drawn on the empty paper beside it
 	"signs": true,  # the petrol signs before it and the arrow on the road
@@ -219,9 +221,7 @@ func _grow_road(ahead := 2300.0) -> void:
 			break
 		grown += 1
 		var start := road.size() - 1
-		var station := {}
-		if plan.station_due():
-			station = plan.lay_station()
+		var station := _stop_here()
 		var placed := not station.is_empty()
 		if not placed:
 			for attempt in 8:
@@ -255,14 +255,14 @@ func _grow_road(ahead := 2300.0) -> void:
 				night.lamp(road[i] + Vector2.from_angle(_dir_at(i) + PI * 0.5) * e * (widths[i] * 0.5 - 14.0), 46.0, Color(1.0, 0.82, 0.54), 130.0, lens[i] + 2200.0)
 		if not station.is_empty():
 			plan.timed(station)
-			stops.add(station)
+			_add_stop(station)
 		var cr := _crossing(start) if kind_now == "loop" else {}
 		if not station.is_empty():  # (the road's edge is open where the station's own way leaves it and comes back)
 			var cuts: Array = [start]
-			for x: float in [-368.0, -290.0, 290.0, 368.0]:
+			for x: float in station.get("cuts", [-368.0, -290.0, 290.0, 368.0]):
 				cuts.append(int((float(station["at"]) + x - lens[0]) / STEP))
 			cuts.append(road.size() - 1)
-			for q in 5:
+			for q in cuts.size() - 1:
 				edge_sides = [float(station["side"])] if q % 2 == 1 else [-1.0, 1.0]  # (_chunk counts the left as +1)
 				_chunk(cuts[q], cuts[q + 1])
 			edge_sides = [-1.0, 1.0]
@@ -288,6 +288,25 @@ func _grow_road(ahead := 2300.0) -> void:
 				cans.plan_stretch()
 		dbg["grow"] += 1
 	dbg["grow_us"] += Time.get_ticks_usec() - t0
+
+
+## What is laid next instead of a piece of road, when it is time for it ({}: nothing). A getaway has its garage: getaway.gd.
+func _stop_here() -> Dictionary:
+	if plan.station_due():
+		if WITH["stations"]:
+			return plan.lay_station()
+		_new_place()
+	return {}
+
+
+func _add_stop(station: Dictionary) -> void:
+	stops.add(station)
+
+
+## Without stations: from here on the road is in the next place.
+func _new_place() -> void:
+	plan.next_place()
+	plan.par0 = plan.par[plan.par.size() - 1]
 
 
 func _track() -> void:
@@ -336,7 +355,9 @@ func _drive(delta: float) -> void:
 	if trail.is_empty() or trail[trail.size() - 1].distance_to(pos) > 26.0:
 		trail.append(pos)
 		whole.append(pos)
-	if fuel > 0.0:
+	if not WITH["fuel"]:
+		pass
+	elif fuel > 0.0:
 		fuel = maxf(0.0, fuel - delta / plan.tank() * plan.drain() * (sky.drinks() if sky != null else 1.0))
 		if fuel <= 0.0:
 			empty_t = 0.0
@@ -374,10 +395,15 @@ func reached(st: Dictionary) -> void:
 
 # ---------------------------------------------------------------- the day going by (night.gd)
 
+## The hour it should be by now.
+func _hour() -> float:
+	var due: float = plan.tank() * float(USES[mini(passed, USES.size() - 1)]) * 1.15
+	return morning + (passed + (minf(1.0, since / due) if state != "rest" else 0.0)) * Weather.A_STRETCH
+
+
 ## A stretch is a good two hours of it: the first is by day, the second runs into the night, the fourth is the next day (rush_sky.gd).
 func _sky(delta: float) -> void:
-	var due: float = plan.tank() * float(USES[mini(passed, USES.size() - 1)]) * 1.15
-	var want := morning + (passed + (minf(1.0, since / due) if state != "rest" else 0.0)) * Weather.A_STRETCH
+	var want := _hour()
 	night.hour += clampf(want - night.hour, 0.0, delta * 0.3)  # (never jumps, whatever the driving does)
 	night.cars = (rival.cars + rival.waiting + rival.parked).map(func(one: Rival.One) -> Array: return [one.hands.pos, one.hands.heading, one.car.id]) if rival != null else []
 	if sky != null:
@@ -487,7 +513,6 @@ func _over(why: String, hard: bool) -> void:
 		_play("crash", 0.0)
 		crowd_ooh(pos)
 		Game.vibrate(70)
-	var m := metres()
 	var better := _better()
 	keep_run()
 	scrib.save_seen()
@@ -495,11 +520,15 @@ func _over(why: String, hard: bool) -> void:
 		overlay.queue_free()
 		overlay = null
 	if overlay == null:
-		var note := RushNote.new()
-		overlay = note
-		ui.add_child(note)
-		note.setup(self, false, "crash", {"why": why, "stations": passed, "m": m, "t": run_t, "new_best": better and passed > 0 and had + had_m > 0, "best": had, "best_m": had_m})
+		_end_page(why, better)
 		pause_btn.visible = false
+
+
+func _end_page(why: String, better: bool) -> void:
+	var note := RushNote.new()
+	overlay = note
+	ui.add_child(note)
+	note.setup(self, false, "crash", {"why": why, "stations": passed, "m": metres(), "t": run_t, "new_best": better and passed > 0 and had + had_m > 0, "best": had, "best_m": had_m})
 
 
 func _better() -> bool:
@@ -510,10 +539,14 @@ func _better() -> bool:
 func _keep(cfg: ConfigFile, more := 0) -> bool:
 	var some := super._keep(cfg, more)
 	if _better():
-		cfg.set_value("rush", "stations_" + car_id, passed)
-		cfg.set_value("rush", "metres_" + car_id, metres())
+		_write_best(cfg)
 		some = true
 	return some
+
+
+func _write_best(cfg: ConfigFile) -> void:
+	cfg.set_value("rush", "stations_" + car_id, passed)
+	cfg.set_value("rush", "metres_" + car_id, metres())
 
 
 ## On from where it ended (rush_note.gd): on the middle of the road there, standing, with petrol to go on with.

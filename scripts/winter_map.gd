@@ -59,6 +59,7 @@ var loose: Array = []  # {name, home, p, z, v, vz, ang, spin, state (0 stands, 1
 var folk: Array = []  # {home, p, pose, coat, odd, fear}
 var cows: Array = []  # {p, to, coat, way, odd, rest}
 var logs: Array = []
+var river_sum := PackedFloat32Array()
 var puffs := PackedVector2Array()
 var bits: Array = []  # [place, height, its velocity, its rise, size, colour, age, its life]
 var river := PackedVector2Array()
@@ -554,9 +555,48 @@ func _process(delta: float) -> void:
 		b[2] *= exp(-delta * 1.6)
 		b[1] = maxf(0.0, b[1] + b[3] * delta)
 		b[3] -= FALL * delta
-	under.queue_redraw()
-	above.queue_redraw()
+	_draw_again()
+
+
+## Speed switch (docs/perf-60fps-plan.md): the people, cows, logs and smoke are drawn again every other frame, those behind the car
+## and those in front of it in turn (as the crowds of the other maps: they move with the page every frame all the same). What is
+## quick (the train, the skiers, snow thrown up) or has just been hit is drawn every frame. False: all of it every frame.
+const LIFE_HALF := true
+var life_turn := false
+var life_as := 0  # what stood, lay or flew when they were last drawn
+
+
+func _draw_again() -> void:
 	fore.queue_redraw()
+	var as_now := astray.size()
+	var falls := false
+	for o: Dictionary in astray:
+		as_now = (as_now * 5 + int(o["state"])) & 0xffffffffff
+		falls = falls or o.has("tip") and float(o["tip"]) < 1.0
+	for w: Dictionary in wholes.values():
+		as_now = (as_now * 2 + int(_behind(w["p"]))) & 0xffffffffff
+	life_turn = not life_turn
+	var both := not LIFE_HALF or state != "play" or falls or as_now != life_as or not bits.is_empty() or _quick_seen()
+	life_as = as_now
+	if both or life_turn:
+		under.queue_redraw()
+	if both or not life_turn:
+		above.queue_redraw()
+
+
+## Whether the train or the skiers may be on the screen.
+func _quick_seen() -> bool:
+	if not run.is_empty() and _seen(land.at(200.0, 306.0), 1300.0):
+		return true
+	var v: Array = land.head["via"]
+	var long: float = v[2]
+	var head_ := fposmod(clock, TRAIN_EVERY) * TRAIN_FAST - 20.0
+	if head_ - 5 * 11.35 > long + 8.0:
+		return false
+	var s := head_ - 2.5 * 11.35
+	if int(clock / TRAIN_EVERY) % 2 == 1:
+		s = long - s
+	return _seen(land.at(float(v[0][0]) + float(v[1][0]) * s, float(v[0][1]) + float(v[1][1]) * s, float(v[4])), 1600.0)
 
 
 func _bit(p: Vector2, z: float, v: Vector2, vz: float, size: float, col: Color, life: float) -> void:
@@ -726,8 +766,13 @@ func _draw_under(n: Node2D) -> void:
 		return
 	for e in logs:  # down the river, and under the bridges
 		var at_: float = fposmod(float(e[0]) + clock * 3.4, river_long)
-		var left := at_
-		for k in river.size() - 1:
+		if river_sum.size() != river.size():  # (how far down the river each of its points is)
+			river_sum = PackedFloat32Array([0.0])
+			for k in river.size() - 1:
+				river_sum.append(river_sum[k] + river[k].distance_to(river[k + 1]))
+		var from := maxi(0, river_sum.bsearch(at_) - 1)
+		var left := at_ - river_sum[from]
+		for k in range(from, river.size() - 1):
 			var d := river[k].distance_to(river[k + 1])
 			if left <= d:
 				var u := (river[k + 1] - river[k]) / d
@@ -827,9 +872,14 @@ func _draw_folk(n: Node2D, back: bool) -> void:
 				if not f.has("nm"):
 					f["nm"] = ["man0%d" % int(f["coat"]), "man1%d" % int(f["coat"]), "man2%d" % int(f["coat"])]
 				folk_seen.append(f)
+			else:
+				f.erase("back")
+				f.erase("fore")
 	for f: Dictionary in folk_seen:
 		var p: Vector2 = f["p"]
-		if _behind(p) != back:
+		var mine: bool = _behind(p) == back or LIFE_HALF and not f.get("fore" if back else "back", false)  # (the car passes: by both layers until the
+		f["back" if back else "fore"] = mine  # other one has them, as they are drawn in turn)
+		if not mine:
 			continue
 		var near := p.distance_to(pos) < 210.0 or float(f["fear"]) > 0.0
 		var pose := 2 if near else int(f["pose"])
@@ -871,8 +921,12 @@ func _draw_above(n: Node2D) -> void:
 		_dot(n, Vector2.ZERO, b[4], col)
 	_draw_cable(n)
 	_draw_train(n)
+	var half := view / cam.zoom * 0.5  # (as _seen, worked out once for all the chimneys)
+	var mid := cam.get_screen_center_position()
+	var turn := Transform2D(-cam_rot, Vector2.ZERO)
 	for k in puffs.size():  # smoke from the chimneys
-		if not _seen(puffs[k], 900.0):
+		var d := turn * (puffs[k] - mid)
+		if absf(d.x) >= half.x + 300.0 or d.y <= -half.y - 300.0 or d.y >= half.y + 480.0:
 			continue
 		for j in 4:
 			var f := fposmod(clock * 0.2 + j * 0.25 + k * 0.37, 1.0)

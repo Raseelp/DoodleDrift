@@ -79,6 +79,7 @@ const LIST := [
 	"res://scripts/prize_trail.gd",
 	"res://scripts/ui/map_draw.gd",
 	"res://scripts/ui/pages.gd",
+	"res://scripts/ui/getaways.gd",
 	"res://scripts/ui/steer_hint.gd",
 	"res://scripts/ui/tap.gd",
 	"res://scripts/ui/live_car.gd",

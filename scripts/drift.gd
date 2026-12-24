@@ -142,6 +142,7 @@ const PULL_RPM := 3600.0  # ... and lands about here in the next gear
 const CAR_LEN := 76.0
 const CAR_R := 17.0
 const STEP := 8.0  # road centre points this far apart
+var first_straight := 160.0  # px of straight road a run begins on
 const R_MIN := 120.0  # the tightest corner (centre line): the car's own drift circle (~85-107 px) plus room
 const SAVE := "user://drift.cfg"
 ## Real recordings (sounds/CREDITS.txt). Each kind has one or more takes, picked at random.
@@ -483,6 +484,8 @@ var voice_t := -9.0  # when someone last called out (one at a time)
 var voice_p: AudioStreamPlayer2D  # and the player saying it
 var said_kind := {}  # call -> when it was last heard
 const SAME_CALL := 5.0
+const CRY_REST := {"oof": 3.0, "ooh_crowd": 6.0}  # s of quiet before it may be heard again (see _may_cry)
+var asked_kind := {}  # when each was last asked for, heard or not
 var ooh_t := -9.0
 var amb: AudioStreamPlayer  # the place's own background (a loop)
 var amb_name := ""
@@ -570,7 +573,7 @@ func _ready() -> void:
 	road.append(Vector2.ZERO)
 	widths.append(150.0 * road_k)
 	lens.append(0.0)
-	_extend(-PI * 0.5, 160.0 if start_page == null else StartPage.MOUTH_S + 30.0, 0.0)  # a straight start (longer out of the pit: the car turns onto it)
+	_extend(-PI * 0.5, first_straight if start_page == null else StartPage.MOUTH_S + 30.0, 0.0)  # a straight start (longer out of the pit: the car turns onto it)
 	_chunk(0)
 	_grow_road()
 	pos = road[2]
@@ -2763,10 +2766,20 @@ func hit_sound(mat: String, at: Vector2, heavy: float) -> void:
 		_play_at(l[0], at, lerpf(-15.0, -3.0, heavy) + float(l[1]), float(l[2]) * lerpf(1.12, 0.88, heavy))
 
 
-## Someone calling out (whoa, oof, wow): one voice at a time, and a pause between them. A hit (cut_in) is never
-## held back: it cuts off whatever was being said (a "yeah!" for the drift that ended in them).
+## Every human voice in the game goes through here (say, crowd_ooh): a cry is heard once, and not again until nobody has asked for it
+## for CRY_REST s. What goes on (a row of people, somebody pushed along, a wall leant on) asks again and again, and is heard once.
+func _may_cry(kind: String) -> bool:
+	var last: float = asked_kind.get(kind, -99.0)
+	asked_kind[kind] = clock
+	return clock < last or clock - last > float(CRY_REST.get(kind, 0.0))
+
+
+## Someone calling out (whoa, oof, wow): one voice at a time, and a pause between them. A hit (cut_in) doesn't wait for that
+## pause: it cuts off whatever was being said (a "yeah!" for the drift that ended in them).
 ## The same call is not heard again within SAME_CALL s (driving along a row of people, one after another called out).
 func say(kind: String, at: Vector2, gap := 1.6, cut_in := false) -> void:
+	if not _may_cry(kind):
+		return
 	if not cut_in and (clock - voice_t < gap or clock - float(said_kind.get(kind, -99.0)) < SAME_CALL):
 		return
 	if cut_in and voice_p != null and voice_p.playing:
@@ -2778,7 +2791,7 @@ func say(kind: String, at: Vector2, gap := 1.6, cut_in := false) -> void:
 
 ## The crowd's "ooh!" when the car crashes near people watching.
 func crowd_ooh(at: Vector2) -> void:
-	if clock - ooh_t < 4.0 or crowd == null or not crowd.watching(at, 600.0):
+	if crowd == null or not crowd.watching(at, 600.0) or not _may_cry("ooh_crowd"):  # (asked last: it starts the wait until the next one)
 		return
 	ooh_t = clock
 	_play_at("ooh_crowd", at, -6.0, 1.0)
@@ -3411,7 +3424,9 @@ func _skid_tris(sk: Dictionary, parts: Array) -> void:
 func _draw_live(n: Node2D) -> void:
 	var parts := _mark_parts()
 	for k in 4:
-		if live_skid[k] != null:  # drawn on to the tyre itself, so the end doesn't jump as points are added
+		if LIVE_KEPT and live_skid[k] != null:
+			_skid_live(live_skid[k], skid_tip[k], parts[0])
+		elif live_skid[k] != null:  # drawn on to the tyre itself, so the end doesn't jump as points are added
 			var tip: Dictionary = (live_skid[k] as Dictionary).duplicate()
 			var pts: PackedVector2Array = (tip["pts"] as PackedVector2Array).duplicate()
 			if pts[pts.size() - 1].distance_to(skid_tip[k]) > 0.5:
@@ -3421,8 +3436,144 @@ func _draw_live(n: Node2D) -> void:
 				_skid_tris(tip, parts)
 	for k in 2:
 		if live_tear[k] != null:
-			_tear_tris(live_tear[k], parts)
+			_tear_live(live_tear[k], parts)
 	_draw_parts(n, parts)
+
+
+## Speed switch (docs/perf-60fps-plan.md): of a mark or a rip that is still being laid, only what is new is worked out; the triangles
+## behind it are kept as they are. False: all of it anew every frame.
+const LIVE_KEPT := true
+
+
+## As _skid_tris of the points and then the tyre itself: every triangle but the last two pieces' is kept (sk "kv", up to point "kn").
+func _skid_live(sk: Dictionary, tyre: Vector2, part: Array) -> void:
+	var pts: PackedVector2Array = sk["pts"]
+	var m := pts.size()
+	var on := pts[m - 1].distance_to(tyre) > 0.5
+	if m < 2 and not on:
+		return
+	var half := float(sk.get("w", 5.0)) * 0.5
+	var kept: PackedVector2Array = sk.get("kv", PackedVector2Array())
+	var have: int = sk.get("kn", 0)
+	sk["kv"] = null  # (let go of, so that adding to it isn't a copy)
+	while have < m - 2:  # (from here to the next point: neither moves any more)
+		_piece(kept, pts[have], (pts[have + 1] - pts[maxi(0, have - 1)]).normalized().orthogonal() * half,
+			pts[have + 1], (pts[have + 2] - pts[have]).normalized().orthogonal() * half)
+		have += 1
+	sk["kv"] = kept
+	sk["kn"] = have
+	var v: PackedVector2Array = part[0]
+	var c: PackedColorArray = part[1]
+	part[0] = null
+	part[1] = null
+	v.append_array(kept)
+	var end := tyre if on else pts[m - 1]
+	var s1 := Vector2.ZERO
+	if m > 1:
+		s1 = (end - pts[m - 2]).normalized().orthogonal() * half
+		_piece(v, pts[m - 2], (pts[m - 1] - pts[maxi(0, m - 3)]).normalized().orthogonal() * half, pts[m - 1], s1)
+	else:
+		s1 = (end - pts[0]).normalized().orthogonal() * half
+	if on:
+		_piece(v, pts[m - 1], s1, end, (end - pts[m - 1]).normalized().orthogonal() * half)
+	var col: Color = sk.get("col", Color(0.2, 0.2, 0.22, 0.45))
+	var one := PackedColorArray()
+	one.resize(v.size() - c.size())
+	one.fill(Color(col, col.a * float(sk["a"]) * FxLight.marks()))
+	c.append_array(one)
+	part[0] = v
+	part[1] = c
+
+
+static func _piece(v: PackedVector2Array, a: Vector2, s0: Vector2, b: Vector2, s1: Vector2) -> void:
+	v.append(a + s0)
+	v.append(b + s1)
+	v.append(b - s1)
+	v.append(a + s0)
+	v.append(b - s1)
+	v.append(a - s0)
+
+
+## As _tear_tris of a rip whose end is still going on: kept are its three layers up to the last point but one, and its flaps.
+func _tear_live(t: Dictionary, parts: Array) -> void:
+	var pts: PackedVector2Array = t["pts"]
+	var m := pts.size()
+	if not LIVE_KEPT:
+		_tear_tris(t, parts)
+		return
+	if m < 2:
+		return
+	var ww: PackedFloat32Array = t["w"]
+	var sd := float(t["seed"])
+	if not t.has("kept"):  # [shadow, white edge, hole, flaps, creases, points done, the last edge kept, flaps looked for up to]
+		t["kept"] = [PackedVector2Array(), PackedVector2Array(), PackedVector2Array(), [PackedVector2Array(), PackedColorArray()], [PackedVector2Array(), PackedColorArray()], 0, [], 2]
+	var kept: Array = t["kept"]
+	var taper: bool = not t.get("joined", false)
+	var done: int = kept[5]
+	var was: Array = kept[6]
+	var new_: Array = [PackedVector2Array(), PackedVector2Array(), PackedVector2Array()]
+	var last_: Array = [PackedVector2Array(), PackedVector2Array(), PackedVector2Array()]
+	for i in range(done, m):
+		var nrm := (pts[mini(m - 1, i + 1)] - pts[maxi(0, i - 1)]).normalized().orthogonal()
+		var now := _torn_edge(pts[i], nrm, ww[i] * (0.4 if i == 0 and taper else 1.0), i, sd)
+		if i > 0:
+			_torn_piece(new_ if i <= m - 2 else last_, was, now)
+		if i <= m - 2:
+			kept[5] = i + 1
+			kept[6] = now
+		was = now
+	var tp := PackedVector2Array()
+	var tc := PackedColorArray()
+	for k in 3:
+		var of_it: PackedVector2Array = kept[k]
+		kept[k] = null  # (let go of, so that adding to it isn't a copy)
+		of_it.append_array(new_[k])
+		kept[k] = of_it
+		tp.append_array(of_it)
+		tp.append_array(last_[k])
+		var one := PackedColorArray()
+		one.resize(tp.size() - tc.size())
+		one.fill([Color(0, 0, 0, 0.14), Color(0.995, 0.99, 0.975), Color(0.45, 0.3, 0.18)][k])
+		tc.append_array(one)
+	_line_tris(pts, Color(0.32, 0.2, 0.11, 0.55), maxf(1.0, ww[m / 2] * 0.22), parts[2])  # wood grain (as wide as the rip is in its middle: all of it changes)
+	_add_tris(parts[1], tp, tc)
+	var i: int = kept[7]
+	while i < m - 1:
+		_flap(pts, ww, i, sd, kept[3], kept[4])
+		i += 4
+	kept[7] = i
+	_add_tris(parts[3], kept[3][0], kept[3][1])
+	_add_tris(parts[4], kept[4][0], kept[4][1])
+
+
+## [outer left, outer right, hole left, hole right] at one place of a rip.
+static func _torn_edge(p: Vector2, nrm: Vector2, w: float, i: int, sd: float) -> Array:
+	var j1 := sin(i * 2.7 + sd) * 1.5 + sin(i * 7.1 + sd * 2.0) * 1.0  # torn paper is ragged
+	var j2 := sin(i * 3.3 + sd * 1.3) * 1.5 + sin(i * 6.4 + sd) * 1.0
+	return [p + nrm * (w * 0.5 + j1 + 2.2 + absf(sin(i * 5.0 + sd)) * 1.6), p - nrm * (w * 0.5 + j2 + 2.2 + absf(sin(i * 4.3 + sd)) * 1.6),
+		p + nrm * (w * 0.5 + j1), p - nrm * (w * 0.5 + j2)]
+
+
+static func _torn_piece(into: Array, a: Array, b: Array) -> void:
+	var sh := Vector2(1.5, 2.0)
+	var l0: Vector2 = a[0]
+	var r0: Vector2 = a[1]
+	var l1: Vector2 = b[0]
+	var r1: Vector2 = b[1]
+	into[0].append_array([l0 + sh, l1 + sh, r1 + sh, l0 + sh, r1 + sh, r0 + sh])
+	into[1].append_array([l0, l1, r1, l0, r1, r0])
+	into[2].append_array([a[2], b[2], b[3], a[2], b[3], a[3]])
+
+
+## A curled flap of paper along a rip, and its crease.
+func _flap(pts: PackedVector2Array, ww: PackedFloat32Array, i: int, sd: float, flaps: Array, creases: Array) -> void:
+	var along := (pts[i + 1] - pts[i - 1]).normalized()
+	var nrm := along.orthogonal() * (1.0 if int(i / 4) % 2 == 0 else -1.0)
+	var base := pts[i] + nrm * ww[i] * 0.5
+	var tip := base + nrm * (3.0 + absf(sin(i + sd)) * 4.0) + along * 3.0
+	var col := Color(0.97, 0.96, 0.93)
+	_add_tris(flaps, PackedVector2Array([base - along * 3.5, tip, base + along * 3.5]), PackedColorArray([col, col, col]))
+	_line_tris(PackedVector2Array([base, tip]), Color(0, 0, 0, 0.1), 1.0, creases)
 
 
 ## A rip: a soft shadow where the torn edge lifts, the white fibrous core of the paper, the wooden desk

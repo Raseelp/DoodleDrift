@@ -29,7 +29,7 @@ const MAPS := [
 		"story": ["I got a new box of paints for my birthday.", "I used all of it here."], "kit": preload("res://art/menu/kit_mall.png")},
 	{"id": "winter", "name": "The last week of winter", "short": "winter", "sub": "thaw day, one lap", "pic": preload("res://art/menu/winter.png"), "modes": ["winter", "winter_duel", "winter_knockout"],
 		"story": ["I started this in the snow.", "By the time I finished, most of it was gone."], "kit": preload("res://art/menu/kit_winter.png")},
-	{"id": "open_road", "name": "The open road", "short": "open road", "sub": "a new road every time", "pic": preload("res://art/menu/open_road.png"), "modes": ["endless", "rush"],
+	{"id": "open_road", "name": "The open road", "short": "open road", "sub": "a new road every time", "pic": preload("res://art/menu/open_road.png"), "modes": ["endless", "rush", "chase"],
 		"story": ["This road never ends, and I tried to draw all of it.", "There was no time left to colour it."], "kit": preload("res://art/menu/kit_open_road.png")},
 ]
 const MODES := {
@@ -47,6 +47,7 @@ const MODES := {
 	"winter_knockout": {"name": "Elimination", "lines": ["Five cars, and the last drop out.", "Finish 1st or 2nd to get through."]},
 	"endless": {"name": "Just drive", "lines": ["One road with no end.", "No clock, no points."]},
 	"rush": {"name": "Checkpoint rush", "lines": ["Get to the next petrol station", "before the tank is empty."]},
+	"chase": {"name": "Police chase", "lines": ["Stay in front of the police.", "Drifts close to them pay more."]},
 }
 
 static var map_i := 0  # what was chosen last, kept between visits to this page

@@ -1,9 +1,8 @@
-extends Node2D
+extends "res://scripts/fx_thread.gd"
 ## The Inazuma's own trail: maple leaves. The sliding rears blow them up off the road in gusts; each is thrown back,
 ## turns over and over as it comes down, settles flat on the page, lies there a moment and fades. The leaves are one
 ## picture (art/ink/leaves.png, made by tools/leaf_texture.py) and they and their shadows are one draw.
 
-const Wash = preload("res://scripts/wash.gd")
 const COLS := [Color(0.82, 0.2, 0.19), Color(0.93, 0.4, 0.2), Color(0.97, 0.71, 0.27), Color(0.66, 0.13, 0.19)]
 const MIX := [0, 0, 0, 1, 1, 1, 2, 2, 3]  # how often each colour comes
 const SHADOW := Color(0.12, 0.1, 0.14, 0.26)
@@ -24,6 +23,7 @@ var rng := RandomNumberGenerator.new()
 
 ## Called every frame while it drives: the rears' contact points, how fast and how sideways.
 func emit(delta: float, vdir: float, speed: float, slip: float, top: float, rears: Array) -> void:
+	join()
 	var go := clampf(speed / maxf(1.0, top * 0.45), 0.0, 1.0)
 	var drift := clampf((slip - 0.15) / 0.45, 0.0, 1.0) * go
 	if drift <= 0.0:
@@ -43,17 +43,24 @@ func emit(delta: float, vdir: float, speed: float, slip: float, top: float, rear
 
 
 func step(delta: float) -> void:
+	join()
 	now += delta
 	if leaves.is_empty():
 		return
+	_look(cars, mine)
+	rot_ = g.cam_rot
+	_go(_work.bind(delta), leaves.size() > 12)
+	queue_redraw()  # (once more after the last one goes, so it's wiped)
+
+
+func _draw() -> void:
+	_put(tex)
+
+
+func _work(delta: float) -> void:
 	var air := exp(-delta * 2.6)
 	var ground := exp(-delta * 9.0)
-	var near := []
-	if not cars.is_empty():
-		var box := Rect2(leaves[-1]["p"], Vector2.ZERO)
-		for k in range(0, leaves.size(), 6):
-			box = box.expand(leaves[k]["p"])
-		near = Wash.near(cars, mine, box)
+	var near := near_
 	var i := leaves.size() - 1
 	while i >= 0:
 		var l: Dictionary = leaves[i]
@@ -90,14 +97,19 @@ func step(delta: float) -> void:
 				if absf(l["flip"]) > PI * 0.5:  # (lands on the side that's nearer the ground)
 					l["flip"] -= signf(l["flip"]) * PI
 		i -= 1
-	queue_redraw()  # (once more after the last one goes, so it's wiped)
+	_make()
 
 
-func _draw() -> void:
+func _make() -> void:
+	made_ = []
 	var n := leaves.size()
 	if n == 0:
+		box_ = Rect2()
 		return
-	var up := Vector2.UP.rotated(g.cam_rot)
+	box_ = Rect2(leaves[-1]["p"], Vector2.ONE)
+	for k in range(0, n, 6):
+		box_ = box_.expand(leaves[k]["p"])
+	var up := Vector2.UP.rotated(rot_)
 	var pts := PackedVector2Array()
 	var cols := PackedColorArray()
 	var uvs := PackedVector2Array()
@@ -136,4 +148,4 @@ func _draw() -> void:
 	while idx.size() < n * 12:
 		var q := idx.size() / 6 * 4
 		idx.append_array(PackedInt32Array([q, q + 1, q + 2, q, q + 2, q + 3]))
-	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), idx.slice(0, n * 12), pts, cols, uvs, PackedInt32Array(), PackedFloat32Array(), tex.get_rid())
+	made_ = [idx.slice(0, n * 12), pts, cols, uvs]

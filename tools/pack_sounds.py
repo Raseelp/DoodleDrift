@@ -239,6 +239,7 @@ ambience('amb/night', [[B % '1880', 30, 75, 1.0]], -27)
 for k, (i, q0, q1) in enumerate([('3113', 0.6, 5.1), ('3114', 0.4, 10.5), ('3115', 0.5, 14.0), ('3116', 0.4, 16.0)]):  # thunder, near and far
     save('rush/thunder_%d' % (k + 1), level(part(load(B % i), q0, q1, fin=0.05, fout=1.5), -15))
 ambience('rush/wind', [[B % '0152', 5, 18, 1.0]], -20)  # past the car when it is chased
+save('rush/siren', level(loop(load(F % 800708), 0.0, 5.19, cross=0.04), -17))  # the police car's: tuned by its recorder to go round
 with open(os.path.join(OUT, '.gitignore'), 'w', newline='\n') as f:
     f.write('# Made by tools/pack_sounds.py: sounds cut from Mixkit recordings. Their licence lets the game use them but not\n'
             '# pass the files on by themselves, so they stay on this PC and in the built game, never in the repo.\n')

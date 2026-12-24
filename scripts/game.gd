@@ -37,6 +37,7 @@ func _sixty() -> void:
 	var act = rt.getActivity()
 	if act == null:
 		return
+	JavaClassWrapper.wrap("android.os.Process").setThreadPriority(-8)  # (this thread, which works out and draws every frame: as Android's own drawing has it. It went to a slow core for one frame in six)
 	act.runOnUiThread(rt.createRunnableFromGodotCallable(func() -> void:
 		var todo: Array = [act.getWindow().getDecorView()]
 		while not todo.is_empty():

@@ -208,8 +208,11 @@ func _light_place(delta: float) -> void:
 		g.night.lamp(Vector2(st["c"]) - Vector2(st["back"]) * (float(st["half"]) * 0.45), 0.0, Color.BLACK, 105.0, float(st["end_len"]), "pool")
 		over_place = g.night.lamps[g.night.lamps.size() - 1]
 		bright = 0.0
+	var was := bright
 	bright = move_toward(bright, 1.0 if phase == "stand" and t > 0.3 else 0.0, delta * 3.5)
-	over_place["col"] = Color(0.95, 0.83, 0.62) * bright
+	if bright != was:
+		over_place["col"] = Color(0.95, 0.83, 0.62) * bright
+		g.night.relight(over_place)
 
 
 func _off() -> void:

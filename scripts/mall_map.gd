@@ -3,6 +3,7 @@ extends "res://scripts/city_map.gd"
 ## out of their bays, go a way round the lap, in either direction, and park again; which, when and where to is chance. They keep
 ## their side, brake for you and hoot; run into, they are knocked aside. The rest is the city's (city_map.gd).
 
+const MadeAhead = preload("res://scripts/made_ahead.gd")
 const Mall = preload("res://scripts/lot_land.gd")
 const Cars = preload("res://scripts/traffic_kit.gd")
 const MANY := 18  # how many come and go,
@@ -587,7 +588,55 @@ func _draw_life(n: Node2D) -> void:
 const HALF_AIR := true
 
 
+## Speed switch: and on another core of the phone, drawn a frame later (made_ahead.gd). False: here.
+const AIR_AHEAD := true
+var aloft: MadeAhead
+var air_clock := 0.0  # the game's as they were begun: the time, and where the camera was
+var air_near := Vector2.ZERO
+var air_mid := Vector2.ZERO
+var air_half := Vector2.ZERO
+var air_rot := 0.0
+
+
+func _air_look() -> void:
+	air_clock = clock
+	air_near = cam.position
+	air_mid = cam.get_screen_center_position()
+	air_half = view / cam.zoom * 0.5
+	air_rot = cam_rot
+
+
+## As on_page, with the camera as it was then.
+func _air_page(p: Vector2) -> bool:
+	var d := (p - air_mid).rotated(-air_rot)
+	return absf(d.x) < air_half.x + 170.0 and d.y > -air_half.y - 260.0 and d.y < air_half.y + 170.0
+
+
+func _shapes(n: Node, list: Array) -> void:
+	if n is MadeAhead:
+		n.shapes(list)
+	else:
+		Brush.shapes(n, list)
+
+
+func _strokes(n: Node, segs: PackedVector2Array, col: Color, w: float) -> void:
+	if n is MadeAhead:
+		n.lines(segs, col, w)
+	else:
+		(n as CanvasItem).draw_multiline(segs, col, w)
+
+
 func _air_now() -> bool:
+	return not AIR_AHEAD and _air_due()
+
+
+## What there is in the air here, on n (a canvas, or what is made ahead).
+func _draw_all_air(n: Node) -> void:
+	if not birds.is_empty():
+		_draw_air(n)
+
+
+func _air_due() -> bool:
 	if not HALF_AIR or crowd._skip:
 		return true
 	for b: Dictionary in birds:
@@ -597,42 +646,42 @@ func _air_now() -> bool:
 
 
 ## Over everything: the water of the fountain, and the pigeons.
-func _draw_air(n: Node2D) -> void:
-	var up := Vector2.UP.rotated(cam_rot)
-	var side := Vector2.RIGHT.rotated(cam_rot)
-	var near := cam.position
+func _draw_air(n: Node) -> void:
+	var up := Vector2.UP.rotated(air_rot)
+	var side := Vector2.RIGHT.rotated(air_rot)
+	var near := air_near
 	var c := _fountain()
 	if c.distance_to(near) < 900.0:
 		var drops := PackedVector2Array()
 		for k in 14:
 			var a := Vector2.from_angle(k * TAU / 14.0)
 			for j in 3:
-				var f := fposmod(clock * 0.9 + j / 3.0 + k * 0.13, 1.0)
+				var f := fposmod(air_clock * 0.9 + j / 3.0 + k * 0.13, 1.0)
 				var g0 := c + a * f * 36.0 + up * (20.0 + 50.0 * f * (1.0 - f) * 1.6 - f * 14.0)
 				var f1 := f + 0.07
 				drops.append_array([g0, c + a * f1 * 36.0 + up * (20.0 + 50.0 * f1 * (1.0 - f1) * 1.6 - f1 * 14.0)])
-		n.draw_multiline(drops, Color(0.42, 0.66, 0.86, 0.9), 2.2)
+		_strokes(n, drops, Color(0.42, 0.66, 0.86, 0.9), 2.2)
 	_draw_moving(n, up, side, near)
 	var dark := PackedVector2Array()
 	var flat: Array = []
 	for b: Dictionary in birds:
-		if (b["p"] as Vector2).distance_squared_to(near) > 810000.0 or not on_page(b["p"]):
+		if (b["p"] as Vector2).distance_squared_to(near) > 810000.0 or not _air_page(b["p"]):
 			continue
 		var p: Vector2 = (b["p"] as Vector2) + up * float(b["h"]) * 0.45
 		var e: float = b["look"]
 		if float(b["t"]) < 0.0:
-			var peck := 1.5 if sin(clock * 1.7 + float(b["beat"])) > 0.6 else 0.0
+			var peck := 1.5 if sin(air_clock * 1.7 + float(b["beat"])) > 0.6 else 0.0
 			_dot(flat, p + up * 3.5, 3.0, 8, Color(0.58, 0.6, 0.67))
 			_dot(flat, p + up * (6.5 - peck * 2.0) + side * e * 3.0, 1.8, 6, Color(0.42, 0.46, 0.56))
 			dark.append_array([p + up * 3.6 - side * e * 2.0, p + up * 2.4 - side * e * 6.5, p, p + up * 1.4, p + up * (6.4 - peck * 2.0) + side * e * 4.6, p + up * (6.0 - peck * 2.0) + side * e * 6.2])
 		else:
-			var w := sin(clock * 22.0 + float(b["beat"])) * 5.0
+			var w := sin(air_clock * 22.0 + float(b["beat"])) * 5.0
 			_dot(flat, p, 2.6, 7, Color(0.58, 0.6, 0.67))
 			dark.append_array([p, p + side * 8.0 + up * w, p, p - side * 8.0 + up * w])
 	if not flat.is_empty():
-		Brush.shapes(n, flat)
+		_shapes(n, flat)
 	if dark.size() > 1:
-		n.draw_multiline(dark, Color(0.2, 0.2, 0.26, 0.95), 1.5)
+		_strokes(n, dark, Color(0.2, 0.2, 0.26, 0.95), 1.5)
 
 
 static func _dot(into: Array, at: Vector2, rad: float, sides: int, col: Color) -> void:
@@ -644,13 +693,13 @@ static func _dot(into: Array, at: Vector2, rad: float, sides: int, col: Color) -
 
 ## All that moves by itself (mall_land.gd `moving`: [what, where on the ground, how high, its colour or size]): flags, balloons,
 ## steam, suds, water.
-func _draw_moving(n: Node2D, up: Vector2, side: Vector2, near: Vector2) -> void:
+func _draw_moving(n: Node, up: Vector2, side: Vector2, near: Vector2) -> void:
 	var flat: Array = []
 	var ink := PackedVector2Array()
 	var water := PackedVector2Array()
 	for e: Array in city.moving:
 		var at: Vector2 = e[1]
-		if at.distance_squared_to(near) > 810000.0 or not on_page(at):
+		if at.distance_squared_to(near) > 810000.0 or not _air_page(at):
 			continue
 		var seed_ := at.x * 0.37 + at.y * 0.71
 		var p := at + up * float(e[2]) * RISE
@@ -660,15 +709,15 @@ func _draw_moving(n: Node2D, up: Vector2, side: Vector2, near: Vector2) -> void:
 				var deep := wide * 0.62
 				var last := p
 				for k in range(1, 5):
-					var now := p + side * wide * k / 4.0 + up * sin(clock * 5.0 + seed_ - k * 1.1) * k * wide * 0.032
-					flat.append([PackedVector2Array([last, now, now - up * deep, last - up * deep]), (e[3] as Color).darkened(0.1 * maxf(0.0, sin(clock * 5.0 + seed_ - k * 1.1 + 1.2)))])
+					var now := p + side * wide * k / 4.0 + up * sin(air_clock * 5.0 + seed_ - k * 1.1) * k * wide * 0.032
+					flat.append([PackedVector2Array([last, now, now - up * deep, last - up * deep]), (e[3] as Color).darkened(0.1 * maxf(0.0, sin(air_clock * 5.0 + seed_ - k * 1.1 + 1.2)))])
 					ink.append_array([last, now, last - up * deep, now - up * deep])
 					last = now
 				ink.append_array([last, last - up * deep])
 			"balloons":
 				var cols: Array = [Color(0.88, 0.28, 0.26), Color(0.98, 0.78, 0.26), Color(0.32, 0.56, 0.86), Color(0.5, 0.74, 0.42), Color(0.95, 0.6, 0.68), Color(0.97, 0.97, 0.95)]
 				for k in 7:
-					var q := p + side * ((k % 4 - 1.5) * 8.5 + sin(clock * 1.3 + k + seed_) * 2.2) + up * (26.0 + (k / 4) * 12.0 + sin(clock * 1.7 + k * 1.9) * 1.8)
+					var q := p + side * ((k % 4 - 1.5) * 8.5 + sin(air_clock * 1.3 + k + seed_) * 2.2) + up * (26.0 + (k / 4) * 12.0 + sin(air_clock * 1.7 + k * 1.9) * 1.8)
 					ink.append_array([p, q - up * 6.0])
 					var ball := PackedVector2Array()
 					for j in 10:
@@ -679,19 +728,19 @@ func _draw_moving(n: Node2D, up: Vector2, side: Vector2, near: Vector2) -> void:
 						ink.append_array([ball[j], ball[(j + 1) % 10]])
 			"steam":
 				for k in 4:
-					var f := fposmod(clock * 0.35 + k * 0.25 + seed_, 1.0)
+					var f := fposmod(air_clock * 0.35 + k * 0.25 + seed_, 1.0)
 					_dot(flat, p + up * f * 46.0 + side * (sin(f * 5.0 + k) * 5.0 + f * 12.0), 4.0 + f * 11.0, 10, Color(0.93, 0.93, 0.95, 0.5 * (1.0 - f) * smoothstep(0.0, 0.15, f)))
 			"suds":
 				for k in 9:
-					var f := fposmod(clock * 0.28 + k * 0.111 + seed_, 1.0)
-					var q := p + side * (sin(k * 2.4 + seed_) * 26.0 + sin(clock + k) * 5.0) + up * f * 62.0
+					var f := fposmod(air_clock * 0.28 + k * 0.111 + seed_, 1.0)
+					var q := p + side * (sin(k * 2.4 + seed_) * 26.0 + sin(air_clock + k) * 5.0) + up * f * 62.0
 					var rad := (2.5 + k % 3 * 1.6) * minf(1.0, (1.0 - f) * 4.0)
 					_dot(flat, q, rad + 0.6, 9, Color(0.34, 0.5, 0.68, 0.8))
 					_dot(flat, q, rad - 0.5, 9, Color(0.86, 0.95, 1.0, 0.95))
 			"jet":  # water out of the ground, up and down in its turn
-				var tall := (0.5 + 0.5 * sin(clock * 1.6 + seed_)) * float(e[3]) + 6.0
+				var tall := (0.5 + 0.5 * sin(air_clock * 1.6 + seed_)) * float(e[3]) + 6.0
 				for k in 5:
-					var f := fposmod(clock * 1.4 + k * 0.2, 1.0)
+					var f := fposmod(air_clock * 1.4 + k * 0.2, 1.0)
 					var h0 := tall * 4.0 * f * (1.0 - f)
 					var f1 := minf(1.0, f + 0.1)
 					var h1 := tall * 4.0 * f1 * (1.0 - f1)
@@ -699,42 +748,54 @@ func _draw_moving(n: Node2D, up: Vector2, side: Vector2, near: Vector2) -> void:
 				water.append_array([p, p + up * tall * 0.9])
 			"spray":  # a lawn sprinkler going round
 				for k in 3:
-					var a := Vector2.from_angle(clock * 1.5 + seed_ + k * TAU / 3.0)
+					var a := Vector2.from_angle(air_clock * 1.5 + seed_ + k * TAU / 3.0)
 					for j in 5:
 						var f := j / 5.0
 						water.append_array([p + a * f * 46.0 + up * 34.0 * f * (1.0 - f) * 2.0, p + a * (f + 0.12) * 46.0 + up * 34.0 * (f + 0.12) * (0.88 - f) * 2.0])
 			"duck":
-				var q := at + Vector2(sin(clock * 0.23 + seed_) * 34.0, cos(clock * 0.19 + seed_ * 1.7) * 16.0)
-				var way_ := 1.0 if cos(clock * 0.23 + seed_) > 0.0 else -1.0
+				var q := at + Vector2(sin(air_clock * 0.23 + seed_) * 34.0, cos(air_clock * 0.19 + seed_ * 1.7) * 16.0)
+				var way_ := 1.0 if cos(air_clock * 0.23 + seed_) > 0.0 else -1.0
 				_dot(flat, q + up * 2.0, 4.6, 8, Color(0.62, 0.46, 0.34))
 				_dot(flat, q + up * 6.0 + side * way_ * 4.6, 2.5, 7, Color(0.2, 0.46, 0.34))
 				ink.append_array([q + up * 6.0 + side * way_ * 6.6, q + up * 5.6 + side * way_ * 9.4, q - side * way_ * 4.0 + up * 3.0, q - side * way_ * 7.4 + up * 5.0])
 				water.append_array([q - side * 7.0 - up * 2.0, q + side * 7.0 - up * 2.0])
 			"butterfly":
-				var q := p + Vector2(sin(clock * 0.7 + seed_) * 34.0, cos(clock * 0.53 + seed_ * 2.0) * 26.0) + up * (14.0 + sin(clock * 2.3 + seed_) * 5.0)
-				var w := absf(sin(clock * 11.0 + seed_)) * 5.0 + 1.0
+				var q := p + Vector2(sin(air_clock * 0.7 + seed_) * 34.0, cos(air_clock * 0.53 + seed_ * 2.0) * 26.0) + up * (14.0 + sin(air_clock * 2.3 + seed_) * 5.0)
+				var w := absf(sin(air_clock * 11.0 + seed_)) * 5.0 + 1.0
 				for s: float in [-1.0, 1.0]:
 					flat.append([PackedVector2Array([q, q + side * w * s + up * 4.5, q + side * w * s * 1.1 - up * 1.0, q + side * w * s * 0.6 - up * 3.5]), e[3]])
 			"blink":  # bulbs along a sign, lit by turns: [.., how many, from which to which]
 				var b: Vector2 = e[4]
 				for k in int(e[3]):
-					var on := (k + int(clock * 3.0)) % 3 == 0
+					var on := (k + int(air_clock * 3.0)) % 3 == 0
 					_dot(flat, p.lerp(b + up * float(e[2]) * RISE, k / (float(e[3]) - 1.0)), 2.6, 6, Color(1.0, 0.93, 0.55) if on else Color(0.93, 0.62, 0.24))
 	if not flat.is_empty():
-		Brush.shapes(n, flat)
+		_shapes(n, flat)
 	if ink.size() > 1:
-		n.draw_multiline(ink, Color(0.17, 0.17, 0.22, 0.9), 1.2)
+		_strokes(n, ink, Color(0.17, 0.17, 0.22, 0.9), 1.2)
 	if water.size() > 1:
-		n.draw_multiline(water, Color(0.42, 0.68, 0.9, 0.85), 2.0)
+		_strokes(n, water, Color(0.42, 0.68, 0.9, 0.85), 2.0)
 
 
 func _process(delta: float) -> void:
 	super._process(delta)
 	if traffic.is_empty() or delta <= 0.0:
 		return
+	if AIR_AHEAD:
+		if aloft == null:
+			aloft = MadeAhead.new()
+			add_child(aloft)
+		if aloft.task_ != -1:
+			aloft.join()
+			arrow.queue_redraw()
 	if state == "play" or state == "ready":
 		_drive_traffic(delta)
 		_fly_birds(delta)
+	if AIR_AHEAD and _air_due():
+		_air_look()
+		aloft.start(_draw_all_air)
+		if aloft.task_ == -1:
+			arrow.queue_redraw()
 	_traffic_sounds()
 	for m: ShaderMaterial in city.wheels:  # (by the game's own clock: it stands still in a pause)
 		m.set_shader_parameter("go", clock * 0.22)
@@ -769,6 +830,10 @@ func _traffic_sounds() -> void:
 
 ## (the arrow's layer, over the buildings, holds what is in the air too)
 func _draw_arrow(n: Node2D) -> void:
-	if not birds.is_empty():
-		_draw_air(n)
+	if AIR_AHEAD:
+		if aloft != null:
+			aloft.hand(n)
+	else:
+		_air_look()
+		_draw_all_air(n)
 	super._draw_arrow(n)

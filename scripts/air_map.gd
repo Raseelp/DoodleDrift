@@ -329,7 +329,7 @@ func _held(t: Dictionary) -> bool:
 
 
 ## Water from the fire engines, and the smoke it is meant for.
-func _draw_moving(n: Node2D, up: Vector2, side: Vector2, near: Vector2) -> void:
+func _draw_moving(n: Node, up: Vector2, side: Vector2, near: Vector2) -> void:
 	super._draw_moving(n, up, side, near)
 	var puffs: Array = []
 	var fire: Array = []
@@ -347,15 +347,15 @@ func _draw_moving(n: Node2D, up: Vector2, side: Vector2, near: Vector2) -> void:
 			continue
 		var to: Vector2 = (e[3] as Vector2) + up * 24.0
 		for k in 16:
-			var f := fposmod(clock * 1.5 + k / 16.0, 1.0)
+			var f := fposmod(air_clock * 1.5 + k / 16.0, 1.0)
 			var f1 := minf(1.0, f + 0.06)
 			for s: float in [-1.0, 0.0, 1.0]:
 				var off := side * s * 9.0
 				water.append_array([p.lerp(to, f) + off * f + up * 64.0 * f * (1.0 - f), p.lerp(to, f1) + off * f1 + up * 64.0 * f1 * (1.0 - f1)])
 	if not fire.is_empty():
-		Brush.shapes(n, puffs + fire)
+		_shapes(n, puffs + fire)
 	if water.size() > 1:
-		n.draw_multiline(water, Color(0.3, 0.5, 0.95, 0.75), 2.2)
+		_strokes(n, water, Color(0.3, 0.5, 0.95, 0.75), 2.2)
 
 
 ## Tongues of fire that keep rising from the ground and thin out: each is red outside, orange further in, yellow at its heart.
@@ -366,10 +366,10 @@ func _flame(into: Array, foot: Vector2, up: Vector2, side: Vector2, big: float, 
 	var list: Array = []
 	for k in many:
 		var r := fposmod(k * 0.618 + odd * 0.37, 1.0)
-		var f := fposmod(clock * (0.85 + r * 0.5) + k / float(many), 1.0)
+		var f := fposmod(air_clock * (0.85 + r * 0.5) + k / float(many), 1.0)
 		var out := (fposmod(k * 0.382 + odd * 0.11, 1.0) - 0.5) * 2.0
-		var at := foot + side * (out * 24.0 * (1.0 - f * 0.55) + sin(clock * 4.3 + k * 1.9 + f * 5.0) * 6.0 * f) * big + up * (f * 62.0 * (1.0 - absf(out) * 0.5) + (1.0 - absf(out)) * 3.0) * big
-		list.append([at, sin(PI * minf(1.0, 0.2 + f * 0.8)) * (12.0 - absf(out) * 3.0) * big, sin(clock * 6.1 + k * 2.4) * 0.3 - out * 0.22, f, out])
+		var at := foot + side * (out * 24.0 * (1.0 - f * 0.55) + sin(air_clock * 4.3 + k * 1.9 + f * 5.0) * 6.0 * f) * big + up * (f * 62.0 * (1.0 - absf(out) * 0.5) + (1.0 - absf(out)) * 3.0) * big
+		list.append([at, sin(PI * minf(1.0, 0.2 + f * 0.8)) * (12.0 - absf(out) * 3.0) * big, sin(air_clock * 6.1 + k * 2.4) * 0.3 - out * 0.22, f, out])
 	for ring: Array in [[1.0, Color(0.86, 0.22, 0.1, 0.8), 1.0], [0.7, Color(0.97, 0.5, 0.12, 0.92), 0.8], [0.4, Color(1.0, 0.86, 0.36, 0.95), 0.52]]:
 		for e: Array in list:
 			var f: float = e[3]
@@ -382,17 +382,17 @@ func _flame(into: Array, foot: Vector2, up: Vector2, side: Vector2, big: float, 
 			col.a *= 1.0 - smoothstep(0.6, 1.0, f)
 			into.append([PackedVector2Array([at - up * w, at - up * w * 0.4 + side * w * 0.85, at + up * w * 0.45 + side * w * 0.72, at.lerp(tip, 0.66) + side * w * 0.2, tip, at.lerp(tip, 0.55) - side * w * 0.32, at + up * w * 0.4 - side * w * 0.8, at - up * w * 0.4 - side * w * 0.85]), col])
 	for k in int(6.0 * big):  # sparks
-		var f := fposmod(clock * 0.7 + k * 0.29, 1.0)
+		var f := fposmod(air_clock * 0.7 + k * 0.29, 1.0)
 		_dot(into, foot + up * f * 120.0 * big + side * (sin(f * 7.0 + k * 2.0) * 16.0 + (k - 2.5) * 6.0) * big, 1.7 * (1.0 - f * 0.6), 5, Color(1.0, 0.6, 0.15, 1.0 - f))
 
 
 ## Thick smoke: dark where it leaves the fire, wider, paler and blown aside as it climbs, each puff lit from one side.
 func _plume(into: Array, foot: Vector2, up: Vector2, side: Vector2) -> void:
 	var many := 15
-	var step := fposmod(clock * 0.2 * many, 1.0)
+	var step := fposmod(air_clock * 0.2 * many, 1.0)
 	for k in range(many - 1, -1, -1):  # (the highest first: the new ones come up in front of them)
 		var f := (k + step) / many
-		var id := int(floorf(clock * 0.2 * many)) - k
+		var id := int(floorf(air_clock * 0.2 * many)) - k
 		var off := sin(id * 2.4) * (5.0 + f * 16.0)
 		var at := foot + up * f * 215.0 + side * (off + f * f * 85.0)
 		var rad := 11.0 + f * 36.0 + sin(id * 4.1) * 3.0
@@ -406,10 +406,10 @@ func _plume(into: Array, foot: Vector2, up: Vector2, side: Vector2) -> void:
 			into.append([puff, part[2]])
 
 
-func _draw_arrow(n: Node2D) -> void:
+func _draw_all_air(n: Node) -> void:
 	if birds.is_empty():  # (no pigeons here: mall_map.gd draws what moves with them)
-		_draw_moving(n, Vector2.UP.rotated(cam_rot), Vector2.RIGHT.rotated(cam_rot), cam.position)
-	super._draw_arrow(n)
+		_draw_moving(n, Vector2.UP.rotated(air_rot), Vector2.RIGHT.rotated(air_rot), air_near)
+	super._draw_all_air(n)
 
 
 func _process(delta: float) -> void:

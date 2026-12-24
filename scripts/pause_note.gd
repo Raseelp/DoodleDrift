@@ -499,6 +499,12 @@ func _on_to(what: String) -> void:
 		elif to.has("buy"):
 			HomeMenuS.arrive = "paint:" + ":".join(to["buy"])
 			g._home()
+		elif to.has("use"):  # (a car just won, to drive now: it slides into the row of the page it was won on)
+			var cfg: ConfigFile = g._load()
+			cfg.set_value("dev", "car", to["use"])
+			cfg.save(g.SAVE)
+			HomeMenuS.arrive = "pit"
+			g._home()
 		elif to.has("car"):
 			HomeMenuS.arrive = "car:" + String(to["car"])
 			g._home()

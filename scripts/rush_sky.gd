@@ -21,6 +21,7 @@ var next := 4.0  # s until the next one
 var rolls: Array = []  # [s until it is heard, how far off]
 var speaker: AudioStreamPlayer
 var storm := false
+var claps: Array = []  # the thunder's sounds, near to far: read from the disk as one was heard, the drive stopped for it
 
 
 func setup(game: Node, hour: float) -> void:
@@ -31,6 +32,9 @@ func setup(game: Node, hour: float) -> void:
 	speaker = AudioStreamPlayer.new()
 	speaker.max_polyphony = 3
 	g.add_child(speaker)
+	if g.WITH["thunder"]:
+		for k in 4:
+			claps.append(load("res://sounds/rush/thunder_%d.ogg" % (k + 1)))
 	if r.randf() < 0.5:  # (the first cold morning)
 		_add(5.1, 1.3, 0.0, r.randf_range(0.6, 1.0), false)
 	_add(Night.ROUND + r.randf_range(0.1, 0.6), r.randf_range(1.3, 1.7), r.randf_range(0.65, 0.85), 0.0, false)
@@ -99,7 +103,7 @@ func _thunder(delta: float) -> void:
 		var far: float = rolls[k][1]
 		rolls.remove_at(k)
 		if Game.sound_on:
-			speaker.stream = load("res://sounds/rush/thunder_%d.ogg" % (1 + int(far * 3.99)))
+			speaker.stream = claps[int(far * 3.99)]
 			speaker.volume_db = lerpf(-3.0, -10.0, far)
 			speaker.play()
 		if far < 0.3 and g.state == "play":

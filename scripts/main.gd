@@ -76,11 +76,11 @@ func start_map(event: String, again := false) -> void:
 		_take_prepared()
 		return
 	drop_prepared()
-	var s: Node = load("res://scripts/%s.gd" % {"mall": "mall_map", "airport": "air_map", "winter": "winter_map", "rush": "rush"}.get(event.get_slice("_", 0), "city_map")).new()
+	var s: Node = load("res://scripts/%s.gd" % {"mall": "mall_map", "airport": "air_map", "winter": "winter_map", "rush": "rush", "chase": "chase", "getaway": "getaway"}.get(event.get_slice("_", 0), "city_map")).new()
 	s.event = event
 	s.home_requested.connect(show_home)
 	s.map_requested.connect(start_map)  # (a win's button goes straight into the race it opened)
-	if event == "rush":  # (a new road each time: a new scene)
+	if event in ["rush", "chase", "getaway"]:  # (a new road each time: a new scene)
 		s.again = again
 		s.again_requested.connect(_again.bind(event))
 	_swap(s)
@@ -287,7 +287,7 @@ class Loading extends Control:
 ## The map page asks for the map that would be driven now: it is built hidden behind the page (silent, no touches),
 ## so that "drive" shows it at once instead of its loading page. A different choice throws the last one away.
 func prepare(event: String, car: String) -> void:
-	if not EARLY or current == null or event in ["", "endless", "rush"]:  # (rush: a new road each time, as it was)
+	if not EARLY or current == null or event in ["", "endless", "rush", "chase", "getaway"]:  # (rush: a new road each time, as it was)
 		return
 	if pre != null and pre_event == event and pre_car == car:
 		return

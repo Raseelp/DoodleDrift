@@ -106,6 +106,26 @@ static func _wash_tone(col: Color) -> Color:
 	return _deep(col)
 
 
+const FAR := 20000.0  # px from the start of the road: from about 50000 on, small shapes were not drawn at all
+
+## A filled shape. Far down an open road its numbers are too big for the engine to cut it into triangles: there it is cut as if it
+## lay at the start, and put where it belongs.
+static func fill(c: Node2D, poly: PackedVector2Array, col: Color, uv := PackedVector2Array(), tex: Texture2D = null) -> void:
+	if poly.is_empty() or absf(poly[0].x) + absf(poly[0].y) < FAR:
+		c.draw_colored_polygon(poly, col, uv, tex)
+		return
+	var near := PackedVector2Array()
+	for p in poly:
+		near.append(p - poly[0])
+	var tris := Geometry2D.triangulate_polygon(near)
+	if tris.is_empty():
+		return
+	var cols := PackedColorArray()
+	cols.resize(poly.size())
+	cols.fill(col)
+	RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), tris, poly, cols, uv, PackedInt32Array(), PackedFloat32Array(), tex.get_rid() if tex != null else RID())
+
+
 static func wash(c: Node2D, poly: PackedVector2Array, col: Color) -> void:
 	if poly.size() < 3:
 		return
@@ -114,8 +134,8 @@ static func wash(c: Node2D, poly: PackedVector2Array, col: Color) -> void:
 	for p in poly:
 		uv.append(p / 210.0)
 	if col.a >= 0.75:  # something solid: the paper first, so that nothing shows through
-		c.draw_colored_polygon(poly, Color(Color(0.978, 0.973, 0.957).lerp(tone, 0.4), col.a))
-	c.draw_colored_polygon(poly, tone, uv, WASH)
+		fill(c, poly, Color(Color(0.978, 0.973, 0.957).lerp(tone, 0.4), col.a))
+	fill(c, poly, tone, uv, WASH)
 
 
 static func disc(c: Node2D, at: Vector2, rad: float, col: Color) -> void:
@@ -150,10 +170,8 @@ static func people(c: CanvasItem, list: Array, turn := 0.0) -> void:
 	var v := PackedVector2Array()
 	var col := PackedColorArray()
 	var all := PackedVector2Array()
-	if _dab.is_empty():  # (one dab of colour, and its colours for each shirt: moved whole, not point by point)
-		for k in range(1, 6):
-			for q: int in [0, k, k + 1]:
-				_dab.append(Vector2.from_angle(q * TAU / 7.0) * Vector2(3.4, 4.6) + Vector2(0.0, -10.0))
+	if _dab_cols.is_empty():  # (one dab of colour, and its colours for each shirt: moved whole, not point by point)
+		_dab = dab()
 		for s: Color in SHIRTS:
 			var same := PackedColorArray()
 			same.resize(_dab.size())
@@ -172,14 +190,23 @@ static func people(c: CanvasItem, list: Array, turn := 0.0) -> void:
 		else:
 			all.append_array(Transform2D(right * float(list[i][1]), down, at) * PackedVector2Array(list[i][2]))
 	if v.size() > 2:
-		RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), PackedInt32Array(range(v.size())), v, col)
+		RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), _count(v.size()), v, col)
 	if quads.size() > 2:
 		var qc := PackedColorArray()
 		qc.resize(quads.size())
 		qc.fill(Color(INK, 0.95))
-		RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), PackedInt32Array(range(quads.size())), quads, qc)
+		RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), _count(quads.size()), quads, qc)
 	if all.size() > 1:
 		c.draw_multiline(all, Color(INK, 0.95), 1.5)
+
+
+## The dab of colour on somebody.
+static func dab() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for k in range(1, 6):
+		for q: int in [0, k, k + 1]:
+			out.append(Vector2.from_angle(q * TAU / 7.0) * Vector2(3.4, 4.6) + Vector2(0.0, -10.0))
+	return out
 
 
 ## The pairs of points of a multiline as its 1.5 px strokes, two triangles each: drawn as one, where draw_multiline is
@@ -195,6 +222,19 @@ static func line_quads(segs: PackedVector2Array, w := 1.5) -> PackedVector2Array
 	return out
 
 
+static var _counted := PackedInt32Array()
+
+
+## 0, 1, 2 .. n - 1 (kept, and only ever made longer: a fresh one of thousands for every drawing took the phone longer than the shapes)
+static func _count(n: int) -> PackedInt32Array:
+	var had := _counted.size()
+	if had < n:
+		_counted.resize(n * 2)
+		for k in range(had, n * 2):
+			_counted[k] = k
+	return _counted.slice(0, n)
+
+
 ## Several shapes with no hollows, [poly, colour] each, as one drawing.
 static func shapes(c: CanvasItem, list: Array) -> void:
 	var v := PackedVector2Array()
@@ -206,7 +246,7 @@ static func shapes(c: CanvasItem, list: Array) -> void:
 				v.append(p[q])
 				col.append(e[1])
 	if v.size() > 2:
-		RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), PackedInt32Array(range(v.size())), v, col)
+		RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), _count(v.size()), v, col)
 
 
 ## An outline as pairs of points, for strokes().
