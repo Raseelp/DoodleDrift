@@ -235,6 +235,7 @@ var soft_mat: ShaderMaterial
 var soft_rect: ColorRect
 var pool: DrawNode
 var glass: ColorRect
+var unseen := 4  # frames at the start in which the glass and the drops are drawn whatever the hour (by day they change nothing): made ready at the first dusk or rain, their shaders were a stop of 15 to 280 ms in the drive
 var thin: ColorRect  # (THIN)
 var layer: CanvasLayer
 var mat: ShaderMaterial
@@ -434,17 +435,23 @@ func _process(delta: float) -> void:
 	dark = smoothstep(0.8, 0.46, tint.get_luminance())
 	if not get_tree().paused:  # (the road doesn't get wet or dry while the game is held)
 		wet = move_toward(wet, 0.0 if snows else clampf(rain * 1.25, 0.0, 1.0), delta / (5.0 if rain > 0.25 else 22.0))
-	var on: bool = (tint.get_luminance() < 0.995 or rain * e > 0.01 or mist * e > 0.01 or wet * e > 0.01) and g.world.is_visible_in_tree()  # (a map hidden behind a page costs nothing)
-	var plain := THIN and dark <= 0.0 and mist * e <= 0.01 and wet * e <= 0.01 and flash * e <= 0.0
+	var on: bool = (unseen > 0 or tint.get_luminance() < 0.995 or rain * e > 0.01 or mist * e > 0.01 or wet * e > 0.01) and g.world.is_visible_in_tree()  # (a map hidden behind a page costs nothing)
+	var plain := THIN and unseen <= 0 and dark <= 0.0 and mist * e <= 0.01 and wet * e <= 0.01 and flash * e <= 0.0
 	glass.visible = on and not plain
 	thin.visible = on and plain
-	falls.visible = on and rain * e > 0.01
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on and dark > 0.0 else SubViewport.UPDATE_DISABLED
+	falls.visible = on and (unseen > 0 or rain * e > 0.01)
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on and (unseen > 0 or dark > 0.0) else SubViewport.UPDATE_DISABLED
 	if LEAN:
 		soft.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on and not plain else SubViewport.UPDATE_DISABLED
 	g.towers.mat.set_shader_parameter("night", dark)
 	if not on:
 		return
+	if unseen > 0:
+		unseen -= 1
+		if unseen == 0:
+			for mi in glow.firsts:
+				mi.queue_free()
+			glow.firsts.clear()
 	var now := tint.lerp(Color(1.06, 1.08, 1.16), flash * e * 0.75)
 	thin.color = now
 	mat.set_shader_parameter("hour", Vector3(now.r, now.g, now.b))

@@ -800,3 +800,87 @@ Raseel: "make the gameplay in 720p and the rest, the UI and everything outside t
 - The loading page (1080x2400, files already in the PC's memory): the longest frame 0.4 to 0.5 s instead of 1.2 to 1.4. Until the map is ready it takes about as long as
   before on the lap maps, in the rush 0.1 to 0.4 s more. Hiding the old page behind it made no difference: not done.
 - **On the phone:** the first splash and the first hit of a run, and how long the rush takes to load.
+
+### 2026-12-25: the open road timed on the phone before the fuller road
+
+- The table is in [open-road-plan.md](open-road-plan.md) ("Timed on the phone before anything was added"). Compare the fuller road with it: just drive, day, 720p, town, docks and mountain pass.
+- What the new things cost on the PC is not the phone's time. To look at first there: the ground patches' memory, the frame in which a patch is put down, and trains, boats and birds together.
+- **After it was built (PC only, not on the phone):** 30 to 80 draws more a frame, a mountain step in three frames, ground patches drawn only where the screen shows them. Numbers in the same file, "Checked on the PC". `scripts/open_more.gd` switches each thing off to compare: GROUND costs the most, then HILLS with LOOKS.
+
+### 2026-12-25, night: the fuller open road, bug pass and speed work on the PC
+
+Not measured on the phone. The longest script frame of a drive, before and after (60 FPS, same seeds, 380 px/s; runs vary by a few ms):
+
+| Drive | Before | After |
+|---|---|---|
+| Highway with the big bridge | 36 ms | 8.9 to 10.4 (16.9 once, page pictures not yet read ahead) |
+| Mountain pass with the dam | 21 | 14.2 (before the last change below) |
+| Docks | 20 | 8.5 to 9.3 |
+
+- **The 150 ms frame:** not the bridge. It was the first nightfall or rain of a run: the glass over the page, the drops and the lamps' light were drawn for the first time then,
+  and the graphics driver makes a shader ready at its first drawing. Seen as 283 ms the first time on this PC, 14 to 28 after that. `night.gd` `unseen` and `night_glow.gd` `firsts`
+  draw them in the first 4 frames of a run, where they change nothing. Nightfall after it: 2 to 3.3 ms of drawing in 3 of 3 runs, the first lamps 2 to 4.2 (10 to 20 before).
+- **`wonders.gd`:** the bridge and the dam are built in many more small steps (`_then`), a boat in two. A step of 17 to 35 ms was the worst.
+- **`depth.gd`:** a gorge is known by the squares it is cut in (`cells`), so a point elsewhere is not measured against it; heights are asked once a corner; its bridge comes in steps. A flyover near a gorge
+  was 10 to 24 ms a step (also with everything new switched off).
+- **`street.gd`:** the sea in three steps and cut only with what is near it; houses stop after 2 ms a step (`STAND_US`); in just drive too, no building work in a frame that laid road or painted.
+- **`mountains.gd`:** no mountain step in a frame that laid road.
+- **`drift.gd` `_tex_soon`:** the staple and the writing from the back of the page are read behind the start (12 to 15 ms each, in the drive, once an app start).
+- **Same picture:** the bridge, dam, gorge bridge and flyover, old code against new from the same seeds: every corner, colour and height the same (3 seeds). The ground booked and the random numbers
+  over 14 pieces of road each in docks (2 seeds), pass and highway: the same.
+- **What the new things cost:** about 0.13 to 0.36 ms of scripts a frame, 40 to 70 draws, 1.3 to 1.6 ms of the PC's graphics on the highway and downtown. 310 to 440 MB of video memory in the test copy, about the same with them off.
+- **Checked:** rush (2 seeds), chase and getaway driven 36,000 to 40,000 px: no road and no house in water in 25,103 looks, no place twice running, none laid in a hurry. A sight that found no room
+  leaves nothing (10 tries, 3 refused). Seven starts one after the other: nothing piles up. Each of the 32 switches off by itself: no error. Police on the bridge and the dam: on the deck, 256 to 344 px behind.
+  Just drive at 700 px/s (top speed is 330): never less than 3,000 px of road ahead.
+- **Still the longest:** a single big house or plot up to 11 to 15 ms now and then, a mountain step 6.5, a piece of the sea 5 to 8. Now and then a long frame of 17 to 119 ms that comes at another place each run: put down to this PC, not proven.
+- **On the phone:** the bridge and the dam as they come up, the first nightfall and the first rain, docks, and downtown's houses.
+
+### 2026-12-25, 22:35 to 23:20: the fuller open road timed on the phone, and what it showed
+
+vivo T1 5G, day, 720p, a test copy that drives itself. The phone was warm (39 to 41 C, battery 52 %) and held its fast cores back (1.52 GHz instead of 1.80) in all runs but the first, so these are times for the slowed state.
+Release of 22:29, before the changes below:
+
+| Place | Mean frame | Slowest 5 % / 1 % from | Frames over 25 / 33 ms |
+|---|---|---|---|
+| Highway with the bridge, 45 s | 16.7 ms (60 FPS) | 18.0 / 20.9 | 12 / 5 of 2690, the longest 124 and 65 |
+| Pass with the dam, 40 s | 16.9 (59) | 22.2 / 26.1 | 39 / 5 of 2363 |
+| Docks, 40 s | 16.7 (60) | 17.7 / 23.2 | 17 / 2 of 2398 |
+| Downtown, 35 s | 16.7 (60) | 18.5 / 21.5 | 7 / 0 of 2095 |
+| Police chase, 50 s | 19.4 (52) | 26.2 / 31.9 | 163 / 20 of 2584 |
+
+With everything new switched off: highway, docks, downtown 16.7; the chase 16.7 without a flyover, 54 to 58 FPS with one near. The new ground costs about 2 ms of drawing.
+
+- **`depth.gd` `Traffic`:** the cars on a flyover were worked out anew each frame (about 2 ms on the phone, older code). Their boxes are made once and only moved now.
+- **`roadside_life.gd` `_first`:** the shaders of wheels, waves, boats and gorges are made ready in the first 4 frames. The highway's longest drawing 15 ms (115 before).
+- **After these two, on the phone (extra clocks in the copy):** chase 18.2 ms (55 FPS), 35 / 10 of 1210 frames over 25 / 33 ms. Highway 16.9.
+
+**Changed after that, checked on the PC only:**
+
+- **`chase_gauge.gd`:** the arrow to the police is a part of its own, turned and faded; the ring is drawn again only when it fills (274 times in 1501 frames, before nearly each frame).
+- **`siren.gd` `lamps`:** the eight shapes of a side go out in one call. The same to the pixel (3 moments).
+- **`towers.gd` `update`:** on the open road, buildings out of sight are looked at every fourth frame in turn. The 0.8 ms on the phone was this list.
+- **`street.gd`:** the sea in five steps (`_sea_fill`, `_sea_lay`; 15 to 24 ms on the phone before), the end of the quay one water and one wall a step (`_quay_round`; 22 to 46 before).
+  Old against new from the same seeds: everything painted, the booked ground and the random numbers are the same (just drive in the docks, 2 seeds x 14 pieces; the chase, 2 seeds x 34 pieces, 7 quay ends).
+
+Checked: chase, rush, getaway and docks driven to about 27,000 px each, seven starts one after the other: no error from the game, nothing piles up.
+**Seen once, not explained:** one rush (seed 6) had something standing in the sea at one place for 30 looks. The same seed again: 5 runs of the new code and 5 of the old, clean. Not known whether it is older than today.
+
+**Timed on the phone at 23:23, all of the above in** (fast cores held at 1.52 GHz, at 1.23 by the end; 39 to 40 C):
+
+| Place | Mean frame | Slowest 5 % / 1 % from | Frames over 25 / 33 ms |
+|---|---|---|---|
+| Police chase, 26 s, twice | 17.4 ms (57 FPS) both times | 22 / 28 to 29 | 33 / 10 of 1493, 32 / 6 of 1492 |
+| Docks, 28 s | 16.7 (60) | 18.0 / 21.2 | 7 / 2 of 1679 |
+| Pass with the dam, 26 s | 17.0 (59) | 22.4 / 27.7 | 33 / 4 of 1531 |
+
+The chase's longest stops came at the same places both times: a container ship drawn in one step (7,200 to 8,900 corners: 46 to 59 ms and 25 to 36), and a step by the sea (34 to 42).
+
+**Split after that (release of 23:31, checked on the PC only):**
+
+- **Ships:** the hull in one step, the containers as many a step as there is time for (`ink.gd` `rest`, `street_kit3.gd` `_stand_ship`, `street.gd` `_stand_parts`). 9.5 ms a step on the PC before, 2.2 after.
+- **Sea and shore:** cut against what is built there a few at a time (`_sea_cut`, `_sea_put`), and the shore walked a stretch a step (`_quay_round`).
+- Old against new, chase and docks, 2 seeds each: 4,396 things that stand (about 4 million corners, colours included), all that is painted, the booked ground and the random numbers are the same.
+- Chase, rush, getaway and docks driven, city and winter started: no error. One docks drive at 700 px/s (twice the top speed) had one road point in the water in one look; the same road three more times, old and new code: none.
+
+**Left on the phone:** a railway up to 22 ms, a new piece of road 12 to 19, the dam's canyon 18, a mountain step 16, the first drive step of a run 39, once.
+**Not timed on the phone:** the ships' split. Raseel closed this job; if it is wanted later: `tools_tmp/perf/kit-2026-12-25-open-road/plan9.gd` (one chase, a minute).

@@ -52,6 +52,9 @@ func draw(n: Node2D) -> void:
 	if n == g.hud:
 		_keep(n)
 	else:  # (over the page as you are caught: chase_note.gd)
+		if point_a > 0.0:
+			n.draw_set_transform(ring_at(), _way() + PI * 0.5)
+			_pointer(n, point_a)
 		n.draw_set_transform(ring_at())
 		_ring(n)
 		_core(n)
@@ -65,7 +68,7 @@ func draw(n: Node2D) -> void:
 
 func _keep(n: Node2D) -> void:
 	if parts.is_empty():
-		var all := {"wave": _wave, "ring": _ring, "core": _core, "button": _button, "tag": _behind, "head": _head, "points": _points, "top": _top}
+		var all := {"wave": _wave, "point": _pointer, "ring": _ring, "core": _core, "button": _button, "tag": _behind, "head": _head, "points": _points, "top": _top}
 		for name_: String in all:
 			var how: Callable = all[name_]
 			var one := DrawNode.new()
@@ -76,11 +79,17 @@ func _keep(n: Node2D) -> void:
 			n.add_child(one)
 			parts[name_] = [one, []]
 	var c := ring_at()
-	for name_: String in ["wave", "ring", "core", "button", "tag"]:
+	for name_: String in ["wave", "point", "ring", "core", "button", "tag"]:
 		(parts[name_][0] as Node2D).position = c
 	var full := _full()
 	var hot: bool = g.police.caught >= 0.75
 	(parts["ring"][0] as Node2D).scale = Vector2.ONE * (1.0 + 0.035 * sin(g.clock * 9.0) if hot and not full and g.state == "play" else 1.0)
+	var point: Node2D = parts["point"][0]  # (turned and faded, not drawn again: with it the whole ring was, in every frame)
+	point.scale = (parts["ring"][0] as Node2D).scale
+	point.visible = point.visible and point_a > 0.0
+	point.modulate.a = point_a
+	if point_a > 0.0:
+		point.rotation = _way() + PI * 0.5
 	# the button beats, and at each beat a circle runs outwards: neither is drawn again for it
 	var t: float = g.clock - g.escape.full_t if full else 0.0
 	var button: Node2D = parts["button"][0]
@@ -92,7 +101,8 @@ func _keep(n: Node2D) -> void:
 	button.visible = button.visible and full
 	wave.visible = wave.visible and full
 	_show("wave", [])
-	_show("ring", [roundi(g.police.caught * 1000.0), roundi(point_a * 100.0), roundi(_way() * 200.0) if point_a > 0.0 else 0])
+	_show("point", [hot])
+	_show("ring", [roundi(g.police.caught * 1000.0)])
 	var burns: bool = g.escape != null and g.escape.burn > 0.0
 	_show("core", [full, burns, Engine.get_process_frames() if burns else roundi(110.0 * _fill())])
 	_show("button", [full])
@@ -127,17 +137,17 @@ func _way() -> float:
 	return (g._on_screen(g.police.at()) - ring_at()).angle()
 
 
+func _pointer(n: Node2D, a := 1.0) -> void:
+	var tri := PackedVector2Array([Vector2(-24, -126), Vector2(24, -126), Vector2(0, -160)])
+	n.draw_colored_polygon(tri, Color(Lino.RED if g.police.caught >= 0.75 else Lino.INK, a))
+	tri.append(tri[0])
+	n.draw_polyline(tri, Color(Lino.PAPER, a), 5.0, true)
+
+
 func _ring(n: Node2D) -> void:
 	var u: float = g.police.caught
 	var hot := u >= 0.75
 	var face := Lino.RED if hot else Lino.INK
-	if point_a > 0.0:
-		var tri := PackedVector2Array([Vector2(-24, -126), Vector2(24, -126), Vector2(0, -160)])
-		for i in 3:
-			tri[i] = tri[i].rotated(_way() + PI * 0.5)
-		n.draw_colored_polygon(tri, Color(face, point_a))
-		tri.append(tri[0])
-		n.draw_polyline(tri, Color(Lino.PAPER, point_a), 5.0, true)
 	n.draw_circle(Vector2.ZERO, 122.0 if hot else 118.0, Lino.PAPER, true, -1.0, true)
 	n.draw_circle(Vector2.ZERO, 118.0 if hot else 113.0, face, true, -1.0, true)
 	var wide := 13.0 if hot else 22.0

@@ -14,7 +14,7 @@ extends Node
 const Kit = preload("res://scripts/street_kit.gd")
 const TILE_WORLD := 9000.0  # world px one noise tile covers (hills a few thousand px across)
 const NOISE_PX := 256
-const AMPS := {"downtown": 0.0, "docks": 0.0, "industrial": 0.0, "highway": 70.0, "pass": 150.0}
+const AMPS := {"downtown": 0.0, "docks": 0.0, "industrial": 0.0, "highway": 70.0, "pass": 150.0, "suburb": 0.0}
 const RAMP := 500.0  # a district's hills fade in and out over this much (world y) either side of where it starts
 const MAX_PTS := 8
 
@@ -516,6 +516,28 @@ func seen(w: Vector2, h: float) -> Vector2:
 	return focus_now + Vector2(v.x, v.y * pitch.y - up * pitch.x) * k * spread
 
 
+## The place on the ground that is seen at q (the other way round of `seen`), where the ground is `up` above the camera's level.
+func under(q: Vector2, up := 0.0) -> Vector2:
+	var y := (q.y - focus_now.y) / spread.y
+	y = (y * (eye_d - up * pitch.y) + eye_d * up * pitch.x) / maxf(pitch.y * eye_d + y * pitch.x, 0.05 * eye_d)
+	var x := (q.x - focus_now.x) / spread.x * (eye_d - y * pitch.x - up * pitch.y) / eye_d
+	return focus_now + Vector2(x * turn.x - y * turn.y, x * turn.y + y * turn.x)
+
+
+## Where something drawn at height 0 has to be put to be seen where w, h up, is seen (the other way round of `seen`).
+func put(w: Vector2, h: float) -> Vector2:
+	var d := w - focus_now
+	var x := d.x * turn.x + d.y * turn.y
+	var y := d.y * turn.x - d.x * turn.y
+	var up := (h - cam_h) * strength
+	var low := -cam_h * strength
+	var k := 1.0 / maxf(eye_d - y * pitch.x - up * pitch.y, eye_d * 0.12)
+	var b := (y * pitch.y - up * pitch.x) * k
+	y = (b * (eye_d - low * pitch.y) + low * pitch.x) / maxf(0.05, pitch.y + b * pitch.x)
+	x *= k * maxf(eye_d - y * pitch.x - low * pitch.y, eye_d * 0.12)
+	return focus_now + Vector2(x * turn.x - y * turn.y, x * turn.y + y * turn.x)
+
+
 ## How much bigger something `above` px over the camera's level is drawn (the car in the air uses it).
 func scale_for(above: float) -> float:
 	return cam_d / maxf(cam_d - above * strength, cam_d * 0.3)
@@ -543,14 +565,18 @@ func on_block(from: int) -> void:
 
 
 ## How far the ground is cut down at p by the river gorges near the camera (the same sum the shader makes).
+const CARVE_CELL := 160.0  # px: the squares a gorge is known by (rv["cells"]: every one it may be cut in)
+
+
 func _carve(p: Vector2) -> float:
 	var out := 0.0
 	for r in _rv_near:
-		var c: Vector2 = r["c"]
-		var v: Vector2 = r["v"]
-		var vn := v.orthogonal()
+		if not (r["cells"] as Dictionary).has(Vector2i((p / CARVE_CELL).floor())):
+			continue  # (out of its gorge: nothing is cut there. Measured to every bit of its course, a flyover's step took 10 to 24 ms)
 		var path: PackedVector2Array = r["path"]
 		var prof := 1.0 - smoothstep(float(r["hb"]), float(r["hb"]) + 110.0, _road_dist(p, path))
+		if prof <= 0.0:
+			continue
 		var fade := smoothstep(0.0, 300.0, minf(p.distance_to(path[0]), p.distance_to(path[path.size() - 1])))
 		var keep := smoothstep(float(r["road_half"]), float(r["road_half"]) + 14.0, _road_dist(p, r["line"]))
 		out += float(r["depth"]) * prof * fade * keep
@@ -632,19 +658,21 @@ class Solid:
 
 	## A convex polygon, each corner at its own absolute height.
 	func poly(pts: PackedVector2Array, hs: Array, col: Color) -> void:
+		var ups := _ups(pts, hs)
 		for k in range(1, pts.size() - 1):
 			for idx in [0, k, k + 1]:
 				v.append(pts[idx])
 				c.append(col)
-				uv.append(Vector2((float(hs[idx]) - (0.0 if absolute else depth.height_at(pts[idx]))) / 1000.0, 0.0))
+				uv.append(Vector2(ups[idx], 0.0))
 
 	## A convex polygon with a colour per corner (a fade, or shading that changes across it).
 	func polyc(pts: PackedVector2Array, hs: Array, cols: Array) -> void:
+		var ups := _ups(pts, hs)
 		for k in range(1, pts.size() - 1):
 			for idx in [0, k, k + 1]:
 				v.append(pts[idx])
 				c.append(cols[idx])
-				uv.append(Vector2((float(hs[idx]) - (0.0 if absolute else depth.height_at(pts[idx]))) / 1000.0, 0.0))
+				uv.append(Vector2(ups[idx], 0.0))
 
 	## A vertical face from a..b, its foot at heights ha0/hb0 and its top at ha1/hb1.
 	func wall(a: Vector2, b: Vector2, ha0: float, hb0: float, ha1: float, hb1: float, col: Color) -> void:
@@ -661,10 +689,18 @@ class Solid:
 		_stroke([p - n, p + n, p + n, p - n], [h0, h0, h1, h1], [2.0, 4.0, 4.0, 2.0], col)
 
 	func _stroke(pts: Array, hs: Array, ys: Array, col: Color) -> void:
+		var ups := _ups(pts, hs)
 		for idx: int in [0, 1, 2, 0, 2, 3]:
 			v.append(pts[idx])
 			c.append(col)
-			uv.append(Vector2((float(hs[idx]) - (0.0 if absolute else depth.height_at(pts[idx]))) / 1000.0, ys[idx]))
+			uv.append(Vector2(ups[idx], ys[idx]))
+
+	## How far each corner is over the ground there (thousandths, for the shader): asked once a corner, not once for every triangle it is in.
+	func _ups(pts: Variant, hs: Array) -> Array:
+		var out: Array = []
+		for k in pts.size():
+			out.append((float(hs[k]) - (0.0 if absolute else depth.height_at(pts[k]))) / 1000.0)
+		return out
 
 	var stood: Array = []  # [place, height, size, picture, which one, colour]: trees and stones, drawn with the pen (ink.gd)
 
@@ -704,9 +740,8 @@ class Solid:
 		parent.add_child(mi)
 		if not stood.is_empty():
 			_stand(mi)
-		var box := Rect2(v[0] if v.size() > 0 else Vector2.ZERO, Vector2.ZERO)
-		for q in v:
-			box = box.expand(q)
+		var ab: AABB = mi.mesh.get_aabb() if mi.mesh != null else AABB()  # (the engine has it: point by point it was a good part of a big step)
+		var box := Rect2(ab.position.x, ab.position.y, ab.size.x, ab.size.y)
 		RenderingServer.canvas_item_set_custom_rect(mi.get_canvas_item(), true, box.grow(box.size.length() * 0.3 + 200.0))
 		mi.set_meta("box", box)
 		return mi
@@ -735,6 +770,8 @@ func overpass(c: Vector2, u: Vector2, half_len: float, half_w: float, rise: floa
 	var top := height_at(c) + rise
 	var flat := half_len - 460.0
 	var hgt := func(t: float) -> float:  # the deck's height at t along it: level, then ramping to the ground
+		if absf(t) <= flat:
+			return top
 		var q: Vector2 = c + u * t
 		var f := smoothstep(flat, half_len, absf(t))
 		return lerpf(top, height_at(q) + 1.0, f)
@@ -755,8 +792,8 @@ func overpass(c: Vector2, u: Vector2, half_len: float, half_w: float, rise: floa
 	var spans: Array = []  # the deck, a few steps of it at a time (all at once it was 40 to 110 ms on a PC: a jolt in the drive)
 	var first := -half_len
 	while first < half_len - 0.01:
-		spans.append([first, minf(first + 30.0 * 12.0, half_len)])
-		first += 30.0 * 12.0
+		spans.append([first, minf(first + 30.0 * 5.0, half_len)])
+		first += 30.0 * 5.0
 	var lay := func(from: float, to: float) -> void: _deck_part(s, c, u, half_len, half_w, flat, hgt, r, from, to)
 	var end := func() -> void: _deck_end(s, c, u, half_w, flat, hgt, r, piers, end_len)
 	if later.is_valid() and g.clock > 0.1:
@@ -862,7 +899,7 @@ func _deck_end(s: Solid, c: Vector2, u: Vector2, half_w: float, flat: float, hgt
 	var node := s.build(g.over_group, uvh_mat)
 	var traffic := Traffic.new()
 	traffic.setup(self, c, u, n, flat, hgt, half_w, r)
-	traffic.material = uvh_mat
+	traffic.material = abs_mat  # (the deck is level: its own height, not one over the ground under it)
 	traffic.set_meta("box", node.get_meta("box"))  # (near only with its deck: without a box it counted as always near,
 	g.over_group.add_child(traffic)  # which kept the costly layer over the car on for the whole time)
 	decks.append({"node": node, "end_len": end_len, "under": func(p: Vector2) -> bool:
@@ -889,7 +926,10 @@ class Traffic extends Node2D:
 	var n: Vector2
 	var flat: float
 	var hgt: Callable
-	var vs: Array = []  # {t, lane, v, kind, col, col2}
+	var vs: Array = []  # {t, lane, v, kind, col, col2, pts}
+	var cols := PackedColorArray()  # of all their corners, one vehicle after the other: their colours,
+	var uvs := PackedVector2Array()  # their heights (the shader's: thousands of px) and what is a line,
+	var idx := PackedInt32Array()  # and their triangles
 
 	func setup(d: Node, pc: Vector2, pu: Vector2, pn: Vector2, pflat: float, phgt: Callable, half_w: float, r: RandomNumberGenerator) -> void:
 		depth = d
@@ -940,47 +980,50 @@ class Traffic extends Node2D:
 					[32, 36, -7.5, 7.5, 9.0, 15.1, glass, glass],
 					[-34, 20, -8.5, 8.5, 3.0, 17.0, box.darkened(0.3), box]]
 
-	func _draw() -> void:
-		var pv := PackedVector2Array()
-		var pc := PackedColorArray()
-		var pu := PackedVector2Array()
-		var idx := PackedInt32Array()
-		var put := func(p: Array, h: Array, y: Array, col: Color) -> void:
-			var at := pv.size()
-			for k in 4:
-				pv.append(p[k])
-				pc.append(col)
-				pu.append(Vector2(h[k], y[k]))
-			idx.append_array(PackedInt32Array([at, at + 1, at + 2, at, at + 2, at + 3]))
+	## Every vehicle's boxes, worked out once; each frame only moves them along. (All of it again every frame took 2 ms on the phone.)
+	func _build() -> void:
+		var deck: float = hgt.call(0.0)  # (the traffic keeps to the level part of the deck)
 		var ink := Color(PENCIL, 0.9)
 		for v in vs:
-			var t := float(v["t"])
+			var pv := PackedVector2Array()
+			var put := func(p: Array, h: float, h2: float, y: Array, col: Color) -> void:
+				var at := cols.size()
+				for k in 4:
+					pv.append(p[k])
+					cols.append(col)
+					uvs.append(Vector2(h if k < 2 else h2, y[k]))
+				idx.append_array(PackedInt32Array([at, at + 1, at + 2, at, at + 2, at + 3]))
 			var dir := 1.0 if float(v["v"]) > 0.0 else -1.0
-			var base := c + u * t + n * float(v["lane"])
-			var deck: float = hgt.call(t)
-			var terr: float = depth.height_at(base)
 			for pr in _parts(v):
 				var pts: Array = []
 				for lq: Vector2 in [Vector2(pr[0], pr[2]), Vector2(pr[1], pr[2]), Vector2(pr[1], pr[3]), Vector2(pr[0], pr[3])]:
-					pts.append(base + u * (lq.x * dir) + n * (lq.y * dir))
-				var h0 := (deck + float(pr[4]) - terr) / 1000.0
-				var h1 := (deck + float(pr[5]) - terr) / 1000.0
+					pts.append(u * (lq.x * dir) + n * (lq.y * dir))
+				var h0 := (deck + float(pr[4])) / 1000.0
+				var h1 := (deck + float(pr[5])) / 1000.0
 				for e in 4:  # the sides
-					put.call([pts[e], pts[(e + 1) % 4], pts[(e + 1) % 4], pts[e]], [h0, h0, h1, h1], [0.0, 0.0, 0.0, 0.0], pr[6])
-				put.call(pts, [h1, h1, h1, h1], [0.0, 0.0, 0.0, 0.0], pr[7])
+					put.call([pts[e], pts[(e + 1) % 4], pts[(e + 1) % 4], pts[e]], h0, h1, [0.0, 0.0, 0.0, 0.0], pr[6])
+				put.call(pts, h1, h1, [0.0, 0.0, 0.0, 0.0], pr[7])
 				for e in 4:  # its outline, a brush stroke a side
 					var a: Vector2 = pts[e]
 					var b: Vector2 = pts[(e + 1) % 4]
 					var w := (b - a).normalized().orthogonal() * 1.5
-					put.call([a - w, b - w, b + w, a + w], [h1, h1, h1, h1], [2.0, 2.0, 4.0, 4.0], ink)
+					put.call([a - w, b - w, b + w, a + w], h1, h1, [2.0, 2.0, 4.0, 4.0], ink)
 			if v["kind"] == "lorry":  # the container's ribs across its roof
-				var hr := (deck + 17.2 - terr) / 1000.0
+				var hr := (deck + 17.2) / 1000.0
 				for x in range(-32, 20, 6):
-					var a := base + u * (x * dir) + n * (-8.0 * dir)
-					var b := base + u * (x * dir) + n * (8.0 * dir)
-					put.call([a, b, b + u * dir, a + u * dir], [hr, hr, hr, hr], [2.0, 2.0, 4.0, 4.0], Color(ink, 0.5))
+					var a := u * (x * dir) + n * (-8.0 * dir)
+					var b := u * (x * dir) + n * (8.0 * dir)
+					put.call([a, b, b + u * dir, a + u * dir], hr, hr, [2.0, 2.0, 4.0, 4.0], Color(ink, 0.5))
+			v["pts"] = pv
+
+	func _draw() -> void:
+		if idx.is_empty():
+			_build()
+		var pv := PackedVector2Array()
+		for v in vs:
+			pv.append_array(Transform2D(0.0, c + u * float(v["t"]) + n * float(v["lane"])) * (v["pts"] as PackedVector2Array))
 		if not idx.is_empty():
-			RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), idx, pv, pc, pu)
+			RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), idx, pv, cols, uvs)
 
 
 ## A river in a gorge across the road at c (the road runs along `along` there): the ground is cut down
@@ -988,24 +1031,46 @@ class Traffic extends Node2D:
 ## water, its banks, the gorge's sides and the bridge's parapets and piers are drawn; the water flows.
 ## line: the road's centre over the gorge, 16 points (the bridge, and the strip the gorge isn't cut under,
 ## follow it, bends and all).
-func river(c: Vector2, v: Vector2, line: PackedVector2Array, road_half: float, end_len: float, parent: Node, r: RandomNumberGenerator, path: PackedVector2Array) -> Dictionary:
+func river(c: Vector2, v: Vector2, line: PackedVector2Array, road_half: float, end_len: float, parent: Node, r: RandomNumberGenerator, path: PackedVector2Array, later: Callable) -> Dictionary:
 	var half_len := 3000.0
 	var hb := r.randf_range(70.0, 110.0)  # half the gorge floor
 	var dep := r.randf_range(110.0, 150.0)
 	var rv := {"c": c, "v": v, "rn": Vector2.ZERO, "line": line, "depth": dep, "hb": hb, "road_half": road_half + 26.0, "half_len": half_len, "end_len": end_len, "path": path}
+	var cells := {}
+	for k in path.size() - 1:
+		var bit := Rect2(path[k], Vector2.ZERO).expand(path[k + 1]).grow(hb + 111.0)  # (as far as it is cut)
+		for x in range(floori(bit.position.x / CARVE_CELL), floori(bit.end.x / CARVE_CELL) + 1):
+			for y in range(floori(bit.position.y / CARVE_CELL), floori(bit.end.y / CARVE_CELL) + 1):
+				cells[Vector2i(x, y)] = true
+	rv["cells"] = cells
 	rivers.append(rv)
 	_rv_near = rivers  # (so the heights below already know about it)
 	var water := RiverNode.new()
 	water.setup(self, rv, r)
 	water.material = gorge_mat  # (the water is at the bottom under the bridge too)
 	parent.add_child(water)
-	# the bridge: its parapets along both edges of the road across the gorge, its deck's edge and piers
+	decks.append({"node": water, "end_len": end_len})  # (its material is the shared gorge_mat: never forgotten)
 	var s := Solid.new(self)
+	var last := line.size() - 1
+	for from in range(0, last, 3):  # (a few pieces of the bridge a step: with all of it the step was 8 to 12 ms)
+		later.call(func() -> void:
+			settle()
+			_rv_near = rivers
+			_river_bridge(s, c, v, line, road_half, rv, from, mini(from + 3, last))
+			if from + 3 >= last:
+				decks.append({"node": s.build(parent, uvh_mat), "end_len": end_len}))
+	return rv
+
+
+## The bridge over a gorge: its parapets along both edges of the road across it, its deck's edge and piers.
+func _river_bridge(s: Solid, c: Vector2, v: Vector2, line: PackedVector2Array, road_half: float, rv: Dictionary, from: int, to: int) -> void:
+	var hb: float = rv["hb"]
+	var dep: float = rv["depth"]
 	var vn := v.orthogonal()
 	var span := hb + 150.0  # the bridge reaches this far either side of the river's line
 	var nrm := func(k: int) -> Vector2:
 		return (line[mini(k + 1, line.size() - 1)] - line[maxi(k - 1, 0)]).normalized().orthogonal()
-	for target in [-hb * 0.5, hb * 0.5]:  # piers standing on the gorge floor, under the road's edges (first: the deck hides their tops)
+	for target in [-hb * 0.5, hb * 0.5] if from == 0 else []:  # piers standing on the gorge floor, under the road's edges (first: the deck hides their tops)
 		var bk := 0
 		for k in line.size():
 			if absf((line[k] - c).dot(vn) - target) < absf((line[bk] - c).dot(vn) - target):
@@ -1016,7 +1081,7 @@ func river(c: Vector2, v: Vector2, line: PackedVector2Array, road_half: float, e
 			var pc: Vector2 = line[bk] + nk * e * (road_half - 14.0)
 			var foot := PackedVector2Array([pc - tk * 10 - nk * 8, pc + tk * 10 - nk * 8, pc + tk * 10 + nk * 8, pc - tk * 10 + nk * 8])
 			s.box(foot, _road_h(pc, rv) - dep * 0.98, _road_h(pc, rv) - 14.0, CONCRETE_DARK, CONCRETE)
-	for k in line.size() - 1:
+	for k in range(from, to):
 		if absf((line[k] - c).dot(vn)) > span and absf((line[k + 1] - c).dot(vn)) > span:
 			continue
 		var na: Vector2 = nrm.call(k)
@@ -1042,10 +1107,6 @@ func river(c: Vector2, v: Vector2, line: PackedVector2Array, road_half: float, e
 			if k % 6 == 3 and e > 0.0:
 				lamp(s, a, ha + 8.0, -Vector2(nrm.call(k)), 50.0, (b - a).normalized())
 				Kit.deck_lamp(a, -Vector2(nrm.call(k)), ha, 56.0)
-	var node := s.build(parent, uvh_mat)
-	decks.append({"node": node, "end_len": end_len})
-	decks.append({"node": water, "end_len": end_len})  # (its material is the shared gorge_mat: never forgotten)
-	return rv
 
 
 func _road_h(p: Vector2, rv: Dictionary) -> float:  # the road's level there (the gorge isn't cut under it)
@@ -1053,8 +1114,8 @@ func _road_h(p: Vector2, rv: Dictionary) -> float:  # the road's level there (th
 
 
 func _carve_one(p: Vector2, r: Dictionary) -> float:
-	var c: Vector2 = r["c"]
-	var v: Vector2 = r["v"]
+	if not (r["cells"] as Dictionary).has(Vector2i((p / CARVE_CELL).floor())):
+		return 0.0
 	var path: PackedVector2Array = r["path"]
 	var prof := 1.0 - smoothstep(float(r["hb"]), float(r["hb"]) + 110.0, _road_dist(p, path))
 	var fade := smoothstep(0.0, 300.0, minf(p.distance_to(path[0]), p.distance_to(path[path.size() - 1])))

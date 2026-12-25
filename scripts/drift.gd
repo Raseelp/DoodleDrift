@@ -25,6 +25,8 @@ const Towers = preload("res://scripts/towers.gd")
 const FpsMeter = preload("res://scripts/ui/fps_meter.gd")
 const Wonders = preload("res://scripts/wonders.gd")
 const Mountains = preload("res://scripts/mountains.gd")
+const OpenGround = preload("res://scripts/open_ground.gd")
+const RoadsideLife = preload("res://scripts/roadside_life.gd")
 const TyreFx = preload("res://scripts/tyre_fx.gd")
 const WindFx = preload("res://scripts/wind_fx.gd")
 const SmokeFx = preload("res://scripts/smoke_fx.gd")
@@ -76,6 +78,7 @@ const JUMPS := {
 	"downtown": {"name": "Downtown", "district": "downtown"},
 	"docks": {"name": "Docks (sea, ships)", "district": "docks"},
 	"industrial": {"name": "Industrial", "district": "industrial"},
+	"suburb": {"name": "Suburb", "district": "suburb"},
 	"pass": {"name": "Mountain pass (hills)", "district": "pass"},
 	"highway": {"name": "Highway (farms)", "district": "highway"},
 	"overpass": {"name": "Overpass", "district": "highway", "feature": "overpass"},
@@ -110,6 +113,21 @@ const JUMPS := {
 	"forest": {"name": "Woods", "district": "pass", "plot": "forest"},
 	"rocks": {"name": "Rocks", "district": "pass", "plot": "rocks"},
 	"farm": {"name": "Farmyard", "district": "highway", "plot": "farm"},
+	"market": {"name": "Market street", "district": "downtown", "plot": "market"},
+	"burger": {"name": "Burger place", "district": "downtown", "plot": "burger"},
+	"hotel": {"name": "Hotel", "district": "downtown", "plot": "hotel"},
+	"fair": {"name": "Funfair", "district": "downtown", "landmark": "fair"},
+	"buses": {"name": "Bus station", "district": "downtown", "landmark": "buses"},
+	"playground": {"name": "Playground", "district": "downtown", "landmark": "playground"},
+	"school": {"name": "School", "district": "suburb", "landmark": "school"},
+	"church": {"name": "Church", "district": "suburb", "plot": "church"},
+	"allotments": {"name": "Allotments", "district": "suburb", "plot": "allotments"},
+	"fishing": {"name": "Fishing quay", "district": "docks", "plot": "fishing"},
+	"pipeway": {"name": "Pipes", "district": "industrial", "plot": "pipeway"},
+	"goods": {"name": "Goods siding", "district": "industrial", "landmark": "goods"},
+	"turbines": {"name": "Wind turbines", "district": "highway", "landmark": "turbines"},
+	"sheep": {"name": "Sheep", "district": "highway", "plot": "sheep"},
+	"tractor": {"name": "Tractor at work", "district": "highway", "plot": "tractor"},
 	"ploughed": {"name": "Ploughed fields", "district": "highway", "plot": "fields", "field": 0},
 	"crops": {"name": "Crop rows", "district": "highway", "plot": "fields", "field": 1},
 	"meadow": {"name": "Meadow", "district": "highway", "plot": "fields", "field": 2},
@@ -333,6 +351,8 @@ var street: Street  # districts and the street around the road (street.gd)
 var crowd: Spectators  # people watching at corners and walking downtown (spectators.gd)
 var depth: Depth  # real height: the world drawn as a camera above the car sees it (depth.gd)
 var wonders: Wonders  # the big set pieces: the big bridge, the dam (wonders.gd)
+var moving: RoadsideLife  # what moves beside the open road (roadside_life.gd)
+var open_ground: OpenGround  # the ground behind the first row (open_ground.gd)
 var mountains: Mountains  # the pass's hand-drawn mountains either side of the road (mountains.gd)
 var car_z := 0.0  # the car's height (on the ground: the ground's)
 var over_group: CanvasGroup  # raised things drawn over the car (decks, the upper road): fades while the car is under them
@@ -707,6 +727,13 @@ func _build(paper_tex: Texture2D) -> void:
 	mountains = Mountains.new()
 	add_child(mountains)
 	mountains.setup(self)
+	_tex_soon()
+	open_ground = OpenGround.new()
+	add_child(open_ground)
+	open_ground.setup(self)
+	moving = RoadsideLife.new()
+	add_child(moving)
+	moving.setup(self)
 	cam = Camera2D.new()
 	add_child(cam)
 	cam.make_current()
@@ -907,9 +934,9 @@ func _block(kind: String, side: float) -> Array:
 ## as the run goes on. Corners are linked left-right by rule; no block repeats right after itself.
 const PHRASES := [
 	{"name": "calm", "n": [2, 3], "w": {"constant": 5.0, "switchback": 2.0, "double_apex": 1.0, "pad": 1.0, "sweeper": 0.3}},
-	{"name": "build", "n": [3, 4], "w": {"constant": 4.0, "switchback": 3.0, "double_apex": 1.5, "esses": 0.6, "dam": 0.3}},
+	{"name": "build", "n": [3, 4], "w": {"constant": 4.0, "switchback": 3.0, "double_apex": 1.5, "esses": 0.6}},
 	{"name": "peak", "n": [3, 5], "w": {"hairpin": 2.2, "esses": 1.0, "switchback": 2.0, "constant": 2.5, "squeeze": 1.2, "decreasing": 0.6}},
-	{"name": "release", "n": [2, 2], "w": {"pad": 2.5, "constant": 3.0, "straight": 0.5, "kink": 0.3, "bigbridge": 0.3}},
+	{"name": "release", "n": [2, 2], "w": {"pad": 2.5, "constant": 3.0, "straight": 0.5, "kink": 0.3}},
 ]
 
 
@@ -917,6 +944,8 @@ var dbg := {"grow": 0, "grow_us": 0, "marks_us": 0, "rushed": 0}  # benchmark co
 
 
 func _grow_road(ahead := 2200.0) -> void:
+	if OpenGround.More.GROUND:
+		ahead = maxf(ahead, OpenGround.ROAD_AHEAD)
 	var t0 := Time.get_ticks_usec()
 	var grown := 0
 	while lens[lens.size() - 1] < _progress_len() + ahead:
@@ -939,8 +968,9 @@ func _grow_road(ahead := 2200.0) -> void:
 				style = s if s < style else s + 1  # each lap of the rhythm gets a new drawing style
 		var start := road.size() - 1
 		var c0 := corners.size()
-		var placed := false
-		for attempt in 8:
+		var sight := _sight_now()
+		var placed := sight != "" and _try_sight(sight)
+		for attempt in 0 if placed else 8:
 			var kind := _pick_block()
 			if history.size() > 0 and kind == history[history.size() - 1]:
 				continue
@@ -956,7 +986,7 @@ func _grow_road(ahead := 2200.0) -> void:
 			pending_corners.clear()
 			_fallback()
 		phrase_left -= 1
-		if placed and history[history.size() - 1] in ["bigbridge", "dam"]:
+		if placed and history[history.size() - 1] in ["bigbridge", "dam"] and street.pending_wonder.is_empty():  # (dev: the forced ones)
 			_wonder(history[history.size() - 1], start)
 		var cr := _crossing(start) if placed and history[history.size() - 1] == "loop" else {}
 		if cr.is_empty():
@@ -970,12 +1000,76 @@ func _grow_road(ahead := 2200.0) -> void:
 		_page_things(start)
 		street.on_block(start)
 		mountains.on_block(start)
+		open_ground.on_block(start)
+		moving.on_block(start)
 		depth.on_block(start)
 		crowd.on_block(start)
 		scrib.on_block(start)
 		inks.on_block(start, corners.slice(c0))
 		dbg["grow"] += 1
 	dbg["grow_us"] += Time.get_ticks_usec() - t0
+
+
+## The big sights of the open road: the red bridge on the highway, the dam in the mountains. The first time a run comes to such a place it
+## has its sight; after that now and then, never two close together.
+const SIGHT_OF := {"highway": "bigbridge", "pass": "dam"}
+const SIGHT_FROM := 5000.0  # px: none before that,
+const SIGHT_GAP := 14000.0  # px between two of them,
+const SIGHT_AGAIN := 0.6  # and how often a place has its own again
+const SIGHT_TRIES := 7  # pieces of road before it is given up for this time (its ground has to be free)
+var sights_at: Array = []  # [length a, length b, kind] of each
+var sights_had := {}
+var sight_ch := 0.0  # where the place it was last asked for begins,
+var sight_tries := 0  # and how many tries are left there
+
+
+## The sight that should come now ("": none).
+func _sight_now() -> String:
+	if not Street.More.SIGHTS or street.force_feature != "" or start_page != null and state != "play":
+		return ""
+	var ch: Array = street.chapters[-1]
+	var at := lens[lens.size() - 1]
+	var kind: String = SIGHT_OF.get(ch[1], "")
+	if kind == "" or at < maxf(SIGHT_FROM, float(ch[0]) + 350.0):  # (a bit of the place itself first)
+		return ""
+	if sight_ch != float(ch[0]):
+		sight_ch = float(ch[0])
+		var free: bool = sights_at.is_empty() or at - float(sights_at[-1][1]) > SIGHT_GAP
+		sight_tries = SIGHT_TRIES if not sights_had.has(kind) or free and rng.randf() < SIGHT_AGAIN else 0
+	return kind if sight_tries > 0 else ""
+
+
+## The road for it, if its ground is free; else none of it stays.
+func _try_sight(kind: String) -> bool:
+	sight_tries -= 1
+	var keep := road.size()
+	var dir0 := road_dir
+	var c0 := corners.size()
+	var turns := [last_side, same_run]
+	if not _try_block(kind, 0):
+		return false
+	if not _wonder(kind, keep - 1):
+		road.resize(keep)
+		widths.resize(keep)
+		lens.resize(keep)
+		road_dir = dir0
+		corners.resize(c0)
+		last_side = turns[0]
+		same_run = turns[1]
+		return false
+	sight_tries = 0
+	sights_had[kind] = true
+	sights_at.append([lens[keep - 1], lens[lens.size() - 1], kind])
+	next_page += lens[lens.size() - 1] - lens[keep - 1]  # (the place itself is as long as ever)
+	history.append(kind)
+	if history.size() > 4:
+		history.pop_front()
+	return true
+
+
+## Whether that place on the road is on a big sight's own straight or curve.
+func on_sight(l: float) -> bool:
+	return not sights_at.is_empty() and sights_at.any(func(s: Array) -> bool: return l >= float(s[0]) and l <= float(s[1]))
 
 
 ## When no block fits: a short, gentle piece. It never runs over the road already laid and never turns the
@@ -1267,8 +1361,8 @@ func _chunk(from: int, to := -1, parent: Node = null) -> Node2D:
 
 
 ## A big bridge or a dam on the piece just laid (from `start`): placed if its ground is free (no other
-## road, plot or keep-clear area in the river, the lake or the canyon); else the piece stays a plain road.
-func _wonder(kind: String, start: int) -> void:
+## road, plot or keep-clear area in the river, the lake or the canyon); else false.
+func _wonder(kind: String, start: int) -> bool:
 	var n := road.size()
 	var bands: Array = []  # booked (the set piece's ground, with the land round it)
 	var checks: Array = []  # must be clear of other road and of plots (the water and the canyon themselves)
@@ -1308,7 +1402,7 @@ func _wonder(kind: String, start: int) -> void:
 	for band in checks:  # nothing else may be in its ground
 		for k in range(0, n, 3):
 			if (k < own_a or k > own_b) and Geometry2D.is_point_in_polygon(road[k], band):
-				return
+				return false
 		var bb := Rect2(band[0], Vector2.ZERO)
 		for q in band:
 			bb = bb.expand(q)
@@ -1316,11 +1410,12 @@ func _wonder(kind: String, start: int) -> void:
 			if pl["district"] in ["pass", "highway"]:
 				continue  # (woods, rocks and fields: the set piece is drawn over them)
 			if (pl["box"] as Rect2).intersects(bb) and not Geometry2D.intersect_polygons(band, pl["poly"]).is_empty():
-				return
+				return false
 		for z in street.keep_clear:
 			if (z as Rect2).intersects(bb):
-				return
+				return false
 	street.pending_wonder = {"la": la, "lb": lb, "bands": bands, "end_len": end_len, "build": build}
+	return true
 
 
 ## The loop just laid: where its way out crosses its way in. The way out is lifted onto a bridge round that
@@ -1705,8 +1800,20 @@ func _line(holder: Node2D, p: PackedVector2Array, tex_name: String, col: Color, 
 
 static func _tex(tex_name: String) -> Texture2D:
 	if not page_tex.has(tex_name):
-		page_tex[tex_name] = load("res://art/page/%s.png" % tex_name)
+		var path := "res://art/page/%s.png" % tex_name
+		page_tex[tex_name] = ResourceLoader.load_threaded_get(path) if tex_asked.has(tex_name) else load(path)
+		tex_asked.erase(tex_name)
 	return page_tex[tex_name]
+
+
+static var tex_asked := {}
+
+
+## What the page will need on the way, read behind the start (read when it was first there, each was a stop of 12 to 15 ms).
+static func _tex_soon() -> void:
+	for n: String in ["staple", "showthrough_0", "showthrough_1", "showthrough_2"]:
+		if not page_tex.has(n) and not tex_asked.has(n) and ResourceLoader.load_threaded_request("res://art/page/%s.png" % n) == OK:
+			tex_asked[n] = true
 
 
 ## The notebook itself, along the run: where one page ends and the next starts (torn binding edge,
@@ -2867,7 +2974,7 @@ func _ambience_here() -> String:
 	if street == null or state == "home" or road.is_empty():
 		return ""
 	var d := street.district_at(lens[progress_i])
-	if weather != null and night.dark > 0.55 and d in ["highway", "pass", "industrial"]:
+	if weather != null and night.dark > 0.55 and d in ["highway", "pass", "industrial", "suburb"]:
 		return "night"  # (crickets, as in the checkpoint rush)
 	return "docks" if d == "docks" else "city" if d == "downtown" else "country"
 

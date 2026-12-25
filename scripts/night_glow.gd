@@ -102,6 +102,7 @@ var seen_at := Vector2.INF  # where the car was when it was last looked what is 
 var far := 0.0  # px from the car to the furthest corner of what is seen
 var cars: Array = []  # a MeshInstance2D each: yours first
 static var _lamps_of := {}  # which car -> its lamps' mesh
+var firsts: Array[MeshInstance2D] = []  # of no size, drawn while night.gd's `unseen` runs: the shaders of the lamps, the edges and the cars' beams are ready before dark
 
 
 func setup(night: Node) -> void:
@@ -131,6 +132,11 @@ void vertex() {""" + CAR)
 		m.set_shader_parameter("noise", g.depth.noise_tex)
 		car_mats.append(m)
 	car_mats[1].shader = car_mats[0].shader
+	var zero := PackedFloat32Array()
+	zero.resize(12)
+	var dot := _mesh(PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]), PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]), zero, zero, PackedInt32Array([0, 1, 2]))
+	for m: ShaderMaterial in [lamp_mat, edge_mat, car_mats[0]]:
+		firsts.append(_item(dot, m))
 
 
 func _mat(code: String) -> ShaderMaterial:

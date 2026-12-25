@@ -1,12 +1,13 @@
 extends RefCounted
 ## The petrol stations of the checkpoint rush, each built the way its place is: a little white one with a round roof in a
 ## street, one made of containers on a quay, a timber one in the mountains, a long one by the highway with lorries behind
-## it, a steel one between tanks. Everything is drawn by the same pen as the buildings (ink.gd).
+## it, a steel one between tanks, a family garage among the gardens. Everything is drawn by the same pen as the buildings (ink.gd).
 ##
 ## A spot is (x, y): x along the road as the screen runs (left to right), y away from the road's edge. `m` turns the
 ## layout round (not the writing), so that two of the same place are not the same.
 
 const Kit = preload("res://scripts/street_kit.gd")
+const Kit4 = preload("res://scripts/street_kit4.gd")
 const Ink = preload("res://scripts/ink.gd")
 const WHITE := Color(0.97, 0.96, 0.93)
 const STEEL := Color(0.7, 0.72, 0.76)
@@ -31,6 +32,7 @@ const NAMES := {
 	"highway": ["Exit 14", "Mile 60", "Long Field", "Exit 27", "Windmill Rest", "Mile 85"],
 	"pass": ["Fir Saddle", "Goat Rock", "Eagle Bend", "Cloud Gate", "Old Cabin", "High Spring"],
 	"industrial": ["Kiln Yard", "Gate 4", "Mill Road", "Foundry Row", "Pipe Works", "Brick End"],
+	"suburb": ["Chapel Lane", "School Corner", "Garden Row", "Elm Close", "Orchard Way", "Hill Terrace"],
 }
 
 ## The pen's letters, one stroke a list: x 0 to 0.6, y 0 (foot) to 1.
@@ -187,7 +189,7 @@ func _way_through() -> void:
 		jobs.append(["line", p, 3.4, 0.1])
 	# the island: grass, or paving in town
 	var isle := PackedVector2Array([P(-b + 10.0, -BACK + 8.0), P(b - 10.0, -BACK + 8.0), P(a + 8.0, -LANE - 8.0), P(a - 12.0, -LANE - 2.0), P(-a + 12.0, -LANE - 2.0), P(-a - 8.0, -LANE - 8.0)])
-	Kit.fill(jobs, isle, {"highway": Color(0.6, 0.78, 0.5, 0.6), "pass": Color(0.62, 0.74, 0.5, 0.6), "downtown": Color(0.9, 0.88, 0.84, 0.8), "docks": Color(0.86, 0.86, 0.84, 0.8)}.get(place, Color(0.8, 0.78, 0.72, 0.7)))
+	Kit.fill(jobs, isle, {"highway": Color(0.6, 0.78, 0.5, 0.6), "pass": Color(0.62, 0.74, 0.5, 0.6), "suburb": Color(0.62, 0.8, 0.5, 0.6), "downtown": Color(0.9, 0.88, 0.84, 0.8), "docks": Color(0.86, 0.86, 0.84, 0.8)}.get(place, Color(0.8, 0.78, 0.72, 0.7)))
 	isle.append(isle[0])
 	Kit.hand(jobs, isle, r, 2.4, 0.9)
 	var mid := -(BACK + LANE) * 0.5
@@ -196,7 +198,7 @@ func _way_through() -> void:
 		match place:
 			"pass":
 				prop(x, mid + r.randf_range(-8.0, 8.0), r.randf_range(16.0, 26.0), [Ink.ROCK, Ink.ROCK2, Ink.ROCK3][r.randi() % 3], STONE)
-			"downtown", "highway":
+			"downtown", "highway", "suburb":
 				box(at_box(x, mid, 24.0, 7.0), 10.0, func(pen) -> void: pen.hedge(P(x - 24.0, mid), P(x + 24.0, mid), 13.0, 9.0, GREEN.lightened(0.1)))
 			_:
 				box(at_box(x, mid, 4.0, 4.0), 12.0, func(pen) -> void:
@@ -674,6 +676,96 @@ func _highway() -> void:
 			pen.quad([p, p + u * 13.0, p + u * 13.0, p], [52.0, 50.0, 62.0, 65.0], [Vector2.ZERO, Vector2(0.06, 0), Vector2(0.06, 0.05), Vector2(0, 0.05)], Ink.ROOF, t, [0.1, 0.1, 0.1, 0.1]))
 	lamp(-274.0, 110.0, u * m, 100.0)
 	lamp(272.0, 70.0, u * -m, 100.0)
+
+
+# ---------------------------------------------------------------- among the gardens
+
+## The garage at the corner: a house with its workshop built on, two pumps under a little tiled roof, flowers, and homes
+## with their gardens round it.
+func _suburb() -> void:
+	var name: String = st["name"]
+	var main: Color = [Color(0.8, 0.36, 0.34), Color(0.3, 0.52, 0.62), Color(0.42, 0.58, 0.4), Color(0.66, 0.42, 0.56)][r.randi() % 4]
+	var tile: Color = [Color(0.86, 0.46, 0.34), Color(0.56, 0.62, 0.72), Color(0.74, 0.52, 0.4)][r.randi() % 3]
+	var cream := Color(0.96, 0.9, 0.76)
+	Kit.fill(jobs, R(-300, 4, -166, 306), Color(0.62, 0.8, 0.5, 0.5))
+	Kit.fill(jobs, R(166, 4, 300, 306), Color(0.62, 0.8, 0.5, 0.5))
+	Kit.fill(jobs, R(-166, 176, 166, 306), Color(0.62, 0.8, 0.5, 0.5))
+	apron(152.0, 176.0, Color(0.86, 0.84, 0.8, 0.62))
+	arrow(-118.0, 42.0, 1.0)
+	arrow(118.0, 42.0, 1.0)
+	island(-54.0, 54.0, 17.0, main)
+	pump_at(-24.0, 17.0, main)
+	pump_at(24.0, 17.0, main)
+	# the little roof: four white posts, tiles, and the name on a board lying on its front slope
+	Kit.shadow(jobs, R(-84, 34, 84, 84), 42.0)
+	box(R(-92, 28, 92, 86), 56.0, func(pen) -> void:
+		for x: float in [-76.0, 76.0]:
+			for y: float in [76.0, 38.0]:
+				pen.small_box(at_box(x, y, 3.0, 3.0), 0.0, 34.0, Ink.PLAIN, WHITE, WHITE, 1.5)
+		pen.pitched(R(-90, 28, 90, 86), 34.0, 20.0, tile, 0.0, WHITE, 2.4)
+		pen.line(P(-90, 27.6), P(90, 27.6), 33.0, 33.0, 3.4, main, 0.6)
+		# (the slope that is seen: from y 28 to 57 it rises from 34 to 54)
+		var rise := 20.0 / 29.0
+		var mid := P(0, 42)
+		var size := size_for(name, 16.0, 142.0)
+		var hw := wide(name) * size * 0.5 + 8.0
+		var hh := size * 0.5 + 3.5
+		var h0 := 34.0 + 14.0 * rise + 2.0
+		pen.quad([mid - u * hw - v * hh, mid + u * hw - v * hh, mid + u * hw + v * hh, mid - u * hw + v * hh], [h0 - rise * hh, h0 - rise * hh, h0 + rise * hh, h0 + rise * hh],
+			[Vector2.ZERO, Vector2(0.4, 0), Vector2(0.4, 0.1), Vector2(0, 0.1)], Ink.ROOF, WHITE, [0.0, 0.0, 0.0, 0.0])
+		for s: float in [-1.0, 1.0]:
+			pen.line(mid - u * hw + v * hh * s, mid + u * hw + v * hh * s, h0 + rise * hh * s, h0 + rise * hh * s, 2.0, main)
+			pen.line(mid + u * hw * s - v * hh, mid + u * hw * s + v * hh, h0 - rise * hh, h0 + rise * hh, 2.0, main)
+		write(pen, name, mid, h0 + 0.6, u, v, rise, size, 2.4, main.darkened(0.35)))
+	lights.append([P(0, 26), 32.0, Color(1.0, 0.88, 0.62), 190.0, "roof"])
+	lights.append([P(0, 34), 46.0, main.lightened(0.4), 80.0, "sign"])
+	# the workshop: its door up, a car on the ramp inside, tyres beside it
+	Kit.shadow(jobs, R(-126, 116, -34, 170), 30.0)
+	box(R(-126, 116, -34, 170), 32.0, func(pen) -> void:
+		pen.small_box(R(-126, 118, -34, 170), 0.0, 28.0, Ink.BRICK, Color(0.88, 0.6, 0.48), Color(0.86, 0.85, 0.8), 2.4)
+		pen.panel(P(-116, 118), P(-62, 118), 0.0, 23.0, -v, Color(0.22, 0.24, 0.3), 0.2, 1.8)
+		pen.panel(P(-110, 117.4), P(-68, 117.4), 5.0, 13.0, -v, [RED, BLUE, YELLOW][pen.r.randi() % 3], 0.1, 1.2)
+		pen.panel(P(-103, 117.0), P(-75, 117.0), 13.0, 18.0, -v, GLASS, 0.0, 1.0)
+		for k in 3:  # the door, rolled up
+			pen.line(P(-116, 117.4), P(-62, 117.4), 20.0 + k * 1.6, 20.0 + k * 1.6, 1.0, STEEL, 0.4)
+		pen.panel(P(-56, 118), P(-41, 118), 9.0, 20.0, -v, Color(0.98, 0.9, 0.66), 0.0, 1.3))
+	for e: Array in [[-136.0, 122.0, 3], [-137.0, 136.0, 2]]:
+		box(at_box(e[0], e[1], 6.0, 6.0), 5.0 * int(e[2]), func(pen) -> void:
+			for k in int(e[2]):
+				pen.drum(P(e[0], e[1]), 6.0, k * 5.0, k * 5.0 + 4.6, RUBBER, RUBBER.lightened(0.12), -pen.away, 1.2))
+	# the house it is built on, with the shop downstairs
+	Kit.shadow(jobs, R(-34, 112, 72, 172), 58.0)
+	box(R(-38, 108, 76, 176), 76.0, func(pen) -> void:
+		pen.box(R(-34, 112, 72, 172), 0.0, 38.0, Ink.PLAIN, cream, tile, 2.4)
+		shopfront(pen, -26.0, 64.0, 112.0, 5.0, 17.0, 0.5)
+		pen.quad([P(-30, 111.6), P(68, 111.6), P(68, 102), P(-30, 102)], [23.0, 23.0, 18.5, 18.5], [Vector2.ZERO, Vector2(0.4, 0), Vector2(0.4, 0.1), Vector2(0, 0.1)], Ink.ROOF, main, [0.0, 0.0, 0.0, 0.0])
+		pen.line(P(-30, 102), P(68, 102), 18.5, 18.5, 1.6)
+		for x: float in [-16.0, 19.0, 54.0]:  # upstairs, with a box of flowers under each window
+			pen.panel(P(x - 7.0, 112), P(x + 7.0, 112), 26.0, 35.0, -v, Color(1.0, 0.9, 0.62), 0.0, 1.3)
+			pen.line(P(x - 8.0, 111), P(x + 8.0, 111), 25.0, 25.0, 2.6, [RED, YELLOW, main][pen.r.randi() % 3], 0.6)
+		pen.pitched(R(-39, 107, 77, 177), 37.0, 24.0, tile, 0.0, cream, 2.5)
+		pen.small_box(at_box(52, 146, 5, 5), 46.0, 74.0, Ink.BRICK, Color(0.82, 0.48, 0.38), Color(0.35, 0.32, 0.34), 1.7))
+	steam.append([P(52, 146), 76.0])
+	door = P(20, 104)
+	glow(-12.0, 112.0, 100.0)
+	glow(44.0, 112.0, 100.0)
+	car(114.0, 132.0, 1.5, [YELLOW, BLUE, Color(0.9, 0.9, 0.88)][r.randi() % 3])
+	# homes with their gardens on both sides and behind it
+	for e: Array in [[-300.0, -172.0, 34.0, 178.0], [172.0, 300.0, 34.0, 178.0], [-292.0, -150.0, 190.0, 306.0], [-142.0, -4.0, 190.0, 306.0], [4.0, 142.0, 190.0, 306.0], [150.0, 292.0, 190.0, 306.0]]:
+		Kit4.homes(jobs, Kit.frame(R(e[0], e[2], e[1], e[3])), r)
+	for e: float in [-236.0, 236.0]:
+		glow(e, 58.0, 90.0)
+	# along the pavement: a hedge, flower beds, a tree at each side, a post box
+	for e: Array in [[-292.0, -246.0], [-226.0, -180.0], [180.0, 226.0], [246.0, 292.0]]:
+		box(R(e[0], 11.0, e[1], 21.0), 10.0, func(pen) -> void: pen.hedge(P(e[0], 16), P(e[1], 16), 9.0, 9.0, GREEN.lightened(0.1)))
+	for e: float in [-1.0, 1.0]:
+		Kit.fill(jobs, R(e * 146.0 - 9.0, 58.0, e * 146.0 + 9.0, 104.0), Color(0.6, 0.48, 0.36, 0.7))
+		for k in 16:
+			jobs.append(["disc", P(e * 146.0 + r.randf_range(-7.0, 7.0), r.randf_range(60.0, 102.0)), r.randf_range(1.6, 2.8), [RED, YELLOW, Color(0.86, 0.56, 0.76), WHITE][r.randi() % 4]])
+		tree(e * 162.0, 40.0, r.randf_range(15.0, 19.0), 4 if r.randf() < 0.4 else 0)
+	box(at_box(90, 108, 4, 4), 18.0, func(pen) -> void: pen.drum(P(90, 108), 4.0, 0.0, 17.0, RED, RED, -pen.away, 1.5))
+	lamp(-158.0, 10.0, -v)
+	lamp(158.0, 10.0, -v)
 
 
 # ---------------------------------------------------------------- between factories

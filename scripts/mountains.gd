@@ -19,6 +19,20 @@ const COL_STEP := 5  # road points between columns (40 px: fine enough that fade
 const CHUNK := 3  # columns a step (a few ms on PC: more was a hitch on a phone)
 const AHEAD := 700.0  # the road laid this far past a stretch before its mountains are drawn
 const REACH := 700.0  # where they have faded out, from the road's centre
+## How a pass can look, one for a whole stretch of it, never the same twice running (open_more.gd LOOKS; off: always "green").
+## "tint": low down, higher, at the top; "from": over which part of the height (0..1) each turns into the next; "lines": the
+## heights drawn round and their pen; "trees": how many (of 1) of the squares have one, which, their colours; "rocks": how many a boulder.
+const LOOKS := {
+	"green": {"tint": [Color(0.82, 0.9, 0.7), Color(0.92, 0.8, 0.58), Color(0.72, 0.7, 0.76)], "from": [0.1, 0.55, 0.6, 1.0], "trees": 0.0, "rocks": 0.05},
+	"tea": {"tint": [Color(0.8, 0.91, 0.62), Color(0.68, 0.85, 0.5), Color(0.62, 0.78, 0.5)], "from": [0.1, 0.5, 0.6, 1.0], "lines": [22.0, 31.0, 40.0, 49.0, 58.0, 67.0, 76.0, 85.0, 94.0, 103.0, 112.0, 121.0, 130.0, 139.0],
+		"pen": Color(0.34, 0.55, 0.28, 0.62), "wide": 4.2, "trees": 0.05, "kinds": [[12, 0], [13, 3]], "leaf": [Color(0.5, 0.68, 0.38), Color(0.42, 0.6, 0.36)], "rocks": 0.0},
+	"rock": {"tint": [Color(0.94, 0.88, 0.68), Color(0.96, 0.77, 0.52), Color(0.86, 0.64, 0.46)], "from": [0.05, 0.4, 0.55, 0.9], "lines": [18.0, 30.0, 38.0, 58.0, 66.0, 78.0, 98.0, 106.0, 118.0, 138.0],
+		"pen": Color(0.5, 0.32, 0.2, 0.5), "wide": 1.5, "trees": 0.05, "kinds": [[13, 3]], "leaf": [Color(0.62, 0.66, 0.4)], "rocks": 0.2},
+	"snow": {"tint": [Color(0.79, 0.87, 0.74), Color(0.64, 0.71, 0.81), Color(1.0, 1.0, 1.0)], "from": [0.06, 0.34, 0.5, 0.7], "lines": [18.0, 38.0, 58.0, 78.0, 98.0, 118.0, 138.0], "pen": Color(0.24, 0.3, 0.42, 0.5), "wide": 1.0, "trees": 0.6, "top": 0.42, "kinds": [[12, 2], [13, 2]], "leaf": [Color(0.3, 0.5, 0.42), Color(0.26, 0.44, 0.42)], "rocks": 0.05},
+	"woods": {"tint": [Color(0.74, 0.86, 0.62), Color(0.62, 0.76, 0.54), Color(0.6, 0.68, 0.58)], "from": [0.1, 0.55, 0.6, 1.0], "trees": 0.95, "twice": true, "kinds": [[12, 2], [13, 2], [12, 2], [12, 0]], "leaf": [Color(0.3, 0.5, 0.36), Color(0.36, 0.57, 0.36), Color(0.27, 0.45, 0.38)], "rocks": 0.0},
+}
+var looks := {}  # where a stretch of the pass begins -> its look
+var look_last := ""
 
 var g: Node
 var depth: Node
@@ -48,6 +62,8 @@ func on_block(from: int) -> void:
 	var n := lens.size()
 	if n - from < 3:
 		return
+	while half_done.is_valid():
+		_finish_step()
 	var la: float = lens[from]
 	var lb: float = lens[n - 1]
 	if g.street.district_at((la + lb) * 0.5) == "pass" and not g.street._skipped((la + lb) * 0.5, (la + lb) * 0.5):
@@ -89,7 +105,26 @@ func on_block(from: int) -> void:
 	built = keep
 
 
+var half_done := Callable()  # what is still to do of the step begun last
+
+
+func _finish_step() -> void:
+	if half_done.is_valid():
+		var step := half_done
+		half_done = Callable()
+		step.call()
+
+
+var grown := 0
+
+
 func _process(_d: float) -> void:
+	if int(g.dbg["grow"]) != grown and g.clock > 0.1:  # (the road was laid on in this frame: the two together were 14 ms)
+		grown = int(g.dbg["grow"])
+		return
+	if half_done.is_valid():
+		_finish_step()
+		return
 	if queue.is_empty() or g.road.size() < 3:
 		return
 	var job: Array = queue[0]
@@ -139,6 +174,23 @@ class EdgeNear:
 		return best
 
 
+## How the pass looks at road length l.
+func look_at(l: float) -> String:
+	if not g.street.More.LOOKS:
+		return "green"
+	var key: float = g.street._chapter_start(l)
+	if not looks.has(key):
+		var all: Array = LOOKS.keys().filter(func(k: String) -> bool: return k != look_last)
+		looks[key] = all[r.randi() % all.size()]
+		look_last = looks[key]
+		for old: float in looks.keys():
+			if old < key - 60000.0:
+				looks.erase(old)
+	return looks[key]
+
+
+
+
 ## The mountains' height at world point p, before they are brought down near a road.
 static func _mh(p: Vector2) -> float:
 	var n := 0.5 + 0.24 * sin(p.x * 0.0021 + p.y * 0.0013) + 0.15 * sin(-p.x * 0.0047 + p.y * 0.0039 + 1.7) + 0.1 * sin(p.x * 0.011 - p.y * 0.009)
@@ -146,16 +198,18 @@ static func _mh(p: Vector2) -> float:
 
 
 ## Height and alpha at p, given its distance d to the nearest road and its clearance from other things.
-func _at(p: Vector2, d: float, half: float, clear_k: float) -> Vector2:
+func _at(p: Vector2, d: float, half: float, clear_k: float, wash: float) -> Vector2:
 	var rise := smoothstep(half + 40.0, half + 280.0, d)
 	var fall := 1.0 - smoothstep(REACH - 160.0, REACH, d)
 	var h := _mh(p) * rise * fall * clear_k
 	var a := smoothstep(half + 20.0, half + 230.0, d) * fall * clear_k
+	if wash > 0.0:  # (their colour runs on over the open ground at their feet, to the road and under the woods there)
+		a = maxf(a, smoothstep(half + 16.0, half + 170.0, d) * fall * wash * 0.8)
 	return Vector2(h, a)
 
 
 ## How clear p is of everything else (0 on something, 1 well away from it).
-func _clear_of(p: Vector2, obs: Array) -> float:
+func _clear_of(p: Vector2, obs: Array, soft := 200.0) -> float:
 	var k := 1.0
 	for ob in obs:
 		if not (ob[0] as Rect2).has_point(p):
@@ -169,14 +223,14 @@ func _clear_of(p: Vector2, obs: Array) -> float:
 				for z in poly.size():
 					var cp := Geometry2D.get_closest_point_to_segment(p, poly[z], poly[(z + 1) % poly.size()])
 					dd = minf(dd, p.distance_to(cp))
-				k = minf(k, smoothstep(6.0, 200.0, dd))
+				k = minf(k, smoothstep(6.0, soft, dd))
 			"line":
 				var lim: float = ob[3]
 				for q in (ob[2] as PackedVector2Array):
 					var dd := p.distance_to(q)
 					if dd < lim:
 						return 0.0
-					k = minf(k, smoothstep(lim, lim + 180.0, dd))
+					k = minf(k, smoothstep(lim, lim + soft - 20.0, dd))
 			_:
 				return 0.0  # a rect: notes, the start page's writing
 	return k
@@ -184,10 +238,10 @@ func _clear_of(p: Vector2, obs: Array) -> float:
 
 ## What the mountains must keep off near the box: plots (grown a little, and more for the fade), side
 ## roads, notes, keep-clear rects.
-func _obstacles(box: Rect2) -> Array:
+func _obstacles(box: Rect2, wash := false) -> Array:
 	var out: Array = []
 	for pl in g.street.plots:
-		if String(pl["district"]) == "mountain":
+		if String(pl["district"]) == "mountain" or wash and String(pl["district"]) in ["pass", "river"]:
 			continue
 		var pb: Rect2 = pl["box"]
 		if not pb.grow(200.0).intersects(box):
@@ -198,6 +252,19 @@ func _obstacles(box: Rect2) -> Array:
 		var sg := float(sd["w"]) * 0.5 + 220.0
 		if sb.grow(sg).intersects(box):
 			out.append([sb.grow(sg), "line", sd["pts"], float(sd["w"]) * 0.5 + 20.0])
+	if wash:  # (up to a river's rim)
+		for rv: Dictionary in g.depth.rivers:
+			var fine := PackedVector2Array()
+			var rb := Rect2(rv["path"][0], Vector2.ZERO)
+			for k in rv["path"].size() - 1:
+				for j in 4:
+					var q: Vector2 = (rv["path"][k] as Vector2).lerp(rv["path"][k + 1], j / 4.0)
+					rb = rb.expand(q)
+					if box.grow(400.0).has_point(q):
+						fine.append(q)
+			var rim: float = float(rv["hb"]) + 112.0
+			if not fine.is_empty() and rb.grow(rim + 80.0).intersects(box):
+				out.append([rb.grow(rim + 80.0), "line", fine, rim])
 	for rr in g.scrib.rects:
 		if (rr[0] as Rect2).grow(20.0).intersects(box):
 			out.append([(rr[0] as Rect2).grow(20.0), "rect"])
@@ -250,25 +317,78 @@ func _build(la: float, lb: float, side: float, c0: int) -> int:
 			box = box.expand(p)
 		P.append(col)
 	var obs := _obstacles(box.grow(20.0))
+	var obs_wash: Array = _obstacles(box.grow(20.0), true) if g.street.More.LOOKS else []
 	var light := Vector3(-0.5, -0.75, 1.1).normalized()
-	var segs: Array = []  # contour pieces: [a, b (x, y, height), level, alpha]
 	var V: Array = []  # [pos, h, alpha, o, ground, light]
 	for ci in P.size():
 		var col: Array = []
 		for ri in ROWS.size():
 			var p: Vector2 = P[ci][ri]
 			var d: float = near.dist(p) + half  # (as if from the centre of a road this wide, measured from the real edge)
-			var ck := _clear_of(p, obs) * float(ends[ci])
 			# folded ground (the inside of a bend, where the columns cross): much nearer a road than its row
 			# should be, it fades away rather than doubling up with its neighbour in straight-edged shapes
 			var expect := half + 20.0 + float(ROWS[ri])
-			ck *= smoothstep(expect - 170.0, expect - 40.0, d) if ri > 0 else 1.0
-			var ha := _at(p, d, half, ck)
+			var fold: float = (smoothstep(expect - 170.0, expect - 40.0, d) if ri > 0 else 1.0) * float(ends[ci])
+			var ck := 0.0
+			var wash := 0.0
+			if fold > 0.0 and d < REACH:  # (nothing of it is seen otherwise)
+				ck = _clear_of(p, obs)
+				if g.street.More.LOOKS:
+					wash = (_clear_of(p, obs_wash, 80.0) if ck < 1.0 else 1.0) * fold
+				ck *= fold
+			var ha := _at(p, d, half, ck, wash)
 			var lt := _vertex_light(p, light) if ha.y > 0.02 else 0.5
 			col.append([p, ha.x, ha.y, float(ROWS[ri]), _ground(p) if ha.y > 0.02 else 0.0, lt])  # (ground and light once a corner)
 		V.append(col)
+	var look: Dictionary = LOOKS[look_at((la + lb) * 0.5)]
+	var any := V.any(func(col: Array) -> bool: return col.any(func(q: Array) -> bool: return float(q[2]) >= 0.02))
+	if any:
+		var area := PackedVector2Array()  # all of it (for a road coming in later)
+		var back := PackedVector2Array()
+		for ci in P.size():
+			area.append(P[ci][ROWS.size() - 1])
+			back.append(P[ci][0])
+		back.reverse()
+		area.append_array(back)
+		var grown := Geometry2D.offset_polygon(area, 150.0)  # (a road beside it reaches over its edge too)
+		if not grown.is_empty():
+			area = grown[0]
+		var abox := Rect2(area[0], Vector2.ZERO)
+		for q in area:
+			abox = abox.expand(q)
+		var seen := PackedVector3Array()  # (tools: its corners and how much shows there)
+		for col in V:
+			for q in col:
+				seen.append(Vector3(q[0].x, q[0].y, q[2]))
+		var entry := [area, abox, null, la, lb, side, c0, c1, seen]
+		built.append(entry)
+		half_done = func() -> void: _shape(V, look, entry)  # (the rest in the next two frames: all in one was a hitch)
+		# from 120 out it is booked as a plot: plots, rivers and set pieces still to come keep off it (not
+		# the road: booked for the road too, the pass's hairpins had nowhere to go and curled in fallbacks)
+		var outer := PackedVector2Array()
+		var inner := PackedVector2Array()
+		for ci in P.size():
+			outer.append(P[ci][ROWS.size() - 1])
+			inner.append(P[ci][3])
+		inner.reverse()
+		outer.append_array(inner)
+		if outer.size() >= 4 and not Geometry2D.triangulate_polygon(outer).is_empty():
+			var ob := Rect2(outer[0], Vector2.ZERO)
+			for q in outer:
+				ob = ob.expand(q)
+			g.street.plots.append({"poly": outer, "box": ob, "side": 0.0, "a": lb - 5000.0, "b": lb + 400.0, "district": "mountain"})
+			g.street.taken.append([ob, lb + 400.0])
+	return c1 if c1 < cols.size() - 1 else -1
+
+
+## The second third of a step: its faces, what grows on them, and where its lines go.
+func _shape(V: Array, look: Dictionary, entry: Array) -> void:
+	var light := Vector3(-0.5, -0.75, 1.1).normalized()
+	var segs: Array = []  # contour pieces: [a, b (x, y, height), level, alpha]
+	var tint: Array = look["tint"]
+	var from: Array = look["from"]
+	var levels: Array = look.get("lines", LEVELS)
 	var s = Depth.Solid.new(depth, true)  # (absolute: each corner's ground is already known)
-	var any := false
 	var ridge := PackedVector2Array()
 	var ridge_h: Array = []
 	for ci in V.size():
@@ -287,7 +407,6 @@ func _build(la: float, lb: float, side: float, c0: int) -> int:
 				amax = maxf(amax, float(V[id[0]][id[1]][2]))
 			if amax < 0.02:
 				continue
-			any = true
 			for tri in [[ids[0], ids[1], ids[2]], [ids[0], ids[2], ids[3]]]:
 				var pts := PackedVector2Array()
 				var hs: Array = []
@@ -309,12 +428,16 @@ func _build(la: float, lb: float, side: float, c0: int) -> int:
 					var q: Array = V[id[0]][id[1]]
 					var tone := 0.74 + 0.34 * float(q[5])
 					var hk := clampf(float(q[1]) / 140.0, 0.0, 1.0)  # grass low down, dry earth above it, stone at the top
-					var base := Color(0.82, 0.9, 0.7).lerp(Color(0.92, 0.8, 0.58), smoothstep(0.1, 0.55, hk)).lerp(Color(0.72, 0.7, 0.76), smoothstep(0.6, 1.0, hk))
+					var base: Color = (tint[0] as Color).lerp(tint[1], smoothstep(from[0], from[1], hk)).lerp(tint[2], smoothstep(from[2], from[3], hk))
 					cs.append(Color(base.r * tone, base.g * tone, base.b * tone, float(q[2])))
 				s.polyc(pts, hs, cs)
 				if amin < 0.2:
 					continue
-				for lv in LEVELS:  # contour pieces, joined and drawn as curves below
+				var h_low := minf(float(V[tri[0][0]][tri[0][1]][1]), minf(float(V[tri[1][0]][tri[1][1]][1]), float(V[tri[2][0]][tri[2][1]][1])))
+				var h_top := maxf(float(V[tri[0][0]][tri[0][1]][1]), maxf(float(V[tri[1][0]][tri[1][1]][1]), float(V[tri[2][0]][tri[2][1]][1])))
+				for lv: float in levels:  # contour pieces, joined and drawn as curves below
+					if lv <= h_low or lv >= h_top:
+						continue
 					var cut := PackedVector2Array()
 					var ch: Array = []
 					for z in 3:
@@ -346,47 +469,24 @@ func _build(la: float, lb: float, side: float, c0: int) -> int:
 				var mh := (float(q00[4]) + float(q11[4]) + float(q00[1]) + float(q11[1])) * 0.5
 				if r.randf() < 0.2:
 					g.wonders._tuft(s, mid, mh + 0.6)
-				elif r.randf() < 0.05:
+				elif r.randf() < float(look["rocks"]):
 					g.wonders._rock(s, mid, r.randf_range(6, 11), mh)
-	_contours(s, segs)
-	if any:
+			if ma > 0.3 and float(q00[1]) > 9.0 and float(q11[1]) > 9.0 and float(q00[3]) >= 45.0 and float(look["trees"]) > 0.0:
+				for n in 1 + int(float(q00[3]) / 110.0) if look.get("twice", false) else 1:
+					if r.randf() >= float(look["trees"]) or float(q00[1]) > 140.0 * float(look.get("top", 9.0)):
+						continue
+					var u := r.randf()
+					var v := r.randf()
+					var at := (q00[0] as Vector2).lerp(V[ci + 1][ri][0], u).lerp((V[ci][ri + 1][0] as Vector2).lerp(q11[0], u), v)
+					var th := lerpf(lerpf(float(q00[4]) + float(q00[1]), float(V[ci + 1][ri][4]) + float(V[ci + 1][ri][1]), u), lerpf(float(V[ci][ri + 1][4]) + float(V[ci][ri + 1][1]), float(q11[4]) + float(q11[1]), u), v)
+					var kind: Array = look["kinds"][r.randi() % (look["kinds"] as Array).size()]
+					s.stood.append([at, th, r.randf_range(34.0, 54.0), kind[0], kind[1], look["leaf"][r.randi() % (look["leaf"] as Array).size()]])
+	half_done = func() -> void:
+		_contours(s, segs, look)
 		var mi: MeshInstance2D = s.build(layer, depth.abs_mat)
 		mi.modulate.a = 0.0
 		mi.create_tween().tween_property(mi, "modulate:a", 1.0, 0.8)  # (fades in, never pops)
-		var area := PackedVector2Array()  # all of it (for a road coming in later)
-		var back := PackedVector2Array()
-		for ci in P.size():
-			area.append(P[ci][ROWS.size() - 1])
-			back.append(P[ci][0])
-		back.reverse()
-		area.append_array(back)
-		var grown := Geometry2D.offset_polygon(area, 150.0)  # (a road beside it reaches over its edge too)
-		if not grown.is_empty():
-			area = grown[0]
-		var abox := Rect2(area[0], Vector2.ZERO)
-		for q in area:
-			abox = abox.expand(q)
-		var seen := PackedVector3Array()  # (tools: its corners and how much shows there)
-		for col in V:
-			for q in col:
-				seen.append(Vector3(q[0].x, q[0].y, q[2]))
-		built.append([area, abox, mi, la, lb, side, c0, c1, seen])
-		# from 120 out it is booked as a plot: plots, rivers and set pieces still to come keep off it (not
-		# the road: booked for the road too, the pass's hairpins had nowhere to go and curled in fallbacks)
-		var outer := PackedVector2Array()
-		var inner := PackedVector2Array()
-		for ci in P.size():
-			outer.append(P[ci][ROWS.size() - 1])
-			inner.append(P[ci][3])
-		inner.reverse()
-		outer.append_array(inner)
-		if outer.size() >= 4 and not Geometry2D.triangulate_polygon(outer).is_empty():
-			var ob := Rect2(outer[0], Vector2.ZERO)
-			for q in outer:
-				ob = ob.expand(q)
-			g.street.plots.append({"poly": outer, "box": ob, "side": 0.0, "a": lb - 5000.0, "b": lb + 400.0, "district": "mountain"})
-			g.street.taken.append([ob, lb + 400.0])
-	return c1 if c1 < cols.size() - 1 else -1
+		entry[2] = mi
 
 
 const LEVELS := [18.0, 38.0, 58.0, 78.0, 98.0, 118.0, 138.0]
@@ -395,7 +495,9 @@ const LEVELS := [18.0, 38.0, 58.0, 78.0, 98.0, 118.0, 138.0]
 ## Contour lines as a hand draws them on a relief map: each level's pieces joined into one line, rounded
 ## into a smooth curve, then drawn with the pencil's pressure coming and going, a slight wobble, every
 ## fifth one heavier (an index contour), and the line lifting off now and then.
-func _contours(s, segs: Array) -> void:
+func _contours(s, segs: Array, look: Dictionary) -> void:
+	var pen: Color = look.get("pen", Color(PENCIL, 0.3))
+	var wide: float = look.get("wide", 0.0)
 	var by_level := {}
 	for sg in segs:
 		if not by_level.has(sg[2]):
@@ -446,7 +548,7 @@ func _contours(s, segs: Array) -> void:
 				sm.append(line[line.size() - 1])
 				line = sm
 			var index: bool = float(lv) == 78.0  # (one level drawn heavier, like an index contour)
-			var w := 1.15 if index else 0.75
+			var w := wide if wide > 0.0 else 1.15 if index else 0.75
 			var t := r.randf() * 10.0
 			for k in line.size() - 1:
 				t += 0.37
@@ -456,7 +558,7 @@ func _contours(s, segs: Array) -> void:
 				var b: Vector3 = line[k + 1]
 				var wob := Vector2(sin(t * 1.7), cos(t * 1.3)) * 0.6
 				var pr := 0.75 + 0.25 * sin(t)  # its pressure coming and going
-				s.line(Vector2(a.x, a.y) + wob, Vector2(b.x, b.y) + wob, a.z + 0.4, b.z + 0.4, w * pr, Color(PENCIL, (0.42 if index else 0.3) * pr * clampf(alpha, 0.0, 1.0)))
+				s.line(Vector2(a.x, a.y) + wob, Vector2(b.x, b.y) + wob, a.z + 0.4, b.z + 0.4, w * pr, Color(pen, (0.42 if index and wide == 0.0 else pen.a) * pr * clampf(alpha, 0.0, 1.0)))
 
 
 static func _key(v: Vector3) -> Vector2i:

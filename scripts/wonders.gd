@@ -190,7 +190,7 @@ func _shine(root: Node2D, p: Vector2, toward: Vector2, tall: float) -> void:
 
 ## A boat, drawn as the docks draw theirs (Kit3: a container ship with its bays, or a small boat with its
 ## wake), round (0, 0) facing +x, at water level h (moved by its node). Painted once; drawn at that height.
-func _boat(kind: String, h: float, parent: Node) -> Node2D:
+func _boat(kind: String, h: float, parent: Node, placed: Callable) -> void:
 	var jobs: Array = []
 	var lit: Variant = Kit.lit
 	Kit.lit = null  # (it is drawn round (0, 0) and moves: its lamps would stay behind there)
@@ -205,7 +205,16 @@ func _boat(kind: String, h: float, parent: Node) -> Node2D:
 			Kit3.boat(jobs, Vector2.ZERO, Vector2.RIGHT, r, true)
 	Kit.lit = lit
 	var n := Node2D.new()
+	n.visible = false  # (until it is where it belongs)
 	parent.add_child(n)
+	_then(func() -> void:  # (a big ship in one step was 8 to 14 ms)
+		_boat_up(n, jobs, h)
+		placed.call(n)
+		n.visible = true)
+
+
+## What of a boat stands up, and its shadow and wake.
+func _boat_up(n: Node2D, jobs: Array, h: float) -> void:
 	var flat: Array = []
 	var pen: RefCounted = Ink.new(depth, {}, r)
 	pen.level_at(h)
@@ -219,7 +228,6 @@ func _boat(kind: String, h: float, parent: Node) -> Node2D:
 	dn.draw_fn = func(c: Node2D): g.street._paint_pencil(c, flat)
 	n.add_child(dn)
 	pen.build(n, g.towers.mat)
-	return n
 
 
 ## A material that draws a flat drawing as if it lay at height `level` (the projection of depth.gd).
@@ -255,6 +263,15 @@ func _tuft(s, c: Vector2, h: float) -> void:  # a bit of scrub: a few short stro
 
 
 var piece_half := 0.0  # while one of a set piece's steps runs: its own road width (set when it was placed)
+
+
+## What is left of a step that is too much for one frame: done as a step of its own, right after it.
+func _then(step: Callable) -> void:
+	var hh := piece_half
+	g.street._later(func() -> void:
+		piece_half = hh
+		step.call()
+		piece_half = 0.0)
 
 
 func _half() -> float:
@@ -378,9 +395,14 @@ func big_bridge(c: Vector2, ang: float, end_len: float, parent_under: Node, late
 	later.call(func(): piece_half = hh; _br_boats(root); piece_half = 0.0)  # (before the banks: the land along them hides what's low beyond them)
 	later.call(func(): piece_half = hh; _br_banks(root, 0); piece_half = 0.0)
 	later.call(func(): piece_half = hh; _br_banks(root, 1); piece_half = 0.0)
-	later.call(func(): piece_half = hh; _br_deck(root, 0); piece_half = 0.0)
-	later.call(func(): piece_half = hh; _br_deck(root, 1); piece_half = 0.0)
-	later.call(func(): piece_half = hh; _br_towers(over); piece_half = 0.0)
+	for part in 2:
+		var s := Depth.Solid.new(depth, true)
+		for step in 5:
+			later.call(func(): piece_half = hh; _br_deck(root, part, s, step); piece_half = 0.0)
+	var up := Depth.Solid.new(depth, true)
+	for ty: float in BR_TOWERS:
+		later.call(func(): piece_half = hh; _br_tower(up, ty); piece_half = 0.0)
+	later.call(func(): piece_half = hh; _br_cables(up, over); piece_half = 0.0)
 	later.call(func(): piece_half = hh; _br_shore_things(root); piece_half = 0.0)
 	later.call(func(): piece_half = hh; _br_approach(root, 1.0); piece_half = 0.0)
 	later.call(func(): piece_half = hh; _br_approach(root, -1.0); piece_half = 0.0)
@@ -420,44 +442,55 @@ func _br_water(root: Node2D) -> void:
 func _br_banks(root: Node2D, bi: int) -> void:
 	var s = Depth.Solid.new(depth, true)
 	var both := _br_river()
-	if true:
-		var bank := both.slice(0, 53) if bi == 0 else both.slice(53)
-		var e := -1.0 if bi == 0 else 1.0
-		for k in bank.size() - 1:
-			var a := bank[k]
-			var b := bank[k + 1]
-			var a2 := a + Vector2(0, e * 90.0)
-			var b2 := b + Vector2(0, e * 90.0)
-			s.poly(PackedVector2Array([a2, b2, b, a]), [0.0, 0.0, BR_WATER, BR_WATER], ROCK)  # the riprap slope
-			for q in 2:  # boulders on the slope, and short strokes for the smaller stones
-				var t := r.randf()
-				var p := a.lerp(b, t) + Vector2(0, e * r.randf_range(8, 80))
-				var hh := lerpf(BR_WATER, 0.0, clampf((p - a.lerp(b, t)).length() / 90.0, 0.0, 1.0))
-				_cyl(s, p, r.randf_range(4.0, 7.0), hh, hh + 3.0, ROCK_D, ROCK, 5)
-			for q in 4:
-				var t := r.randf()
-				var u := r.randf()
-				s.line(a.lerp(b, t).lerp(a2.lerp(b2, t), u), a.lerp(b, t).lerp(a2.lerp(b2, t), u) + Vector2(5, 1), lerpf(BR_WATER, 0.0, u) + 0.4, lerpf(BR_WATER, 0.0, u) + 0.4, 1.4, Color(PENCIL, 0.45))
-			s.line(a2, b2, 0.0, 0.0, 1.6, Color(PENCIL, 0.8))
+	var bank := both.slice(0, 53) if bi == 0 else both.slice(53)
+	var e := -1.0 if bi == 0 else 1.0
+	for from in [0, 18, 36]:
+		_then(func() -> void: _br_slope(s, bank, e, from, mini(from + 18, bank.size() - 1)))
+	_then(func() -> void:
 		_line(s, bank, BR_WATER + 0.5, 1.4, Color(0.3, 0.45, 0.65, 0.85))
-		for k in bank.size() - 1:  # the land along the bank (it hides the river where it'd show past it)
-			var a0 := bank[k] + Vector2(0, e * 90.0)
-			var b0 := bank[k + 1] + Vector2(0, e * 90.0)
-			s.poly(PackedVector2Array([a0, b0, b0 + Vector2(0, e * 320.0), a0 + Vector2(0, e * 320.0)]), [0.0, 0.0, 0.0, 0.0], LAND)
-			s.polyc(PackedVector2Array([a0 + Vector2(0, e * 320.0), b0 + Vector2(0, e * 320.0), b0 + Vector2(0, e * 560.0), a0 + Vector2(0, e * 560.0)]), [0.0, 0.0, 0.0, 0.0], [LAND, LAND, Color(LAND, 0.0), Color(LAND, 0.0)])
-		var lawn := Color(0.7, 0.84, 0.56)
-		var dwb: float = _half() + 40.0
-		for k in bank.size() - 1:  # a lawn along the top of the bank, fading back into the paper
-			var a0 := bank[k] + Vector2(0, e * 90.0)
-			var b0 := bank[k + 1] + Vector2(0, e * 90.0)
-			if absf(a0.x) < dwb or absf(b0.x) < dwb or signf(a0.x) != signf(b0.x):
-				continue
-			s.polyc(PackedVector2Array([a0, b0, b0 + Vector2(0, e * 300.0), a0 + Vector2(0, e * 300.0)]), [0.1, 0.1, 0.1, 0.1], [Color(lawn, 0.5), Color(lawn, 0.5), Color(lawn, 0.0), Color(lawn, 0.0)])
-		for off in [130.0, 160.0]:  # a promenade path along the top of the bank
-			var path := PackedVector2Array()
-			for q in bank:
-				path.append(q + Vector2(0, e * off))
-			_line(s, path, 0.2, 1.0, Color(PENCIL, 0.45))
+		_br_land(root, s, bank, e))
+
+
+## The stones down to the water, from one point of the bank to another.
+func _br_slope(s: Variant, bank: PackedVector2Array, e: float, from: int, to: int) -> void:
+	for k in range(from, to):
+		var a := bank[k]
+		var b := bank[k + 1]
+		var a2 := a + Vector2(0, e * 90.0)
+		var b2 := b + Vector2(0, e * 90.0)
+		s.poly(PackedVector2Array([a2, b2, b, a]), [0.0, 0.0, BR_WATER, BR_WATER], ROCK)  # the riprap slope
+		for q in 2:  # boulders on the slope, and short strokes for the smaller stones
+			var t := r.randf()
+			var p := a.lerp(b, t) + Vector2(0, e * r.randf_range(8, 80))
+			var hh := lerpf(BR_WATER, 0.0, clampf((p - a.lerp(b, t)).length() / 90.0, 0.0, 1.0))
+			_cyl(s, p, r.randf_range(4.0, 7.0), hh, hh + 3.0, ROCK_D, ROCK, 5)
+		for q in 4:
+			var t := r.randf()
+			var u := r.randf()
+			s.line(a.lerp(b, t).lerp(a2.lerp(b2, t), u), a.lerp(b, t).lerp(a2.lerp(b2, t), u) + Vector2(5, 1), lerpf(BR_WATER, 0.0, u) + 0.4, lerpf(BR_WATER, 0.0, u) + 0.4, 1.4, Color(PENCIL, 0.45))
+		s.line(a2, b2, 0.0, 0.0, 1.6, Color(PENCIL, 0.8))
+
+
+## The land along the top of that bank.
+func _br_land(root: Node2D, s: Variant, bank: PackedVector2Array, e: float) -> void:
+	for k in bank.size() - 1:  # the land along the bank (it hides the river where it'd show past it)
+		var a0 := bank[k] + Vector2(0, e * 90.0)
+		var b0 := bank[k + 1] + Vector2(0, e * 90.0)
+		s.poly(PackedVector2Array([a0, b0, b0 + Vector2(0, e * 320.0), a0 + Vector2(0, e * 320.0)]), [0.0, 0.0, 0.0, 0.0], LAND)
+		s.polyc(PackedVector2Array([a0 + Vector2(0, e * 320.0), b0 + Vector2(0, e * 320.0), b0 + Vector2(0, e * 560.0), a0 + Vector2(0, e * 560.0)]), [0.0, 0.0, 0.0, 0.0], [LAND, LAND, Color(LAND, 0.0), Color(LAND, 0.0)])
+	var lawn := Color(0.7, 0.84, 0.56)
+	var dwb: float = _half() + 40.0
+	for k in bank.size() - 1:  # a lawn along the top of the bank, fading back into the paper
+		var a0 := bank[k] + Vector2(0, e * 90.0)
+		var b0 := bank[k + 1] + Vector2(0, e * 90.0)
+		if absf(a0.x) < dwb or absf(b0.x) < dwb or signf(a0.x) != signf(b0.x):
+			continue
+		s.polyc(PackedVector2Array([a0, b0, b0 + Vector2(0, e * 300.0), a0 + Vector2(0, e * 300.0)]), [0.1, 0.1, 0.1, 0.1], [Color(lawn, 0.5), Color(lawn, 0.5), Color(lawn, 0.0), Color(lawn, 0.0)])
+	for off in [130.0, 160.0]:  # a promenade path along the top of the bank
+		var path := PackedVector2Array()
+		for q in bank:
+			path.append(q + Vector2(0, e * off))
+		_line(s, path, 0.2, 1.0, Color(PENCIL, 0.45))
 	s.build(root, depth.abs_mat)
 
 
@@ -467,23 +500,34 @@ func _br_boats(root: Node2D) -> void:
 	b.span = BR_RIVER_HALF - 200.0
 	root.add_child(b)
 	for spec in [["ship", -250.0, 18.0], ["ferry", 320.0, -40.0], ["tug", 520.0, -22.0], ["sail", -620.0, 30.0], ["sail", -350.0, -26.0], ["kayak", 760.0, 14.0], ["kayak", 790.0, 16.0]]:
-		var nd := _boat(spec[0], BR_WATER, b)
-		nd.position = Vector2(r.randf_range(-2000, 2000), spec[1])
-		if float(spec[2]) < 0.0:
-			nd.rotation = PI
-		b.ships.append([nd, spec[2]])
-	# moored at a marina on the south bank, a lighthouse on a rock off the north bank
-	var s = Depth.Solid.new(depth, true)
+		_then(func() -> void:  # (a boat a step: all of them at once was 17 to 34 ms)
+			_boat(spec[0], BR_WATER, b, func(nd: Node2D) -> void:
+				nd.position = Vector2(r.randf_range(-2000, 2000), spec[1])
+				if float(spec[2]) < 0.0:
+					nd.rotation = PI
+				b.ships.append([nd, spec[2]])))
 	var mar := Vector2(-1500, BR_SHORE - 40)
+	_then(func() -> void: _br_marina(b, mar))
+	for k in 4:
+		for q in 3:
+			_then(func() -> void:
+				_boat("moored", BR_WATER, root, func(nd: Node2D) -> void:
+					nd.position = mar + Vector2(k * 110.0 + 26, -60 - q * 60)
+					nd.rotation = PI * 0.5))
+	_then(func() -> void: _br_light(root, mar))
+
+
+## The pontoons of a marina on the south bank.
+func _br_marina(b: Node2D, mar: Vector2) -> void:
+	var s = Depth.Solid.new(depth, true)
 	for k in 4:
 		var pc := mar + Vector2(k * 110.0, 0)
 		_box(s, _rect(pc + Vector2(0, -120), Vector2.DOWN, 120, 5), BR_WATER + 2, BR_WATER + 6, Color(0.55, 0.42, 0.28), Color(0.72, 0.56, 0.38), 0)
 	s.build(b, depth.abs_mat)
-	for k in 4:
-		for q in 3:
-			var nd := _boat("moored", BR_WATER, root)
-			nd.position = mar + Vector2(k * 110.0 + 26, -60 - q * 60)
-			nd.rotation = PI * 0.5
+
+
+## A lighthouse on a rock off the north bank.
+func _br_light(root: Node2D, mar: Vector2) -> void:
 	var t = Depth.Solid.new(depth, true)
 	var lh := Vector2(1650, -BR_SHORE + 150)
 	_cyl(t, lh, 40.0, BR_WATER, 6.0, ROCK_D, ROCK, 12)
@@ -500,13 +544,12 @@ func _br_boats(root: Node2D) -> void:
 ## at each end. Asphalt with lanes, a double yellow line, worn tyre tracks, patches, cracks and drains;
 ## expansion joints; footways with paving joints, railings with balusters, people walking; the shadows of
 ## the towers' beams and legs across it; the truss along its sides over the water; the piers under it.
-func _br_deck(root: Node2D, part: int) -> void:  # (part 0 the far half with the piers, 1 the near half)
-	var s = Depth.Solid.new(depth, true)
+func _br_deck(root: Node2D, part: int, s: Variant, step: int) -> void:  # (part 0 the far half with the piers, 1 the near half; five steps each: the piers, the road in three, the rest)
 	var half := _half()
 	var dw := half + 28.0
 	var leg_x := dw + 26.0
 	var sun := SUN.rotated(-root.rotation).normalized()  # (the shadows' way, in this frame)
-	for ty in (BR_TOWERS if part == 0 else []):  # the piers first (the deck passes over them)
+	for ty in (BR_TOWERS if part == 0 and step == 0 else []):  # the piers first (the deck passes over them)
 		var pier := PackedVector2Array()
 		for k in 20:
 			var a := k * TAU / 20.0
@@ -520,7 +563,7 @@ func _br_deck(root: Node2D, part: int) -> void:  # (part 0 the far half with the
 		for e in [-1.0, 1.0]:
 			s.line(Vector2(-leg_x, ty + e * 6), Vector2(leg_x, ty + e * 6), -40.0, -34.0, 2.0, ORANGE_D)
 			s.line(Vector2(-leg_x, ty + e * 6), Vector2(leg_x, ty + e * 6), -34.0, -40.0, 2.0, ORANGE_D)
-	for py in range(-2000, 2050, 200):  # approach piers on the banks' slopes
+	for py in range(-2000, 2050, 200) if step == 0 else []:  # approach piers on the banks' slopes
 		if (py > 0) != (part == 0) or absf(py) < BR_SHORE - 60.0 or absf(py) > BR_SHORE + 90.0:
 			continue
 		for e in [-1.0, 1.0]:
@@ -529,10 +572,13 @@ func _br_deck(root: Node2D, part: int) -> void:  # (part 0 the far half with the
 	for ty in BR_TOWERS:
 		joints.append(ty)
 	joints.append_array([BR_SHORE + 90.0, -BR_SHORE - 90.0])
-	var y := 2040.0 if part == 0 else 0.0  # (the halves meet at 0, 40 a step)
-	var k := 0 if part == 0 else 51
+	if step == 0:
+		return
+	var k := (step - 1) * 17 + part * 51 if step < 4 else 102  # (the halves meet at 0, 40 a piece)
+	var to := mini(k + 17, 102)
+	var y := 2040.0 - k * 40.0
 	var asphalt := Color(0.86, 0.855, 0.84)
-	while y > (0.0 if part == 0 else -2040.0) + 0.1:
+	while k < to:
 		var y2 := y - 40.0
 		var over_water := absf(y) < BR_SHORE + 90.0
 		var fa := 1.0 - smoothstep(BR_HALF - 340.0, BR_HALF, absf(y))  # the fade from the plain road
@@ -594,6 +640,8 @@ func _br_deck(root: Node2D, part: int) -> void:  # (part 0 the far half with the
 				_cyl(s, pp, 2.3, 9.0, 11.0, Color(0.3, 0.22, 0.16), Color(0.35, 0.26, 0.18), 6)
 		y = y2
 		k += 1
+	if step < 4:
+		return
 	for jy in joints:  # the expansion joints: steel combs across the road
 		var jyf: float = jy
 		if (jyf > 0.0) != (part == 0):
@@ -628,24 +676,34 @@ func _br_deck(root: Node2D, part: int) -> void:  # (part 0 the far half with the
 
 ## Over the car: the five towers (stepped legs with recessed panels, four portal beams across the road, the
 ## saddles), the main cables span by span and the suspenders, sign gantries at the ends.
-func _br_towers(over: Node2D) -> void:
-	var s = Depth.Solid.new(depth, true)
+func _br_tower(s: Variant, ty: float) -> void:
 	var half := _half()
 	var dw := half + 28.0
 	var leg_x := dw + 26.0
-	for ty in BR_TOWERS:
-		for e in [-1.0, 1.0]:
-			var c := Vector2(e * leg_x, ty)
-			for st in [[-40.0, 120.0, 18.0, 30.0], [120.0, 230.0, 15.0, 26.0], [230.0, BR_TOP, 12.0, 22.0]]:
-				_box(s, _rect(c, Vector2.RIGHT, st[2], st[3]), st[0], st[1], ORANGE_D, ORANGE, 6)
-				for px in [-0.45, 0.45]:
-					s.post(c + Vector2(float(st[2]) * px, st[3]), float(st[0]) + 6.0, float(st[1]) - 6.0, 1.0, ORANGE_D, Vector2.RIGHT)
-			_cyl(s, c, 7.0, BR_TOP, BR_TOP + 14.0, ORANGE_D, ORANGE_L, 10)
-		for bh in [110.0, 180.0, 250.0, BR_TOP - 14.0]:
-			_box(s, _rect(Vector2(0, ty), Vector2.RIGHT, leg_x, 9), bh, bh + 18.0, ORANGE_D, ORANGE, 0)
-			s.line(Vector2(-leg_x + 14, ty + 9), Vector2(leg_x - 14, ty + 9), bh + 9.0, bh + 9.0, 1.0, ORANGE_D)
-			for q in 6:
-				s.post(Vector2(-leg_x + 30.0 + q * (leg_x * 2.0 - 60.0) / 5.0, ty + 9.2), bh + 3.0, bh + 15.0, 0.8, ORANGE_D, Vector2.RIGHT)
+	for e in [-1.0, 1.0]:
+		var c := Vector2(e * leg_x, ty)
+		for st in [[-40.0, 120.0, 18.0, 30.0], [120.0, 230.0, 15.0, 26.0], [230.0, BR_TOP, 12.0, 22.0]]:
+			_box(s, _rect(c, Vector2.RIGHT, st[2], st[3]), st[0], st[1], ORANGE_D, ORANGE, 6)
+			for px in [-0.45, 0.45]:
+				s.post(c + Vector2(float(st[2]) * px, st[3]), float(st[0]) + 6.0, float(st[1]) - 6.0, 1.0, ORANGE_D, Vector2.RIGHT)
+		_cyl(s, c, 7.0, BR_TOP, BR_TOP + 14.0, ORANGE_D, ORANGE_L, 10)
+	for bh in [110.0, 180.0, 250.0, BR_TOP - 14.0]:
+		_box(s, _rect(Vector2(0, ty), Vector2.RIGHT, leg_x, 9), bh, bh + 18.0, ORANGE_D, ORANGE, 0)
+		s.line(Vector2(-leg_x + 14, ty + 9), Vector2(leg_x - 14, ty + 9), bh + 9.0, bh + 9.0, 1.0, ORANGE_D)
+		for q in 6:
+			s.post(Vector2(-leg_x + 30.0 + q * (leg_x * 2.0 - 60.0) / 5.0, ty + 9.2), bh + 3.0, bh + 15.0, 0.8, ORANGE_D, Vector2.RIGHT)
+
+
+func _br_cables(s: Variant, over: Node2D) -> void:
+	for e in [-1.0, 1.0]:
+		_then(func() -> void: _br_cable(s, e))
+	_then(func() -> void:
+		_br_gantries(s)
+		s.build(over, depth.abs_mat))
+
+
+func _br_cable(s: Variant, e: float) -> void:
+	var leg_x := _half() + 28.0 + 26.0
 	var ch := func(yy: float) -> float:
 		if absf(yy) > 1100.0:  # down to the anchorage's top
 			return lerpf(BR_TOP, 62.0, pow(clampf((absf(yy) - 1100.0) / 500.0, 0.0, 1.0), 0.85))
@@ -653,20 +711,24 @@ func _br_towers(over: Node2D) -> void:
 		var t := (yy - mid) / 275.0
 		return 40.0 + (BR_TOP - 40.0) * t * t
 	var anch_x := _anch_x()
-	for e in [-1.0, 1.0]:
-		var yy := 1600.0
-		while yy > -1600.0:
-			var y2 := yy - 20.0
-			var h1: float = ch.call(yy)
-			var h2: float = ch.call(y2)
-			# past the end towers the cables splay out to the anchorages
-			var x1: float = e * lerpf(leg_x, anch_x, clampf((absf(yy) - 1100.0) / 500.0, 0.0, 1.0))
-			var x2: float = e * lerpf(leg_x, anch_x, clampf((absf(y2) - 1100.0) / 500.0, 0.0, 1.0))
-			s.line(Vector2(x1, yy), Vector2(x2, y2), h1, h2, 3.2, ORANGE_D)
-			s.line(Vector2(x1 + 1.5, yy), Vector2(x2 + 1.5, y2), h1 + 0.5, h2 + 0.5, 1.0, ORANGE_L)
-			if h1 > 14.0 and absf(yy) < 1100.0:
-				s.post(Vector2(x1, yy), 6.0, h1, 0.8, Color(ORANGE_D, 0.9), Vector2.DOWN)
-			yy = y2
+	var yy := 1600.0
+	while yy > -1600.0:
+		var y2 := yy - 20.0
+		var h1: float = ch.call(yy)
+		var h2: float = ch.call(y2)
+		# past the end towers the cables splay out to the anchorages
+		var x1: float = e * lerpf(leg_x, anch_x, clampf((absf(yy) - 1100.0) / 500.0, 0.0, 1.0))
+		var x2: float = e * lerpf(leg_x, anch_x, clampf((absf(y2) - 1100.0) / 500.0, 0.0, 1.0))
+		s.line(Vector2(x1, yy), Vector2(x2, y2), h1, h2, 3.2, ORANGE_D)
+		s.line(Vector2(x1 + 1.5, yy), Vector2(x2 + 1.5, y2), h1 + 0.5, h2 + 0.5, 1.0, ORANGE_L)
+		if h1 > 14.0 and absf(yy) < 1100.0:
+			s.post(Vector2(x1, yy), 6.0, h1, 0.8, Color(ORANGE_D, 0.9), Vector2.DOWN)
+		yy = y2
+
+
+func _br_gantries(s: Variant) -> void:
+	var half := _half()
+	var dw := half + 28.0
 	for ey in [-1900.0, 1900.0]:  # sign gantries over the road at each end
 		for e in [-1.0, 1.0]:
 			s.post(Vector2(e * (dw + 8), ey), 0.0, 90.0, 3.0, Color(0.45, 0.46, 0.5), Vector2.DOWN)
@@ -675,7 +737,6 @@ func _br_towers(over: Node2D) -> void:
 			_box(s, _rect(Vector2(e * half * 0.5, ey), Vector2.RIGHT, 42, 2.5), 92.0, 118.0, Color(0.15, 0.4, 0.25), Color(0.2, 0.48, 0.3), 0)
 			for q in 3:  # its lettering, white strokes
 				s.line(Vector2(e * half * 0.5 - 30 + q * 22, ey - 2.6), Vector2(e * half * 0.5 - 14 + q * 22, ey - 2.6), 112.0 - q * 0.0, 112.0, 1.3, Color(1, 1, 1, 0.9))
-	s.build(over, depth.abs_mat)
 
 
 func _anch_x() -> float:
@@ -684,49 +745,42 @@ func _anch_x() -> float:
 
 ## On the banks: the anchorages where the cables go into the ground, a vista car park with a visitor
 ## building, lamps and trees along the promenades.
-func _br_shore_things(root: Node2D) -> void:
+func _br_shore_things(root: Node2D) -> void:  # (in steps: at once it was 5 to 11 ms)
 	var s = Depth.Solid.new(depth, true)
-	var half := _half()
-	var dw := half + 28.0
-	var leg_x := dw + 26.0
-	var ax := _anch_x()
-	for ay in [-1650.0, 1650.0]:  # the anchorages: stepped concrete, the cables going into their tops
-		for e in [-1.0, 1.0]:
-			var c := Vector2(e * ax, ay)
-			var toward := Vector2(0, -signf(ay))  # (towards the river)
-			_box(s, _rect(c, Vector2.RIGHT, 52, 100), 0.0, 34.0, CONC_D, CONC, 8)
-			_box(s, _rect(c + toward * 26, Vector2.RIGHT, 40, 58), 34.0, 56.0, CONC_D, CONC, 5)
-			_box(s, _rect(c + toward * 40, Vector2.RIGHT, 26, 26), 56.0, 66.0, CONC_D, Color(0.82, 0.8, 0.76), 3)
-			_hatch(s, _rect(c - toward * 50, Vector2.RIGHT, 52, 48), 34.2, 6.0, 0.7, Color(PENCIL, 0.15))
-			for q in 5:  # art-deco grooves down its long faces
-				s.post(c + Vector2(-46 + q * 23, -100.2 * toward.y), 4.0, 30.0, 1.0, Color(PENCIL, 0.35), Vector2.RIGHT)
-	var vp := Vector2(-(dw + 420.0), 1820)
-	var lot := _rect(vp, Vector2.RIGHT, 220, 110)
-	var vista_ok := false  # (the docks-style plots of _br_town have this ground now)
-	if vista_ok:
-		_poly(s, lot, 0.3, Color(0.86, 0.86, 0.84))
-		_line(s, lot, 0.4, 1.4, Color(PENCIL, 0.7), true)
-		var cols := [Color(0.92, 0.92, 0.9), Color(0.7, 0.72, 0.74), Color(0.2, 0.2, 0.22), Color(0.7, 0.18, 0.15), Color(0.2, 0.32, 0.55)]
-		for k in 10:
-			for row in [-1.0, 1.0]:
-				var bx := vp + Vector2(-200 + k * 42, row * 60)
-				s.line(bx - Vector2(0, 30 * row), bx + Vector2(0, 10 * row), 0.5, 0.5, 1.0, Color(PENCIL, 0.5))
-				if r.randf() < 0.7:
-					_car(s, bx + Vector2(21, -10 * row), PI * 0.5, 0.3, cols[r.randi() % 5])
-		_box(s, _rect(vp + Vector2(-330, 0), Vector2.RIGHT, 60, 40), 0.0, 26.0, CONC_D, Color(0.75, 0.55, 0.4), 4)
+	for ay in [-1650.0, 1650.0]:
+		_then(func() -> void: _br_anchorage(s, ay))
 	for bi in [-1.0, 1.0]:
-		for k in 12:
-			var x := r.randf_range(-BR_RIVER_HALF + 200, BR_RIVER_HALF - 200)
-			if absf(x) < leg_x + 260.0:
-				continue
-			var p := Vector2(x, bi * (BR_SHORE + 230.0 + r.randf_range(0, 80)))
-			if not _off_road(root, p, 30.0):
-				continue
-			_tree(s, p, r.randf_range(16, 26))
-			if k % 3 == 0:
-				depth.lamp(s, Vector2(x + 40, bi * (BR_SHORE + 125.0)), 0.0, Vector2(0, -bi), 34.0, Vector2.RIGHT)
-				_shine(root, Vector2(x + 40, bi * (BR_SHORE + 125.0)), Vector2(0, -bi), 32.0)
-	s.build(root, depth.abs_mat)
+		_then(func() -> void: _br_trees(root, s, bi))
+	_then(func() -> void: s.build(root, depth.abs_mat))
+
+
+## The anchorages on one bank: stepped concrete, the cables going into their tops.
+func _br_anchorage(s: Variant, ay: float) -> void:
+	var ax := _anch_x()
+	for e in [-1.0, 1.0]:
+		var c := Vector2(e * ax, ay)
+		var toward := Vector2(0, -signf(ay))  # (towards the river)
+		_box(s, _rect(c, Vector2.RIGHT, 52, 100), 0.0, 34.0, CONC_D, CONC, 8)
+		_box(s, _rect(c + toward * 26, Vector2.RIGHT, 40, 58), 34.0, 56.0, CONC_D, CONC, 5)
+		_box(s, _rect(c + toward * 40, Vector2.RIGHT, 26, 26), 56.0, 66.0, CONC_D, Color(0.82, 0.8, 0.76), 3)
+		_hatch(s, _rect(c - toward * 50, Vector2.RIGHT, 52, 48), 34.2, 6.0, 0.7, Color(PENCIL, 0.15))
+		for q in 5:  # art-deco grooves down its long faces
+			s.post(c + Vector2(-46 + q * 23, -100.2 * toward.y), 4.0, 30.0, 1.0, Color(PENCIL, 0.35), Vector2.RIGHT)
+
+
+func _br_trees(root: Node2D, s: Variant, bi: float) -> void:
+	var leg_x := _half() + 28.0 + 26.0
+	for k in 12:
+		var x := r.randf_range(-BR_RIVER_HALF + 200, BR_RIVER_HALF - 200)
+		if absf(x) < leg_x + 260.0:
+			continue
+		var p := Vector2(x, bi * (BR_SHORE + 230.0 + r.randf_range(0, 80)))
+		if not _off_road(root, p, 30.0):
+			continue
+		_tree(s, p, r.randf_range(16, 26))
+		if k % 3 == 0:
+			depth.lamp(s, Vector2(x + 40, bi * (BR_SHORE + 125.0)), 0.0, Vector2(0, -bi), 34.0, Vector2.RIGHT)
+			_shine(root, Vector2(x + 40, bi * (BR_SHORE + 125.0)), Vector2(0, -bi), 32.0)
 
 
 ## The way onto the bridge at one end (`sy` +1 the far bank in its frame, -1 the near one): it isn't a plain
@@ -1057,22 +1111,37 @@ func _dam_lake(root: Node2D) -> void:
 			var sv := r.randf_range(60.0, LAKE_LEN - 100.0)
 			var p := _shore(e, sv) - Vector2(e * r.randf_range(12, 70), 0)
 			s.line(p, p - Vector2(e * r.randf_range(14, 40), r.randf_range(-1, 1)), DAM_LAKE + 0.3, DAM_LAKE + 0.3, 1.2, Color(0.3, 0.42, 0.55, 0.35))
-	for k in 4:  # intake towers out in the lake
-		var a := _a0() + 0.16 if k < 2 else _a1() - 0.16
-		var c := _arc(a, DAM_RAD + crest_w + 170.0 + (k % 2) * 170.0)
-		_cyl(s, c, 40.0, DAM_LAKE, 96.0, CONC_D, CONC, 20)
-		_cyl(s, c, 48.0, 96.0, 110.0, CONC_D, Color(0.82, 0.72, 0.5), 20)
-		_cyl(s, c, 28.0, 110.0, 128.0, CONC_D, CONC, 16)
-		for q in 8:
-			var fa := q * TAU / 8.0
-			s.post(c + Vector2.from_angle(fa) * 40.5, DAM_LAKE + 4.0, 94.0, 1.2, Color(PENCIL, 0.45), Vector2.from_angle(fa).orthogonal())
-		for q in 3:  # the water lapping round it
-			var ring := PackedVector2Array()
-			for z in 16:
-				ring.append(c + Vector2.from_angle(z * TAU / 16.0) * (48.0 + q * 9.0))
-			_line(s, ring, DAM_LAKE + 0.3, 0.8, Color(1, 1, 1, 0.7 - q * 0.2), true)
-		var foot := _arc(a, DAM_RAD + crest_w)
-		_box(s, _rect(c.lerp(foot, 0.5), Vector2.from_angle(a), (c - foot).length() * 0.5 - 36.0, 5), 0.0, 6.0, CONC_D, CONC, 0)
+	_then(func() -> void: _dam_intakes(root, s, crest_w))
+
+
+## The intake towers, the floats and the boats.
+func _dam_intakes(root: Node2D, s: Variant, crest_w: float) -> void:
+	for k in 4:
+		_then(func() -> void: _dam_intake(s, crest_w, k))
+	_then(func() -> void: _dam_boom(root, s))
+
+
+## One of the intake towers out in the lake.
+func _dam_intake(s: Variant, crest_w: float, k: int) -> void:
+	var a := _a0() + 0.16 if k < 2 else _a1() - 0.16
+	var c := _arc(a, DAM_RAD + crest_w + 170.0 + (k % 2) * 170.0)
+	_cyl(s, c, 40.0, DAM_LAKE, 96.0, CONC_D, CONC, 20)
+	_cyl(s, c, 48.0, 96.0, 110.0, CONC_D, Color(0.82, 0.72, 0.5), 20)
+	_cyl(s, c, 28.0, 110.0, 128.0, CONC_D, CONC, 16)
+	for q in 8:
+		var fa := q * TAU / 8.0
+		s.post(c + Vector2.from_angle(fa) * 40.5, DAM_LAKE + 4.0, 94.0, 1.2, Color(PENCIL, 0.45), Vector2.from_angle(fa).orthogonal())
+	for q in 3:  # the water lapping round it
+		var ring := PackedVector2Array()
+		for z in 16:
+			ring.append(c + Vector2.from_angle(z * TAU / 16.0) * (48.0 + q * 9.0))
+		_line(s, ring, DAM_LAKE + 0.3, 0.8, Color(1, 1, 1, 0.7 - q * 0.2), true)
+	var foot := _arc(a, DAM_RAD + crest_w)
+	_box(s, _rect(c.lerp(foot, 0.5), Vector2.from_angle(a), (c - foot).length() * 0.5 - 36.0, 5), 0.0, 6.0, CONC_D, CONC, 0)
+
+
+## The floats across the lake, and its boats.
+func _dam_boom(root: Node2D, s: Variant) -> void:
 	var boom := PackedVector2Array()  # the floats strung across, shore to shore
 	var bl := _shore(-1.0, 520.0) + Vector2(10, 0)
 	var br := _shore(1.0, 520.0) - Vector2(10, 0)
@@ -1091,11 +1160,12 @@ func _dam_lake(root: Node2D) -> void:
 	b.position = Vector2(mid_x, by)
 	root.add_child(b)
 	for spec in [["sail", -260.0, 24.0], ["ferry", 160.0, -36.0], ["sail", 330.0, -20.0], ["kayak", -420.0, 12.0], ["sail", 520.0, 16.0]]:
-		var nd := _boat(spec[0], DAM_LAKE, b)
-		nd.position = Vector2(r.randf_range(-b.span, b.span), spec[1])
-		if float(spec[2]) < 0.0:
-			nd.rotation = PI
-		b.ships.append([nd, spec[2]])
+		_then(func() -> void:  # (a boat a step)
+			_boat(spec[0], DAM_LAKE, b, func(nd: Node2D) -> void:
+				nd.position = Vector2(r.randf_range(-b.span, b.span), spec[1])
+				if float(spec[2]) < 0.0:
+					nd.rotation = PI
+				b.ships.append([nd, spec[2]])))
 
 
 ## The hills round the lake on side `e` (half `part` of its length a step): the shore's steep bank with its
@@ -1158,11 +1228,18 @@ func _dam_hills(root: Node2D, e: float, part: int) -> void:
 			var b := clampf(nn.dot(light), 0.0, 1.0)
 			col.append([_hill_col(float(q[4]), float(q[1]), cols[ci] >= 0.0, 0.8 + 0.28 * b, float(q[2]) if q[5] else 0.0), b, nn])
 		C.append(col)
-	var ridge := PackedVector2Array()
-	var ridge_h: Array = []
-	for ci in P.size():
+	var so_far := [PackedVector2Array(), []]  # the ridge's line, as far as it has come
+	for from in range(0, P.size(), 3):  # (three columns a step: all of them were 8 ms)
+		_then(func() -> void: _dam_hill_part(s, P, C, rows.size(), so_far, from, mini(from + 3, P.size())))
+	_then(func() -> void: _dam_shore(root, s, e, cols, so_far))
+
+
+func _dam_hill_part(s: Variant, P: Array, C: Array, n_rows: int, so_far: Array, from: int, to: int) -> void:
+	var ridge: PackedVector2Array = so_far[0]
+	var ridge_h: Array = so_far[1]
+	for ci in range(from, to):
 		var best := -1
-		for ri in rows.size():
+		for ri in n_rows:
 			if P[ci][ri][3] and P[ci][ri][5] and float(P[ci][ri][1]) > 35.0 and (best < 0 or float(P[ci][ri][1]) > float(P[ci][best][1])):
 				best = ri
 		if best >= 0:
@@ -1175,7 +1252,7 @@ func _dam_hills(root: Node2D, e: float, part: int) -> void:
 			ridge_h = []
 		if ci == P.size() - 1:
 			continue
-		for ri in rows.size() - 1:
+		for ri in n_rows - 1:
 			var ids := [[ci, ri], [ci + 1, ri], [ci + 1, ri + 1], [ci, ri + 1]]
 			var skip := false
 			var any_road_ok := false
@@ -1230,8 +1307,15 @@ func _dam_hills(root: Node2D, e: float, part: int) -> void:
 					_tuft(s, mid + Vector2(r.randf_range(-20, 20), r.randf_range(-20, 20)), mh + 0.6)
 				if r.randf() < 0.05:
 					_rock(s, mid, r.randf_range(6, 11), mh)
-	if ridge.size() >= 2:
-		_line(s, ridge, ridge_h, 1.2, Color(PENCIL, 0.45))
+	so_far[0] = ridge
+	so_far[1] = ridge_h
+
+
+func _dam_shore(root: Node2D, s: Variant, e: float, cols: Array, so_far: Array) -> void:
+	var near := _near(root)
+	var half := _half()
+	if so_far[0].size() >= 2:
+		_line(s, so_far[0], so_far[1], 1.2, Color(PENCIL, 0.45))
 	# the shore line and the top of the bank, pencilled
 	var wl := PackedVector2Array()
 	var tl := PackedVector2Array()
@@ -1411,45 +1495,52 @@ func _dam_rimland(root: Node2D, side: float) -> void:
 	var half := _half()
 	var rows := [0.0, 110.0, 200.0, 300.0]
 	var ra := [1.0, 1.0, 0.55, 0.0]
+	var e := side
+	var P: Array = []
+	for k in RIM_N + 1:
+		var p0 := _rim(e, k)
+		var tg := (_rim(e, mini(k + 1, RIM_N)) - _rim(e, maxi(k - 1, 0))).normalized()
+		var out := tg.orthogonal()
+		if out.x * e < 0.0:
+			out = -out
+		var col: Array = []
+		for ri in rows.size():
+			var p := p0 + out * float(rows[ri])
+			var d := near.dist(p)
+			col.append([p, d >= half + 18.0, float(ra[ri]) * smoothstep(half + 18.0, half + 130.0, d)])
+		P.append(col)
+	for from in range(0, RIM_N, 12):
+		_then(func() -> void: _dam_rim_part(root, s, e, P, from, mini(from + 12, RIM_N)))
+	_then(func() -> void: s.build(root, depth.abs_mat))
+
+
+func _dam_rim_part(root: Node2D, s: Variant, e: float, P: Array, from: int, to: int) -> void:
+	var near := _near(root)
+	var half := _half()
 	var tint := [Color(0.86, 0.82, 0.64), Color(0.84, 0.88, 0.68), Color(0.88, 0.93, 0.78), Color(0.96, 0.96, 0.93)]  # (dry grass, fading to paper)
-	for e in [side]:
-		var P: Array = []
-		for k in RIM_N + 1:
-			var p0 := _rim(e, k)
-			var tg := (_rim(e, mini(k + 1, RIM_N)) - _rim(e, maxi(k - 1, 0))).normalized()
-			var out := tg.orthogonal()
-			if out.x * e < 0.0:
-				out = -out
-			var col: Array = []
-			for ri in rows.size():
-				var p := p0 + out * float(rows[ri])
-				var d := near.dist(p)
-				col.append([p, d >= half + 18.0, float(ra[ri]) * smoothstep(half + 18.0, half + 130.0, d)])
-			P.append(col)
-		for k in RIM_N:
-			for ri in rows.size() - 1:
-				var a: Array = P[k][ri]
-				var b: Array = P[k + 1][ri]
-				var c: Array = P[k + 1][ri + 1]
-				var d: Array = P[k][ri + 1]
-				if not (a[1] or b[1] or c[1] or d[1]):
-					continue  # (all of it on the road; where only part is, it has faded out there)
-				s.polyc(PackedVector2Array([a[0], b[0], c[0], d[0]]), [0.0, 0.0, 0.0, 0.0], [Color(tint[ri], a[2]), Color(tint[ri], b[2]), Color(tint[ri + 1], c[2]), Color(tint[ri + 1], d[2])])
-			var m: Array = P[k][1]
-			if not m[1] or float(m[2]) < 0.7:
-				continue
-			for q in 5:  # the ground's grain: stipple and little strokes
-				var p: Vector2 = (P[k][0][0] as Vector2).lerp(P[k + 1][1][0], r.randf()) + Vector2(e * r.randf_range(0, 60), 0)
-				s.line(p, p + Vector2(r.randf_range(-2, 2), 1.5), 0.3, 0.3, 1.2, Color(PENCIL, 0.2))
-			var g: Vector2 = (P[k][1][0] as Vector2).lerp(P[k + 1][2][0], r.randf())
-			if near.dist(g) > half + 40.0:
-				if r.randf() < 0.35:
-					_rock(s, g, r.randf_range(5, 12), 0.0)
-				elif r.randf() < 0.5:
-					_tuft(s, g, 0.4)
-				elif r.randf() < 0.15 and near.dist(g) > half + 60.0:
-					_tree(s, g, r.randf_range(10, 15))
-	s.build(root, depth.abs_mat)
+	for k in range(from, to):
+		for ri in 4 - 1:
+			var a: Array = P[k][ri]
+			var b: Array = P[k + 1][ri]
+			var c: Array = P[k + 1][ri + 1]
+			var d: Array = P[k][ri + 1]
+			if not (a[1] or b[1] or c[1] or d[1]):
+				continue  # (all of it on the road; where only part is, it has faded out there)
+			s.polyc(PackedVector2Array([a[0], b[0], c[0], d[0]]), [0.0, 0.0, 0.0, 0.0], [Color(tint[ri], a[2]), Color(tint[ri], b[2]), Color(tint[ri + 1], c[2]), Color(tint[ri + 1], d[2])])
+		var m: Array = P[k][1]
+		if not m[1] or float(m[2]) < 0.7:
+			continue
+		for q in 5:  # the ground's grain: stipple and little strokes
+			var p: Vector2 = (P[k][0][0] as Vector2).lerp(P[k + 1][1][0], r.randf()) + Vector2(e * r.randf_range(0, 60), 0)
+			s.line(p, p + Vector2(r.randf_range(-2, 2), 1.5), 0.3, 0.3, 1.2, Color(PENCIL, 0.2))
+		var g: Vector2 = (P[k][1][0] as Vector2).lerp(P[k + 1][2][0], r.randf())
+		if near.dist(g) > half + 40.0:
+			if r.randf() < 0.35:
+				_rock(s, g, r.randf_range(5, 12), 0.0)
+			elif r.randf() < 0.5:
+				_tuft(s, g, 0.4)
+			elif r.randf() < 0.15 and near.dist(g) > half + 60.0:
+				_tree(s, g, r.randf_range(10, 15))
 
 
 ## The downstream face, drawn as a hand would: a great curved wall from the crest down to the canyon floor,
@@ -1481,6 +1572,19 @@ func _dam_face(root: Node2D) -> void:
 		for j in tr.size() - 1:
 			var q: Array = [V[k][j], V[k + 1][j], V[k + 1][j + 1], V[k][j + 1]]
 			s.polyc(PackedVector2Array([q[0][0], q[1][0], q[2][0], q[3][0]]), [q[0][1], q[1][1], q[2][1], q[3][1]], [q[0][2], q[1][2], q[2][2], q[3][2]])
+	_then(func() -> void: _dam_pencil(root, s, r0, n, tr, base, V))
+
+
+## What is drawn on the face.
+func _dam_pencil(root: Node2D, s: Variant, r0: float, n: int, tr: Array, base: Color, V: Array) -> void:  # (in steps: at once it was 8 to 12 ms)
+	_then(func() -> void: _face_lifts(s, r0))
+	_then(func() -> void: _face_streaks(s, r0))
+	for q in 4:
+		_then(func() -> void: _face_hatch(s, r0, n, tr, base, V))
+	_then(func() -> void: _face_edges(root, s, r0, n))
+
+
+func _face_lifts(s: Variant, r0: float) -> void:
 	var at := func(a: float, t: float) -> Array:  # a point on the face: [pos, height]
 		return [_arc(a, r0 - 640.0 * t), _face_h(t)]
 	for lt in [0.1, 0.19, 0.29, 0.4, 0.52, 0.65, 0.79, 0.9]:  # the lifts: broken, wobbling freehand lines
@@ -1498,6 +1602,11 @@ func _dam_face(root: Node2D) -> void:
 				hs.append(float(pa[1]) + 0.5)
 			_line(s, pts, hs, r.randf_range(0.6, 1.0), Color(PENCIL, r.randf_range(0.12, 0.3)))
 			a = a2 + r.randf_range(0.01, 0.07)
+
+
+func _face_streaks(s: Variant, r0: float) -> void:
+	var at := func(a: float, t: float) -> Array:  # a point on the face: [pos, height]
+		return [_arc(a, r0 - 640.0 * t), _face_h(t)]
 	for q in 9:  # column joints, irregular, faint and broken
 		var a := lerpf(_a0(), _a1(), (q + 0.5 + r.randf_range(-0.3, 0.3)) / 9.0)
 		var t0 := r.randf_range(0.0, 0.2)
@@ -1517,7 +1626,12 @@ func _dam_face(root: Node2D) -> void:
 			pts.append(pa[0])
 			hs.append(float(pa[1]) + 0.4)
 		_line(s, pts, hs, r.randf_range(2.0, 6.0), Color(0.4, 0.4, 0.42, r.randf_range(0.04, 0.1)))
-	for q in 520:  # hatching, gathered where it is turned from the sun and towards its foot
+
+
+func _face_hatch(s: Variant, r0: float, n: int, tr: Array, base: Color, V: Array) -> void:
+	var at := func(a: float, t: float) -> Array:  # a point on the face: [pos, height]
+		return [_arc(a, r0 - 640.0 * t), _face_h(t)]
+	for q in 130:  # hatching, gathered where it is turned from the sun and towards its foot
 		var a := r.randf_range(_a0() + 0.01, _a1() - 0.01)
 		var t := sqrt(r.randf())
 		var ki := clampi(int((a - _a0()) / (_a1() - _a0()) * n), 0, n)
@@ -1530,6 +1644,11 @@ func _dam_face(root: Node2D) -> void:
 		var pa: Array = at.call(a, t)
 		var pb: Array = at.call(a + 0.012, minf(t + 0.035, 1.0))
 		s.line(pa[0], pb[0], float(pa[1]) + 0.5, float(pb[1]) + 0.5, 0.7, Color(PENCIL, r.randf_range(0.14, 0.32)))
+
+
+func _face_edges(root: Node2D, s: Variant, r0: float, n: int) -> void:
+	var at := func(a: float, t: float) -> Array:  # a point on the face: [pos, height]
+		return [_arc(a, r0 - 640.0 * t), _face_h(t)]
 	var top := PackedVector2Array()  # the edge under the crest, and the foot where it meets the rock
 	var foot := PackedVector2Array()
 	for k in n + 1:
@@ -1604,7 +1723,16 @@ func _dam_crest(root: Node2D) -> void:
 	var half := _half()
 	var crest_w := half + 40.0
 	var n := 64
-	for k in n:
+	for from in range(0, n, 16):
+		_then(func() -> void: _dam_road(s, half, crest_w, n, from))
+	for e in [-1.0, 1.0]:
+		_then(func() -> void: _dam_parapets(root, s, e, half, crest_w, n))
+	_then(func() -> void: _dam_lifts(root, s, crest_w))
+
+
+## A quarter of the road along the crest.
+func _dam_road(s: Variant, half: float, crest_w: float, n: int, from: int) -> void:
+	for k in range(from, from + 16):
 		var a := lerpf(_a0(), _a1(), float(k) / n)
 		var b := lerpf(_a0(), _a1(), float(k + 1) / n)
 		_poly(s, PackedVector2Array([_arc(a, DAM_RAD - half), _arc(b, DAM_RAD - half), _arc(b, DAM_RAD + half), _arc(a, DAM_RAD + half)]), 0.0, Color(0.87, 0.865, 0.85))
@@ -1634,24 +1762,29 @@ func _dam_crest(root: Node2D) -> void:
 				p += Vector2(r.randf_range(-7, 7), r.randf_range(-7, 7))
 				pts.append(p)
 			_line(s, pts, 0.45, 0.7, Color(PENCIL, 0.35))
-	for e in [-1.0, 1.0]:
-		var edge := PackedVector2Array()
-		var par := PackedVector2Array()
-		for k in n + 1:
-			var a := lerpf(_a0(), _a1(), float(k) / n)
-			edge.append(_arc(a, DAM_RAD + e * half))
-			par.append(_arc(a, DAM_RAD + e * (crest_w - 4.0)))
-		_line(s, edge, 0.7, 2.6, RED)
-		for k in n:
-			_face(s, par[k], par[k + 1], 0.0, 0.0, 12.0, 12.0, CONC, 2)
-			s.post(par[k], 1.0, 11.0, 0.7, Color(PENCIL, 0.3), par[k + 1] - par[k])  # the parapet's panels
-		_line(s, par, 12.0, 1.4, Color(PENCIL, 0.85))
-		for k in range(3, n - 2, 6):
-			var c := par[k]
-			var u := (par[k + 1] - par[k]).normalized()
-			_box(s, _rect(c, u, 6, 6), 12.0, 26.0, CONC_D, CONC, 1)
-			depth.lamp(s, c, 26.0, -c.normalized() * e, 30.0, u)
-			_shine(root, c, -c.normalized() * e, 54.0)
+
+
+func _dam_parapets(root: Node2D, s: Variant, e: float, half: float, crest_w: float, n: int) -> void:
+	var edge := PackedVector2Array()
+	var par := PackedVector2Array()
+	for k in n + 1:
+		var a := lerpf(_a0(), _a1(), float(k) / n)
+		edge.append(_arc(a, DAM_RAD + e * half))
+		par.append(_arc(a, DAM_RAD + e * (crest_w - 4.0)))
+	_line(s, edge, 0.7, 2.6, RED)
+	for k in n:
+		_face(s, par[k], par[k + 1], 0.0, 0.0, 12.0, 12.0, CONC, 2)
+		s.post(par[k], 1.0, 11.0, 0.7, Color(PENCIL, 0.3), par[k + 1] - par[k])  # the parapet's panels
+	_line(s, par, 12.0, 1.4, Color(PENCIL, 0.85))
+	for k in range(3, n - 2, 6):
+		var c := par[k]
+		var u := (par[k + 1] - par[k]).normalized()
+		_box(s, _rect(c, u, 6, 6), 12.0, 26.0, CONC_D, CONC, 1)
+		depth.lamp(s, c, 26.0, -c.normalized() * e, 30.0, u)
+		_shine(root, c, -c.normalized() * e, 54.0)
+
+
+func _dam_lifts(root: Node2D, s: Variant, crest_w: float) -> void:
 	for k in 4:  # elevator towers on the upstream side
 		var a := lerpf(_a0() + 0.12, _a1() - 0.12, k / 3.0)
 		var c := _arc(a, DAM_RAD + crest_w + 18.0)
@@ -1669,87 +1802,91 @@ func _dam_crest(root: Node2D) -> void:
 ## gatehouse with a lay-by where there is room.
 func _dam_ends(root: Node2D) -> void:
 	var s = Depth.Solid.new(depth, true)
+	for e in [-1.0, 1.0]:
+		_then(func() -> void: _dam_end(root, s, e))
+	_then(func() -> void: s.build(root, depth.abs_mat))
+
+
+func _dam_end(root: Node2D, s: Variant, e: float) -> void:
 	var half := _half()
 	var crest_w := half + 40.0
 	var near := _near(root)
-	for e in [-1.0, 1.0]:
-		var a := _a0() if e < 0.0 else _a1()
-		var end := _arc(a, DAM_RAD)
-		var away := Vector2(sin(a), -cos(a)) if e < 0.0 else Vector2(-sin(a), cos(a))
-		var app := _approach(root, end, away, 300.0)
-		if app.size() < 4:
-			continue
-		var cn := away.orthogonal()
-		if cn.dot(-end) < 0.0:
-			cn = -cn  # (the canyon's side)
-		var walked := 0.0
-		for i in app.size() - 1:
-			var p := app[i]
-			var q := app[i + 1]
-			var u := (q - p).normalized()
-			var v := u.orthogonal()
-			if v.dot(cn) < 0.0:
-				v = -v
-			var l2 := walked + p.distance_to(q)
-			var fa := 1.0 - smoothstep(0.0, 230.0, walked)
-			var fb := 1.0 - smoothstep(0.0, 230.0, l2)
-			var sur := Color(0.87, 0.865, 0.85)
-			var fw := Color(0.93, 0.925, 0.91)
-			s.polyc(PackedVector2Array([p - v * half, q - v * half, q + v * half, p + v * half]), [0.0, 0.0, 0.0, 0.0], [Color(sur, fa), Color(sur, fb), Color(sur, fb), Color(sur, fa)])
-			for side in [-1.0, 1.0]:
-				s.polyc(PackedVector2Array([p + v * side * half, q + v * side * half, q + v * side * crest_w * lerpf(0.7, 1.0, fb), p + v * side * crest_w * lerpf(0.7, 1.0, fa)]), [0.0, 0.0, 0.0, 0.0], [Color(fw, fa), Color(fw, fb), Color(fw, fb * 0.6), Color(fw, fa * 0.6)])
-				s.line(p + v * side * (half - 9), q + v * side * (half - 9), 0.5, 0.5, 1.6, Color(1, 1, 1, 0.95 * fb))
-				s.line(p + v * side * 2.4, q + v * side * 2.4, 0.5, 0.5, 1.4, Color(0.92, 0.74, 0.18, 0.95 * fb))
-			if i % 2 == 0 and fa > 0.2:
-				var gp := p + v * r.randf_range(-half + 4, half - 4)
-				s.line(gp, gp + u * 1.6, 0.4, 0.4, 1.3, Color(PENCIL, 0.15 * fa))
-			# the stone wall on the canyon's side, the retaining wall on the hill's, both lowering to nothing
-			var wa := 9.0 * (1.0 - smoothstep(150.0, 230.0, walked))
-			var wb := 9.0 * (1.0 - smoothstep(150.0, 230.0, l2))
-			if walked > 6.0 and wa > 0.3:
-				var sa := p + v * (crest_w - 6.0)
-				var sb := q + v * (crest_w - 6.0)
-				_face(s, sa, sb, 0.0, 0.0, wa, wb, Color(0.86, 0.83, 0.77), 0)
-				if i % 2 == 0:
-					s.post(sa, 0.5, wa - 0.5, 0.7, Color(PENCIL, 0.4), u)
-				var ra := p - v * (crest_w - 6.0)
-				var rb := q - v * (crest_w - 6.0)
-				_face(s, ra, rb, 0.0, 0.0, wa * 1.6, wb * 1.6, Color(0.82, 0.78, 0.72), 0)
-				if i % 3 == 0:
-					s.post(ra, 0.5, wa * 1.6 - 0.5, 0.7, Color(PENCIL, 0.4), u)
-			walked = l2
-		# the joint across the road where the crest ends
-		var rad := end.normalized()
-		var tg := rad.orthogonal()
-		_poly(s, _rect(end, rad, crest_w - 4, 3), 0.6, Color(0.42, 0.43, 0.46))
-		for q in int((crest_w - 6) * 2.0 / 7.0):
-			var qp := end + rad * (-crest_w + 6.0 + q * 7.0)
-			s.line(qp - tg * 3, qp + tg * 3, 0.8, 0.8, 0.8, Color(PENCIL, 0.6))
-		# the pylons: stepped towers with fluting, a lamp on top
+	var a := _a0() if e < 0.0 else _a1()
+	var end := _arc(a, DAM_RAD)
+	var away := Vector2(sin(a), -cos(a)) if e < 0.0 else Vector2(-sin(a), cos(a))
+	var app := _approach(root, end, away, 300.0)
+	if app.size() < 4:
+		return
+	var cn := away.orthogonal()
+	if cn.dot(-end) < 0.0:
+		cn = -cn  # (the canyon's side)
+	var walked := 0.0
+	for i in app.size() - 1:
+		var p := app[i]
+		var q := app[i + 1]
+		var u := (q - p).normalized()
+		var v := u.orthogonal()
+		if v.dot(cn) < 0.0:
+			v = -v
+		var l2 := walked + p.distance_to(q)
+		var fa := 1.0 - smoothstep(0.0, 230.0, walked)
+		var fb := 1.0 - smoothstep(0.0, 230.0, l2)
+		var sur := Color(0.87, 0.865, 0.85)
+		var fw := Color(0.93, 0.925, 0.91)
+		s.polyc(PackedVector2Array([p - v * half, q - v * half, q + v * half, p + v * half]), [0.0, 0.0, 0.0, 0.0], [Color(sur, fa), Color(sur, fb), Color(sur, fb), Color(sur, fa)])
 		for side in [-1.0, 1.0]:
-			var pc := _arc(a - e * 0.012, DAM_RAD + side * (crest_w - 7.0))
-			_box(s, _rect(pc, tg, 9, 9), 0.0, 46.0, CONC_D, CONC, 3)
-			_box(s, _rect(pc, tg, 7, 7), 46.0, 58.0, CONC_D, CONC, 1)
-			_box(s, _rect(pc, tg, 4.5, 4.5), 58.0, 64.0, CONC_D, Color(0.82, 0.78, 0.7), 0)
-			for q in 3:
-				s.post(pc + tg * (-5.0 + q * 5.0) + rad * side * 9.2, 4.0, 42.0, 0.8, Color(PENCIL, 0.4), tg)
-			_cyl(s, pc, 3.5, 64.0, 70.0, Color(0.85, 0.75, 0.4), Color(1.0, 0.92, 0.6), 8)
-		# a sign on the canyon's side, a gatehouse with a lay-by beyond it where there is room
-		if app.size() > 22:
-			var sp := app[20] + cn * (crest_w + 14.0)
-			if near.dist(sp) > half + 20.0:
-				s.post(sp, 0.0, 26.0, 1.4, Color(0.4, 0.42, 0.46), away)
-				_box(s, _rect(sp, away, 11, 2), 22.0, 34.0, Color(0.5, 0.35, 0.2), Color(0.62, 0.42, 0.24), 0)
-		if app.size() > 30:
-			var gc := app[26] + cn * (half + 70.0)
-			var gu := (app[28] - app[24]).normalized()
-			if near.dist(gc) > half + 40.0 and not Geometry2D.is_point_in_polygon(gc, _canyon_outline()):
-				var bay := _rect(gc - cn * 26.0, gu, 60, 14)
-				_poly(s, bay, 0.3, Color(0.88, 0.87, 0.85))
-				_line(s, bay, 0.4, 1.0, Color(PENCIL, 0.5), true)
-				_box(s, _rect(gc + cn * 6.0, gu, 15, 11), 0.0, 18.0, Color(0.82, 0.76, 0.66), Color(0.6, 0.38, 0.3), 3)
-				_car(s, gc - cn * 26.0 + gu * 22.0, gu.angle(), 0.3, Color(0.25, 0.35, 0.55))
-	s.build(root, depth.abs_mat)
+			s.polyc(PackedVector2Array([p + v * side * half, q + v * side * half, q + v * side * crest_w * lerpf(0.7, 1.0, fb), p + v * side * crest_w * lerpf(0.7, 1.0, fa)]), [0.0, 0.0, 0.0, 0.0], [Color(fw, fa), Color(fw, fb), Color(fw, fb * 0.6), Color(fw, fa * 0.6)])
+			s.line(p + v * side * (half - 9), q + v * side * (half - 9), 0.5, 0.5, 1.6, Color(1, 1, 1, 0.95 * fb))
+			s.line(p + v * side * 2.4, q + v * side * 2.4, 0.5, 0.5, 1.4, Color(0.92, 0.74, 0.18, 0.95 * fb))
+		if i % 2 == 0 and fa > 0.2:
+			var gp := p + v * r.randf_range(-half + 4, half - 4)
+			s.line(gp, gp + u * 1.6, 0.4, 0.4, 1.3, Color(PENCIL, 0.15 * fa))
+		# the stone wall on the canyon's side, the retaining wall on the hill's, both lowering to nothing
+		var wa := 9.0 * (1.0 - smoothstep(150.0, 230.0, walked))
+		var wb := 9.0 * (1.0 - smoothstep(150.0, 230.0, l2))
+		if walked > 6.0 and wa > 0.3:
+			var sa := p + v * (crest_w - 6.0)
+			var sb := q + v * (crest_w - 6.0)
+			_face(s, sa, sb, 0.0, 0.0, wa, wb, Color(0.86, 0.83, 0.77), 0)
+			if i % 2 == 0:
+				s.post(sa, 0.5, wa - 0.5, 0.7, Color(PENCIL, 0.4), u)
+			var ra := p - v * (crest_w - 6.0)
+			var rb := q - v * (crest_w - 6.0)
+			_face(s, ra, rb, 0.0, 0.0, wa * 1.6, wb * 1.6, Color(0.82, 0.78, 0.72), 0)
+			if i % 3 == 0:
+				s.post(ra, 0.5, wa * 1.6 - 0.5, 0.7, Color(PENCIL, 0.4), u)
+		walked = l2
+	# the joint across the road where the crest ends
+	var rad := end.normalized()
+	var tg := rad.orthogonal()
+	_poly(s, _rect(end, rad, crest_w - 4, 3), 0.6, Color(0.42, 0.43, 0.46))
+	for q in int((crest_w - 6) * 2.0 / 7.0):
+		var qp := end + rad * (-crest_w + 6.0 + q * 7.0)
+		s.line(qp - tg * 3, qp + tg * 3, 0.8, 0.8, 0.8, Color(PENCIL, 0.6))
+	# the pylons: stepped towers with fluting, a lamp on top
+	for side in [-1.0, 1.0]:
+		var pc := _arc(a - e * 0.012, DAM_RAD + side * (crest_w - 7.0))
+		_box(s, _rect(pc, tg, 9, 9), 0.0, 46.0, CONC_D, CONC, 3)
+		_box(s, _rect(pc, tg, 7, 7), 46.0, 58.0, CONC_D, CONC, 1)
+		_box(s, _rect(pc, tg, 4.5, 4.5), 58.0, 64.0, CONC_D, Color(0.82, 0.78, 0.7), 0)
+		for q in 3:
+			s.post(pc + tg * (-5.0 + q * 5.0) + rad * side * 9.2, 4.0, 42.0, 0.8, Color(PENCIL, 0.4), tg)
+		_cyl(s, pc, 3.5, 64.0, 70.0, Color(0.85, 0.75, 0.4), Color(1.0, 0.92, 0.6), 8)
+	# a sign on the canyon's side, a gatehouse with a lay-by beyond it where there is room
+	if app.size() > 22:
+		var sp := app[20] + cn * (crest_w + 14.0)
+		if near.dist(sp) > half + 20.0:
+			s.post(sp, 0.0, 26.0, 1.4, Color(0.4, 0.42, 0.46), away)
+			_box(s, _rect(sp, away, 11, 2), 22.0, 34.0, Color(0.5, 0.35, 0.2), Color(0.62, 0.42, 0.24), 0)
+	if app.size() > 30:
+		var gc := app[26] + cn * (half + 70.0)
+		var gu := (app[28] - app[24]).normalized()
+		if near.dist(gc) > half + 40.0 and not Geometry2D.is_point_in_polygon(gc, _canyon_outline()):
+			var bay := _rect(gc - cn * 26.0, gu, 60, 14)
+			_poly(s, bay, 0.3, Color(0.88, 0.87, 0.85))
+			_line(s, bay, 0.4, 1.0, Color(PENCIL, 0.5), true)
+			_box(s, _rect(gc + cn * 6.0, gu, 15, 11), 0.0, 18.0, Color(0.82, 0.76, 0.66), Color(0.6, 0.38, 0.3), 3)
+			_car(s, gc - cn * 26.0 + gu * 22.0, gu.angle(), 0.3, Color(0.25, 0.35, 0.55))
 
 
 ## The power plant at the foot of the face: two long wings either side of the river, transformers on their

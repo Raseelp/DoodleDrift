@@ -9,6 +9,14 @@ const BLUE := Color(0.12, 0.36, 1.0)
 const LONG := 5.085  # the model's whole length, m
 
 static var glow_tex: GradientTexture2D
+static var CELLS := _cells()  # the triangles of the eight shapes of a side
+
+
+static func _cells() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for k in range(0, 32, 4):
+		out.append_array(PackedInt32Array([k, k + 1, k + 2, k, k + 2, k + 3]))
+	return out
 
 
 ## How bright each side is now, 0..1: (red, blue).
@@ -67,6 +75,8 @@ static func lamps(n: Node2D, t: float, rel: float, length: float, tilt: float, f
 		var e := 1.0 if k == 0 else -1.0
 		var col := RED if k == 0 else BLUE
 		var a := on[k] * fade
+		var all := PackedVector2Array()  # (sent in one go: each cell by itself was eight things to draw)
+		var cols := PackedColorArray()
 		for j in 4:
 			var t0 := 0.05 + j * 0.245
 			var pts := PackedVector2Array()
@@ -74,8 +84,11 @@ static func lamps(n: Node2D, t: float, rel: float, length: float, tilt: float, f
 			for c: Array in [[0.0, 0.0], [0.215, 0.0], [0.215, 1.0], [0.0, 1.0]]:
 				pts.append(_at(_arm(t0 + float(c[0]), c[1], e), rel, m, tilt))
 				core.append(_at(_arm(t0 + 0.05 + float(c[0]) * 0.55, 0.25 + float(c[1]) * 0.5, e), rel, m, tilt))
-			n.draw_colored_polygon(pts, Color(col.lerp(Color.WHITE, 0.25), a))
-			n.draw_colored_polygon(core, Color(1.0, 0.95, 0.94, a) if k == 0 else Color(0.93, 0.97, 1.0, a))
+			for one: Array in [[pts, Color(col.lerp(Color.WHITE, 0.25), a)], [core, Color(1.0, 0.95, 0.94, a) if k == 0 else Color(0.93, 0.97, 1.0, a)]]:
+				all.append_array(one[0])
+				for c in 4:
+					cols.append(one[1])
+		RenderingServer.canvas_item_add_triangle_array(n.get_canvas_item(), CELLS, all, cols)
 		var mid := _at(_arm(0.55, 0.5, e), rel, m, tilt)
 		for q: Array in [[1.35, 0.6], [0.6, 0.55]]:
 			var r: float = float(q[0]) * m

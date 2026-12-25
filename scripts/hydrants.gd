@@ -488,7 +488,7 @@ func _room_at(i: int, side: float) -> bool:
 	var l: float = g.lens[i]
 	var place: String = g.street.district_at(l)
 	var cfg: Dictionary = g.street.DISTRICTS.get(place, {})
-	if not cfg.get("kerb", false) or float(cfg.get("pavement", 0.0)) < 15.0 or _style() == "rush" and place != "downtown":
+	if not cfg.get("kerb", false) or float(cfg.get("pavement", 0.0)) < 15.0 or _style() == "rush" and place not in ["downtown", "suburb"]:
 		return false
 	var road: PackedVector2Array = g.road
 	if i < 20 or i > road.size() - 45 or g.street._kept(road[i]):

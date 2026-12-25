@@ -17,6 +17,7 @@ const LEAVES := [Color(0.42, 0.64, 0.34), Color(0.34, 0.56, 0.36), Color(0.56, 0
 ## true while something is drawn the old way: thin pencil, flat on the page, as if the drawing had been left unfinished
 ## (street.gd _in_pencil: a small share of the plots). Otherwise what stands is handed on as "stand" jobs.
 static var old := false
+static var trees: Array = []  # the kinds of tree (0..5, as in `tree`) that grow in the place being drawn; empty: all of them
 static var tall := 1.6  # how much higher than drawn flat a building stands (the city's apartments more)
 static var most := 1000.0  # the highest a building may be here before it hides the road (street.gd sets it for each plot)
 const TREES := 12
@@ -715,6 +716,8 @@ static func tree(jobs: Array, c: Vector2, rad: float, r: RandomNumberGenerator, 
 	if not old and (rad < 9.0 or r.randf() > 0.04):  # (one in a while is left in pencil)
 		if kind < 0:
 			kind = [0, 0, 0, 1, 1, 2, 2, 3, 4, 5][r.randi() % 10]
+			if not trees.is_empty() and kind not in trees:
+				kind = trees[(kind + int(rad)) % trees.size()]
 		jobs.append(["disc", c + SUN * rad * 0.55, rad * 0.85, Color(0.12, 0.12, 0.16, 0.1)])
 		var leaf: Color = LEAVES[r.randi() % LEAVES.size()]
 		if kind == 1:

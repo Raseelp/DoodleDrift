@@ -549,6 +549,7 @@ func factory(f: Dictionary, i: int, end_len: float, r: RandomNumberGenerator, la
 	var h := _height(hall, i, r.randf_range(42.0, 58.0), 30.0)
 	var tall := _height(_obox(stack, u, v, 10.0, 10.0), i, r.randf_range(130.0, 170.0), 60.0)
 	var tw := _new(_rect(f, 6.0, 16.0, w - 8.0, d * 0.8), h, end_len)
+	g.moving.smoke(stack, tall, end_len)
 	var pen := Ink.new(g.depth, f, r)
 	var down := _down()
 	var tint := Color(0.82, 0.5, 0.38) if r.randf() < 0.6 else Color(0.78, 0.66, 0.48)
@@ -564,7 +565,7 @@ func factory(f: Dictionary, i: int, end_len: float, r: RandomNumberGenerator, la
 		for e: float in [0.82, 0.9]:
 			pen.trace(Ink.ring(stack, 11.5, 8, down.angle() - 1.5, down.angle() + 1.5), [tall * e], 3.0)
 		var p := stack
-		for k in 5:  # smoke: curls, fainter as they rise
+		for k in 0 if g.moving.smokes() else 5:  # smoke: curls, fainter as they rise (on the open road it moves: roadside_life.gd)
 			p += Vector2.UP.rotated(g.YAW + 0.5) * (10.0 + k * 5.0)
 			pen.trace(Ink.ring(p, 8.0 + k * 3.4, 14, r.randf() * TAU, r.randf_range(8.0, 11.0)), [tall + 10.0 + k * 12.0], 2.2, Color(Ink.INK, 0.55 - k * 0.09))]], tw, pen, later)
 
@@ -685,11 +686,18 @@ func update(delta: float) -> void:
 				if not tw.has("merged") and not still.has(tw["node"]):
 					tw["node"].visible = false
 		look = near
+	else:
+		tick += 1
+	var turn := tick
 	for tw in look:
 		if tw.has("merged"):  # (drawn by its patch)
 			keep.append(tw)
 			continue
 		var node: Node2D = tw["node"]
+		turn += 1
+		if not g.roams and turn % 4 != 0 and tick > 8 and not node.visible:  # (what comes into sight is well outside it yet: they take turns)
+			keep.append(tw)
+			continue
 		if float(tw["end_len"]) < behind:
 			node.queue_free()
 			continue

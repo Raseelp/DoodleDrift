@@ -22,6 +22,7 @@ const FALLS := [230.0, 620.0]  # (from this many px behind, and all of it from h
 const WIDE_OUT := 30.0  # px it is carried out there
 const CLOSING := 26.0  # px/s it comes closer by at the end
 const NEAR := 135.0  # px: this near it has a hand on you
+const ON_SIGHT := 270.0  # px it stays behind you over the big bridge and the dam
 const FILL := 4.4  # s of that until it has you,
 const FILL_SLOW := 1.8  # s when you hardly move,
 const DRAIN := 3.0  # and s to shake off a full one
@@ -139,6 +140,8 @@ func _hunt(h: Hands, right: float, half: float) -> void:
 	var hard := sqrt(minf(1.0, ran_t / GROWS))
 	var more := lerpf(lerpf(PLAIN[0], PLAIN[1], hard) * smoothstep(0.0, SOFT_FOR, ran_t + 3.0), lerpf(DRIFTED[0], DRIFTED[1], hard), _drifting())
 	more += HURRY * smoothstep(FALLS[0], FALLS[1], gap)
+	if g.on_sight(g._progress_len()):  # (nobody can drift on the big bridge, so nobody could get away there: it only follows)
+		more = clampf((gap - ON_SIGHT) * 0.4, -60.0, 50.0)
 	if g.escape != null and g.escape.after < BACK_IN:
 		more = lerpf(LEFT, more, smoothstep(0.0, BACK_IN, g.escape.after))
 	h.ease = (drove[clampi(h.k + 1, 0, drove.size() - 1)] + more) / maxf(60.0, h.top_at[mini(h.k + 1, h.n - 1)])

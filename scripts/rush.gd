@@ -225,6 +225,8 @@ func _pick_block() -> String:
 
 ## As drift.gd's, with a station when one is due, and without the notes, cones and boxes.
 func _grow_road(ahead := 2300.0) -> void:
+	if OpenGround.More.GROUND:
+		ahead = maxf(ahead, OpenGround.ROAD_AHEAD)
 	if state == "rest":
 		ahead = 3600.0
 	var t0 := Time.get_ticks_usec()
@@ -238,6 +240,9 @@ func _grow_road(ahead := 2300.0) -> void:
 		var start := road.size() - 1
 		var station := _stop_here()
 		var placed := not station.is_empty()
+		if not placed:
+			var sight := _sight_now()
+			placed = sight != "" and _try_sight(sight)
 		if not placed:
 			for attempt in 8:
 				var kind := _pick_block()
@@ -259,7 +264,7 @@ func _grow_road(ahead := 2300.0) -> void:
 			_fallback()
 			history.append("fallback")
 		var kind_now: String = "station" if not station.is_empty() else String(history[history.size() - 1])
-		if kind_now in ["bigbridge", "dam"]:
+		if kind_now in ["bigbridge", "dam"] and street.pending_wonder.is_empty():  # (dev: the forced ones)
 			_wonder(kind_now, start)
 		plan.laid(start, kind_now)
 		if cans != null and station.is_empty():
@@ -293,6 +298,8 @@ func _grow_road(ahead := 2300.0) -> void:
 			_page_things(start)
 		street.on_block(start)
 		mountains.on_block(start)
+		open_ground.on_block(start)
+		moving.on_block(start)
 		depth.on_block(start)
 		if station.is_empty():
 			crowd.on_block(start)
@@ -311,7 +318,17 @@ func _stop_here() -> Dictionary:
 		if WITH["stations"]:
 			return plan.lay_station()
 		_new_place()
+	elif plan.change_due():
+		plan.change()
 	return {}
+
+
+## None with the police behind you on that stretch (no drifting there, so no getting away), and none right before a station.
+func _sight_now() -> String:
+	var kind := super._sight_now()
+	if kind == "" or cops != null and rival.event_at(plan.stretch) == "police" or plan._due() - plan._since() < (19.0 if kind == "bigbridge" else 12.0):
+		return ""
+	return kind
 
 
 func _add_stop(station: Dictionary) -> void:
@@ -441,7 +458,7 @@ func _ambience_here() -> String:
 	if night != null and state in ["play", "rest"] and not road.is_empty():
 		if night.rain > 0.35:
 			return "rain"
-		if night.dark > 0.55 and plan_place() in ["highway", "pass", "industrial"]:
+		if night.dark > 0.55 and plan_place() in ["highway", "pass", "industrial", "suburb"]:
 			return "night"
 	return super._ambience_here()
 

@@ -93,6 +93,7 @@ func _new_place() -> void:
 
 
 func _stop_here() -> Dictionary:
+	plan.dry = goal < INF and lens[lens.size() - 1] > goal - LEADS - EARLY - DRY - 5000.0  # (a port begun now would have to end at once)
 	if _near() and plan.place == "docks":
 		_new_place()
 	if safe == null and goal < INF and lens[lens.size() - 1] > goal - LEADS - EARLY:
@@ -101,6 +102,12 @@ func _stop_here() -> Dictionary:
 			st["cuts"] = [-Safe.EDGE, Safe.EDGE]
 			return st
 	return super._stop_here()
+
+
+## Not where the garage should come.
+func _sight_now() -> String:
+	var kind := super._sight_now()
+	return kind if kind == "" or lens[lens.size() - 1] + (4400.0 if kind == "bigbridge" else 2100.0) < goal - LEADS - EARLY - 1200.0 else ""
 
 
 func _add_stop(st: Dictionary) -> void:

@@ -83,7 +83,7 @@ func _signs(st: Dictionary, jobs: Array) -> void:
 	var way: Vector2 = st["way"]
 	var back: Vector2 = st["back"]
 	var along := Vector2.RIGHT.rotated(g.YAW)  # (across the screen: it is read from here, not from the car)
-	var tint: Color = {"downtown": Color(0.22, 0.42, 0.72), "docks": Color(0.22, 0.42, 0.72), "highway": Color(0.2, 0.52, 0.38), "pass": Color(0.56, 0.38, 0.24)}.get(st["place"], Color(0.82, 0.5, 0.18))
+	var tint: Color = {"downtown": Color(0.22, 0.42, 0.72), "docks": Color(0.22, 0.42, 0.72), "highway": Color(0.2, 0.52, 0.38), "pass": Color(0.56, 0.38, 0.24), "suburb": Color(0.62, 0.3, 0.42)}.get(st["place"], Color(0.82, 0.5, 0.18))
 	var half: float = st["half"]
 	Sites.board(jobs, Vector2(st["c"]) - way * 408.0 + back * (half + 36.0), along, "", 1.0 if way.dot(along) > 0.0 else -1.0, tint)
 	var o: Vector2 = Vector2(st["c"]) - way * 500.0 + back * half * 0.35

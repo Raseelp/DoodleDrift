@@ -66,9 +66,17 @@ func on_block(from: int) -> void:
 			_crowd(c)
 	var a: float = g.lens[from]
 	var b: float = g.lens[g.lens.size() - 1]
-	if g.street.district_at((a + b) * 0.5) == "downtown":
+	if g.street.district_at((a + b) * 0.5) in ["downtown", "suburb"]:
 		for k in rng.randi_range(1, 3):
 			_walker(rng.randf_range(a, b))
+
+
+## Someone standing at p, for as long as the road's length l is there.
+func stand_at(p: Vector2, l: float) -> void:
+	var n := people.size()
+	_add(l, 1.0, 0.0, 0.0)
+	if people.size() > n:
+		people[-1]["p"] = p
 
 
 ## The strip beside the road at length l where people can stand: from just off the edge to where the plots
@@ -99,6 +107,8 @@ func _walker(l: float) -> void:
 
 
 func _add(l: float, side: float, off: float, walk: float) -> void:
+	if walk != 0.0 and _no_walk(l):
+		return
 	var p := _spot(l, side, off)
 	for z in g.street.keep_clear:  # never on the start page's writing
 		if (z as Rect2).grow(20.0).has_point(p):
@@ -110,6 +120,22 @@ func _add(l: float, side: float, off: float, walk: float) -> void:
 		"segs": StartPage._segments(StartPage._doodle(kind, rng)),
 		"cheer": StartPage._segments(StartPage._doodle("cheer", rng)) if rng.randf() < 0.45 else PackedVector2Array(),
 		"len": l, "walk": walk, "side": side, "off": off, "jump": rng.randf() * TAU})
+
+
+## Whether the road at length l runs past a petrol station: hedges and the way in there, no pavement to walk on.
+func _no_walk(l: float) -> bool:
+	for sk: Array in g.street.no_walk:
+		if l > float(sk[0]) - 20.0 and l < float(sk[1]) + 20.0:
+			return true
+	return false
+
+
+## Which way along the road the nearer end of the petrol station's stretch at length l is.
+func _way_out(l: float) -> float:
+	for sk: Array in g.street.no_walk:
+		if l > float(sk[0]) - 20.0 and l < float(sk[1]) + 20.0:
+			return 1.0 if l > (float(sk[0]) + float(sk[1])) * 0.5 else -1.0
+	return 1.0
 
 
 func _spot(l: float, side: float, off: float) -> Vector2:
@@ -175,9 +201,17 @@ func update(delta: float) -> void:
 			var face := (to - at).angle()
 			p["look"] = float(p["look"]) + wrapf(face - float(p["look"]), -PI, PI) * (1.0 - exp(-delta * float(p["rate"])))
 		elif float(p["walk"]) != 0.0:  # walkers stroll along the pavement, turning back now and then
-			p["len"] = float(p["len"]) + float(p["walk"]) * delta
-			if rng.randf() < delta * 0.05:
-				p["walk"] = -float(p["walk"])
+			var on := float(p["len"]) + float(p["walk"]) * delta
+			if not g.street.no_walk.is_empty() and _no_walk(on):
+				if not _no_walk(float(p["len"])):
+					p["walk"] = -float(p["walk"])
+				else:  # (it came while they were there: out by the nearer end, not to and fro on the spot)
+					p["walk"] = absf(float(p["walk"])) * _way_out(on)
+					p["len"] = float(p["len"]) + float(p["walk"]) * delta
+			else:
+				p["len"] = on
+				if rng.randf() < delta * 0.05:
+					p["walk"] = -float(p["walk"])
 			var np := _spot(float(p["len"]), float(p["side"]), float(p["off"]))
 			var want := (np - at).angle() if d2 > SEE * SEE else (car - at).angle()
 			p["p"] = np

@@ -110,6 +110,25 @@ def ambience(name, parts, db=-24.0, length=None):
     save(name, level(mix, db, loud=True), q=3, rate=32000)
 
 
+def calm(name, src, quiet, length, db):
+    """A background loop out of only the quiet stretches [a, b] of a recording, laid one over the end of the other in a changing order:
+    a cry in a loop comes round again and again for as long as the place lasts."""
+    x = load(src)
+    luck = np.random.default_rng(7)
+    c = SR  # each fades into the next over a second
+    t = np.linspace(0, np.pi / 2, c)
+    y = np.zeros(0)
+    k = 0
+    while len(y) < (length + 1.5) * SR:
+        a, b = quiet[k % len(quiet)]
+        long = luck.uniform(0.8, 1.0) * (b - a)
+        a += luck.uniform(0.0, b - a - long)
+        z = x[int(a * SR):int((a + long) * SR)]
+        y = np.concatenate([y[:-c], y[-c:] * np.cos(t) + z[:c] * np.sin(t), z[c:]]) if len(y) else z.copy()
+        k += 1
+    save(name, level(loop(y, 0.0, len(y) / SR), db, loud=True), q=3, rate=32000)
+
+
 kw = lambda kind, n=5: [K % ('%s_%03d' % (kind, i)) for i in range(n)]
 
 # ---------------------------------------------------------------- hits (all maps)
@@ -178,7 +197,7 @@ save('car/horn_4', level(part(load(B % '0258'), 0.02, 1.55), -16))
 ambience('amb/city', [[M % 2930, 0.0, 34.0, 1.0]], -24)
 ambience('amb/mall', [[M % 377, 0.0, 28.8, 1.0]], -24)
 ambience('amb/country', [[B % '0097', 40.0, 85.0, 1.0]], -26)
-ambience('amb/docks', [[B % 2573, 20.0, 65.0, 1.0]], -24)
+calm('amb/docks', B % 2573, [[69.0, 73.9], [94.0, 98.9], [101.0, 105.0]], 40.0, -32)  # (only the water: a gull screams all through the rest)
 ambience('amb/airport', [[M % 1589, 2.0, 40.0, 1.0]], -26)
 ambience('amb/winter', [[B % '0595', 10.0, 50.0, 1.0], [B % 1384, 0.0, 20.0, 0.35], [B % '0222', 60.0, 100.0, 0.5]], -25, length=40)
 save('amb/plane_land', level(part(load(M % 1576), 0.3, 7.6, fin=0.8, fout=1.5), -14))

@@ -305,6 +305,9 @@ static func _stand_ship(jobs: Array, c: Vector2, fwd: Vector2, side: Vector2, L:
 		parts.append([c + fwd * (house - hs * 1.9), func() -> void:
 			pen.drum(c + fwd * (house - hs * 1.9), maxf(3.5, B * 0.13), hh, hh + up * 1.15, hull, Color(0.28, 0.28, 0.32), -pen.away, 2.2)])
 		parts.sort_custom(func(a: Array, b: Array) -> bool: return (a[0] as Vector2).dot(pen.away) > (b[0] as Vector2).dot(pen.away))
+		if pen.rest != null:  # (a hundred containers at once were a stop of 46 to 59 ms on the phone)
+			pen.rest = parts
+			return
 		for p: Array in parts:
 			(p[1] as Callable).call())
 

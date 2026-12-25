@@ -50,6 +50,7 @@ void fragment() {
 		vec3 col = mix(vec3(0.978, 0.973, 0.957), c.rgb, clamp(0.28 + t.g * 0.5 + shade * 0.3, 0.0, 1.0));
 		COLOR = vec4(mix(col, vec3(0.15, 0.15, 0.19), max(t.r * 0.92, max(one, two) * 0.78)), c.a);
 	}
+	COLOR.rgb = mix(COLOR.rgb, vec3(0.978, 0.973, 0.957), max(0.0, fract(pic + 0.02) - 0.03) * 1.7);  // (pale: what stands far behind)
 	COLOR.a *= step(back, 0.0001);  // (seen edge-on, a face can have only some of its corners away: it was a long thin splinter)
 }
 """
@@ -66,10 +67,13 @@ static func material(depth: Node) -> ShaderMaterial:
 
 
 var r: RandomNumberGenerator
+var rest: Variant = null  # an array: whoever draws a very big thing may leave its parts here ([place, callable] each), to be drawn over the next frames (street.gd)
 var v := PackedVector2Array()
 var c := PackedColorArray()
 var uv := PackedVector2Array()
 var cu := PackedFloat32Array()
+var quiet := false  # no shop signs on this house (a school, a hotel)
+var pale := 0.0  # 0..0.45: how much of the paper it turns to (open_ground.gd; carried in the picture's number, which the shader rounds)
 var bold := false  # what is drawn now is a sign: in solid paint, as strong as the car
 var o: Vector2  # the ground under it: the heights at its lot's corners, smoothed across
 var ux: Vector2
@@ -118,7 +122,7 @@ func _corner(p: Vector2, h: float, t: Vector2, pic: int, col: Color, sh: float, 
 	c.append(col)
 	uv.append(t)
 	cu.append(h + ground(p))
-	cu.append(pic)
+	cu.append(pic + pale)
 	cu.append(3.0 if bold else sh)
 	cu.append(side)
 
@@ -261,7 +265,7 @@ func box(q: PackedVector2Array, h0: float, h1: float, pic: int, tint: Color, roo
 			out = -out
 		wall(a, b, h0, h1, out, pic, tint, true, line_w)
 	top(q, h1, roof_tint, line_w)
-	if lit != null and pic in [WINDOWS, GLASS, FINS, SHOPS, BRICK]:
+	if lit != null and not quiet and pic in [WINDOWS, GLASS, FINS, SHOPS, BRICK]:
 		_roof_board(q, h1, h1 - h0)
 
 
@@ -768,7 +772,7 @@ func _lit_disc(a: Vector2, b: Vector2, x: float, h: float, rad: float, out: Vect
 
 
 func _signs(a: Vector2, b: Vector2, h0: float, h1: float, out: Vector2, pic: int) -> void:
-	if not pic in [WINDOWS, GLASS, FINS, SHOPS, BRICK]:
+	if quiet or not pic in [WINDOWS, GLASS, FINS, SHOPS, BRICK]:
 		return
 	var q := RandomNumberGenerator.new()  # (its own dice: the map stays as it is)
 	q.seed = hash(Vector2i(a.round()) * 7 + Vector2i(b.round()))

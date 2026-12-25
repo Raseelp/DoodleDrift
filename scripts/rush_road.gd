@@ -3,7 +3,7 @@ extends RefCounted
 ## station is due: when a clean drive from the last one takes as much of a tank as that stretch is meant to.
 
 const Vehicles = preload("res://scripts/vehicles.gd")
-const PLACES := ["downtown", "docks", "highway", "pass", "industrial"]
+const PLACES := ["downtown", "docks", "highway", "pass", "industrial", "suburb"]
 ## How wide the road is there, against the usual, and how often each kind of bend comes (block() below has the new ones;
 ## the others are drift.gd's).
 const KINDS := {
@@ -12,16 +12,21 @@ const KINDS := {
 	"highway": {"w": 1.34, "b": {"long": 3.4, "sway": 2.6, "turnback": 2.4, "loop": 0.45, "constant": 1.6}},
 	"pass": {"w": 0.96, "b": {"uturn": 4.2, "switchback": 1.4, "constant": 1.4, "loop": 0.5, "hairpin": 1.4}},
 	"industrial": {"w": 1.04, "b": {"pad": 1.8, "constant": 2.0, "switchback": 2.0, "square": 1.4, "turnback": 1.2, "double_apex": 1.2}},
+	"suburb": {"w": 0.92, "b": {"square": 2.4, "zigzag": 2.0, "block": 1.8, "switchback": 1.8, "hairpin": 1.4, "double_apex": 1.0, "constant": 0.8}},
 }
 ## What can be passed on the way, for the little map (rush_stop.gd).
-const SIGHTS := ["loop"]  # (no big bridge and no dam: 260 and 110 m that are driven without a drift)
+const SIGHTS := ["loop"]  # (the big bridge and the dam: drift.gd _sight_now)
+const TWO_FROM := 44.0  # s: a stretch this long has two places, one after the other
 const BEND := 0.6  # (how much of the car's most turn a clean drive uses; set by a test driver's own times)
 const CAR := 17.0
 
 var g: Node  # rush.gd
 var r := RandomNumberGenerator.new()
 var place := ""
-var bag: Array = []
+var been: Array = []  # the places so far
+var place_from := 0.0  # the clean drive's time where this one began (without a big sight in it)
+var changed := -1  # the last stretch that had its second place
+var dry := false  # no port now (getaway.gd)
 var stretch := 0  # the stretch being laid
 var par := PackedFloat32Array()  # s of a clean drive to each road point since the start (beside g.road)
 var par_v := 0.0
@@ -43,37 +48,45 @@ func setup(game: Node) -> void:
 	g = game
 	r.randomize()
 	place = _draw_place()
+	been.append(place)
 
 
 func _draw_place() -> String:
 	if g.street != null and g.street.force != "":
 		return g.street.force
-	if stretch == 0 and g.WITH["in_town"]:
+	if been.is_empty() and g.WITH["in_town"]:
 		return "downtown"
+	var of: Array = PLACES
 	if g.rival != null and g.rival.event_at(stretch) == "race":  # (six cars want a wide road)
-		var wide: Array = g.rival.WIDE.filter(func(p: String) -> bool: return p != place)
-		return wide[r.randi() % wide.size()]
-	if bag == [place]:
-		bag.clear()  # (a race was there meanwhile)
-	if bag.is_empty():
-		bag = PLACES.duplicate()
-		for k in range(bag.size() - 1, 0, -1):
-			var j := r.randi() % (k + 1)
-			var t: String = bag[k]
-			bag[k] = bag[j]
-			bag[j] = t
-		if bag[bag.size() - 1] == place or stretch == 0 and bag[bag.size() - 1] == "docks":  # (behind the start line the sea would end in a corner)
-			bag.push_front(bag.pop_back())
-	if bag[bag.size() - 1] == place:
-		bag.push_front(bag.pop_back())
-	return bag.pop_back()
+		of = g.rival.WIDE
+	elif dry:
+		of = PLACES.filter(func(p: String) -> bool: return p != "docks")
+	return g.street.next_of(been, r, of)
 
 
 ## From the station just laid on, the road is in the next place.
 func next_place() -> void:
 	stretch += 1
+	_go_on()
+
+
+func _go_on() -> void:
 	place = _draw_place()
+	been.append(place)
+	place_from = par[par.size() - 1] if not par.is_empty() else 0.0
 	g.street.chapters.append([g.lens[g.lens.size() - 1] - 8.0, place])
+
+
+## Whether it is time for the second place of this stretch: about half way, and with enough of it left. (A race keeps its wide road.)
+func change_due() -> bool:
+	if not g.street.More.CHANGES or g.street.force != "" or changed == stretch or par.is_empty() or _due() < TWO_FROM or g.rival != null and g.rival.event_at(stretch) == "race":
+		return false
+	return par[par.size() - 1] - place_from >= _due() * 0.46 and _due() - _since() > 15.0
+
+
+func change() -> void:
+	changed = stretch
+	_go_on()
 
 
 func width() -> float:
@@ -175,7 +188,9 @@ func laid(from: int, kind: String) -> void:
 		mine += t[q]
 	if _since() > 4.0:
 		pace = (g.lens[n - 1] - at0) / _since()
-	if kind in SIGHTS:
+	if kind in ["bigbridge", "dam"]:
+		place_from += par[n - 1] - par[mini(from, n - 1)]
+	if kind in SIGHTS or kind in ["bigbridge", "dam"]:
 		sights.append([g.lens[(from + n) / 2], kind, g.road[(from + n) / 2]])
 
 

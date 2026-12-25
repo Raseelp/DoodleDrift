@@ -111,6 +111,7 @@ Each part ends with our bug pass and then the performance chat. Each has its own
 - Robots that slide in the rush or the chase often end over the red line: three seconds is long there. To be felt on the phone.
 
 ### Part 4. A fuller open road (plan B, section 5)
+**Planned as one piece on 2026-12-25: [open-road-plan.md](open-road-plan.md) wins over what follows here.**
 - The whole list of plan B, one thing at a time: first trains, boats, birds, the big wheel and new hills, then planes, tractors, wind turbines, market stalls and the suburb.
 - It must look like the same artist drew it: same pen, same kind of drawings. Drawings the game already has may be used again, but not so often that it shows.
 - Everything stays clear of the road's edge.
