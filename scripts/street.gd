@@ -60,6 +60,7 @@ const Ink = preload("res://scripts/ink.gd")
 const Brush = preload("res://scripts/brush.gd")
 const Kit4 = preload("res://scripts/street_kit4.gd")
 const PENCIL := Color(0.22, 0.22, 0.26)
+var mouths: Array = []  # where side streets meet the road: [side, from, to] (hydrants.gd keeps off them)
 const KERB := 7.0  # the kerb stone's width outside the road edge
 const DEBUG_PLOTS := false  # dev: draw the plots' outlines (they are filled in step 2)
 static var bake := true  # draw each piece once into an image (a SubViewport rendered once) instead of a node of drawings
@@ -228,6 +229,7 @@ func on_block(from: int) -> void:
 				plots[-1]["shore"] = wd["shore"]
 		piece["tasks"].append(func(): (wd["build"] as Callable).call(layer, _later))
 	var start_len: float = g.lens[from]
+	piece["start_len"] = start_len
 	var end_len: float = g.lens[m - 1]
 	# the piece may cross a district change; dress each part as its own district
 	var a := from
@@ -424,7 +426,7 @@ func _stand_up(piece: Dictionary) -> bool:
 			big.append([at, jb])
 			continue
 		var seen := at.rotated(-g.YAW)
-		var key := Vector2i(floori(seen.x / band.x), floori(seen.y / band.y))
+		var key := Vector3i(floori(seen.x / band.x), floori(seen.y / band.y), 1 if g.depth.covers(at, true) else 0)  # (what a raised road hides apart from the rest)
 		if not strips.has(key):
 			strips[key] = []
 		(strips[key] as Array).append([at, jb])
@@ -437,20 +439,20 @@ func _stand_up(piece: Dictionary) -> bool:
 	for e: Array in big:
 		var foot: PackedVector2Array = e[1][1]
 		_more.append(func() -> void: _stand_some([e], foot, float(e[1][2]), end_len, null, {}))
-	for key: Vector2i in strips:
+	for key: Vector3i in strips:
 		var list: Array = strips[key]
 		list.sort_custom(func(a: Array, b: Array) -> bool: return (a[0] as Vector2).dot(Ink.away) > (b[0] as Vector2).dot(Ink.away))
-		var o := (Vector2(key) * band).rotated(g.YAW)
+		var o := (Vector2(key.x, key.y) * band).rotated(g.YAW)
 		var u := Vector2(band.x, 0).rotated(g.YAW)
 		var v := Vector2(0, band.y).rotated(g.YAW)
-		_more.append(func() -> void: _stand_some(list, PackedVector2Array([o, o + u, o + u + v, o + v]), 0.0, end_len, null, {}))  # (too low to hide the road: never faded)
+		_more.append(func() -> void: _stand_some(list, PackedVector2Array([o, o + u, o + u + v, o + v]), 0.0, end_len, null, {}, key.z))  # (too low to hide the road: never faded)
 	return true
 
 
-func _stand_some(list: Array, foot: PackedVector2Array, h: float, end_len: float, pen: RefCounted, tw: Dictionary) -> void:
+func _stand_some(list: Array, foot: PackedVector2Array, h: float, end_len: float, pen: RefCounted, tw: Dictionary, low := -1) -> void:
 	if pen == null:
 		pen = Ink.new(g.depth, {}, RandomNumberGenerator.new())
-		tw = g.towers._new(foot, h, end_len, false)
+		tw = g.towers._new(foot, h, end_len, false, low)
 	else:
 		g.depth.settle()
 	var n := 0.0
@@ -1196,6 +1198,9 @@ func _side_road(jobs: Array, i: int, side: float, cfg: Dictionary, gaps: Diction
 	# the main kerb opens for it
 	var half := int((w * 0.5 + rad) / g.STEP) + 1
 	gaps[side].append([g.lens[maxi(0, i - half)], g.lens[mini(g.lens.size() - 1, i + half)]])
+	mouths.append([side, gaps[side][-1][0], gaps[side][-1][1]])
+	while mouths.size() > 1 and float(mouths[0][2]) < g.lens[0]:
+		mouths.pop_front()
 	# its two kerbs: a rounded corner out of the main kerb, then straight away
 	for e: float in [-1.0, 1.0]:
 		var p := PackedVector2Array()

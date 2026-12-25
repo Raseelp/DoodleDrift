@@ -16,6 +16,7 @@ var r := RandomNumberGenerator.new()
 var todo: Array = []  # {a, b: the hours it lasts, rain, mist, storm}
 var dry := {}  # the car's own numbers on a dry road
 var flash := 0.0
+var spare := Vector2(-1.0, -1.0)  # hours in which it is not to rain (keep_dry)
 var lit := -9.0  # s: when the last lightning was,
 var next := 4.0  # s until the next one
 var rolls: Array = []  # [s until it is heard, how far off]
@@ -47,6 +48,21 @@ func _add(a: float, long: float, rain: float, mist: float, thunder: bool) -> voi
 	todo.append({"a": a, "b": a + long, "rain": rain, "mist": mist, "storm": thunder})
 
 
+## No rain from hour a to b: what was to come then comes after it. False when it has begun already and goes on till then.
+func keep_dry(a: float, b: float) -> bool:
+	for w: Dictionary in todo:
+		if float(w["rain"]) > 0.0 and float(w["a"]) < b and float(w["b"]) > a and float(w["a"]) < g.night.hour + 0.5:
+			return false
+	var later := 0.0
+	for w: Dictionary in todo:  # (all that follows as well: they come one after the other)
+		if later == 0.0 and float(w["rain"]) > 0.0 and float(w["a"]) < b and float(w["b"]) > a:
+			later = b + 0.3 - float(w["a"])
+		w["a"] += later
+		w["b"] += later
+	spare = Vector2(a, b)
+	return true
+
+
 func step(delta: float) -> void:
 	var night: Night = g.night
 	var h := night.hour
@@ -58,6 +74,8 @@ func step(delta: float) -> void:
 			at -= k[0]
 			if at <= 0.0 or k == KINDS[-1]:
 				var from: float = maxf(h, float(todo[-1]["b"]) if not todo.is_empty() else h) + r.randf_range(0.4, 2.8)
+				if float(k[1]) > 0.0 and from < spare.y and from + 2.4 > spare.x:
+					from = spare.y + 0.3
 				_add(from, r.randf_range(0.8, 2.3), k[1] * r.randf_range(0.85, 1.0), k[2] * r.randf_range(0.6, 1.0), k[3])
 				break
 	var w: Dictionary = todo[0]

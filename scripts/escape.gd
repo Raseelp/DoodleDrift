@@ -1,13 +1,14 @@
 extends RefCounted
-## The chase's escape (docs/plans/D-chase-escape.md, agreed by Raseel 2026-12-24): drift points fill a gold rim round the police ring;
-## full, a tap on the ring is a burst of speed that leaves the police behind for some seconds. The rim is empty then, and the next one
-## costs more. The score itself is never touched. Off: chase.gd ESCAPE.
+## The chase's escape (docs/plans/D-chase-escape.md, agreed by Raseel 2026-12-24): drift points fill the flame in the police ring
+## (chase_gauge.gd); full, it is a button, and a tap on it is a burst of speed that leaves the police behind for some seconds. It runs out while it burns, and
+## drifting fills it meanwhile, so that a good drift makes the burst longer. The next one costs more. The score itself is never touched. Off: chase.gd ESCAPE.
 
 const DrawNode = preload("res://scripts/draw_node.gd")
 const Brush = preload("res://scripts/brush.gd")
-const FIRST := 3000.0  # drift points the first one costs,
-const MORE := 2000.0  # and how many more each one after it
-const LASTS := 3.5  # s
+const FIRST := 2000.0  # drift points the first one costs,
+const MORE := 1200.0  # and how many more each one after it
+const LASTS := 3.5  # s a full rim burns for,
+const REFILLS := 0.6  # and how much of what burns drifting can put back at the most (under 1: it always comes to an end)
 const FASTER := 1.45  # its top speed, against the car's own,
 const IN_BEND := 1.14  # and round a sharp bend, so that it throws nobody over a line
 const BENDS := [1.0 / 700.0, 1.0 / 300.0]  # (from here it holds back, and all it does from here)
@@ -16,8 +17,10 @@ const PUSH := 600.0  # px/s² it pulls with
 const COMES_DOWN := 1.6  # how quickly the speed is given back
 const MINDS := 0.45  # s ahead it sees the road's edge coming, all through the burst,
 const STEERS := 2.6  # and rad/s it is turned back from it by
-const REACH := 118.0  # px round the ring a tap counts in
-const KNOWN := "escape_done"  # [ui] in the save: it has been used once
+const REACH := 126.0  # px round the ring a tap counts in
+const TOLD := "escape_full"  # [ui] in the save: it has been full, and what fills it was said long enough before (chase_gauge.gd)
+const TOLD_FOR := 3.0  # s that line has to have stood in all
+const KNOWN := "escape_done"  # [ui] in older saves: it has been used, back when a card told of it
 
 var g: Node
 var got := 0.0  # drift points in the rim
@@ -25,7 +28,8 @@ var used := 0
 var burn := 0.0  # s left of the burst
 var after := 9.0  # s since it was over
 var last := 0.0  # the run's points when it last looked
-var known := true
+var told := true  # what fills it is not said again
+static var told_for := 0.0  # s it has been said, over new starts too
 var full_t := -1.0  # when the rim got full
 var fire: Node2D
 var fire_a := 0.0
@@ -33,7 +37,8 @@ var fire_a := 0.0
 
 func _init(game: Node) -> void:
 	g = game
-	known = bool(g._load().get_value("ui", KNOWN, false))
+	var cfg: ConfigFile = g._load()
+	told = bool(cfg.get_value("ui", KNOWN, false)) or bool(cfg.get_value("ui", TOLD, false))
 	fire = DrawNode.new()
 	fire.draw_fn = _draw_fire
 	fire.visible = false
@@ -50,7 +55,7 @@ func ready() -> bool:
 	return burn <= 0.0 and got >= costs()
 
 
-## How much of the rim is gold: it fills with drifting, and runs out while it burns.
+## How much of the rim is gold: it fills with drifting, and runs out while it burns (slower while you drift).
 func rim() -> float:
 	return burn / LASTS if burn > 0.0 else clampf(got / costs(), 0.0, 1.0)
 
@@ -72,26 +77,27 @@ func tap(p: Vector2, ring: Vector2) -> bool:
 	g._play("bov", -5.0)
 	g._play("swoosh", -5.0, 0.75, false)
 	Game.vibrate(35)
-	if not known:
-		known = true
-		var cfg: ConfigFile = g._load()
-		cfg.set_value("ui", KNOWN, true)
-		cfg.save(g.SAVE)
 	return true
 
 
 ## After the car has moved (chase.gd _drive).
 func step(delta: float) -> void:
 	var now: float = g._run_points()
+	var gain := maxf(0.0, now - last)
 	if burn <= 0.0 and got < costs():
-		got += maxf(0.0, now - last)
+		got += gain
 		if got >= costs():
 			full_t = g.clock
+			if not told and told_for >= TOLD_FOR:
+				told = true
+				var cfg: ConfigFile = g._load()
+				cfg.set_value("ui", TOLD, true)
+				cfg.save(g.SAVE)
 			g._play("clip", -4.0, 1.25, false)
 			Game.vibrate(15)
 	last = now
 	if burn > 0.0:
-		burn = maxf(0.0, burn - delta)
+		burn = clampf(burn - delta + minf(gain / costs() * LASTS, delta * REFILLS), 0.0, LASTS)
 	else:
 		after += delta
 	if burn <= 0.0 and after > 2.5:

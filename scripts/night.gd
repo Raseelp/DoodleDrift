@@ -313,6 +313,9 @@ func setup(game: Node) -> void:
 	glow.setup(self)
 	layer = CanvasLayer.new()
 	layer.layer = 3  # (over the drawing, under the gauge)
+	var over := preload("res://scripts/graphics.gd").over_world()
+	if over != null:
+		layer.custom_viewport = over
 	add_child(layer)
 	glass = ColorRect.new()
 	glass.mouse_filter = Control.MOUSE_FILTER_IGNORE

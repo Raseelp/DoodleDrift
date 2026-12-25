@@ -7,6 +7,11 @@ extends RefCounted
 
 const Vehicles = preload("res://scripts/vehicles.gd")
 const SOAKED := preload("res://scripts/rush_sky.gd").SOAKED
+## Tyres wet from a puddle (hydrants.gd), yours and everybody's, times what they do dry: how the drift bends the line, what pulls the tail
+## round, what steadies it, what the drift costs in speed; and how many degrees deeper it goes. (Tried on the city's laps: about a fifth
+## faster than on dry tyres, and into the walls no more often.)
+const SPLASHED := {"FLOW_TURN": 1.3, "SPRING": 1.2, "DAMP": 1.4, "SCRUB": 0.55, "deeper": 5.0}
+const SPLASHED_TOP := 1.12  # and how much quicker a driver goes through a bend for it
 const STEP := 14.0  # px between the points of a lap
 const DEEPEST := 1.12  # rad: the furthest it lets the tail out
 const ROOM := 62.0  # px from the road's middle it keeps within
@@ -125,6 +130,7 @@ func _pace(lap_s: float, carry: float) -> bool:
 
 # the same on a soaked road, for a race that gets wet: it goes from one to the other as the road does
 var wet := 0.0  # how wet the road is now (0..1)
+var slides := 0.0  # how wet a puddle has left its tyres (0..1)
 var top_wet := PackedFloat32Array()  # ([]: it never rains here)
 var show_wet := PackedFloat32Array()
 
@@ -396,11 +402,12 @@ func step(delta: float) -> void:
 	# thrown right off its way: it makes straight for it, a little further on
 	var astray := smoothstep(90.0, 160.0, absf(off_by - lane))
 	var home := clampf(3.0 * wrapf((home_to() - pos).angle() - vdir, -PI, PI), -3.0, 3.0)
-	var turns := float(hd["FLOW_TURN"]) * g_turn[i] * lerpf(1.0, SOAKED[0], wet)
+	var turns := float(hd["FLOW_TURN"]) * g_turn[i] * lerpf(1.0, SOAKED[0], wet) * lerpf(1.0, SPLASHED["FLOW_TURN"], slides)
 	var grip := turns * maxf(0.15, minf(1.0, speed / 150.0))
 	var most := sin(DEEPEST)
 	var want := asin(clampf(lerpf(speed * (bend + back), home, astray) / grip, -most, most)) * smoothstep(0.0, 90.0, speed)  # (what it needs)
 	var out := lerpf(_now(show, show_wet, j), _now(show, show_wet, j + 1), ahead - j) * smoothstep(60.0, 170.0, speed) * (1.0 - astray)  # (and what it likes)
+	out = clampf(out + signf(out) * deg_to_rad(SPLASHED["deeper"]) * slides * smoothstep(0.1, 0.4, absf(out)), -DEEPEST, DEEPEST)
 	var way_out := signf(out)
 	want = lerpf(want, way_out * maxf(absf(out), want * way_out), smoothstep(0.0, 0.3, absf(out)) * (1.0 - smoothstep(0.25, 0.6, -want * way_out)))
 	ask += (want - ask) * (1.0 - exp(-delta / 0.08))
@@ -413,8 +420,8 @@ func step(delta: float) -> void:
 	turn = lerpf(turn, home, astray)
 	var b := wrapf(heading - vdir, -PI, PI)
 	var w: float = slide["w"]
-	var spring: float = hd["SPRING"]
-	var damp := maxf(hd["DAMP"], 2.0 * float(hands["still"]) * sqrt(spring)) * lerpf(1.0, g_calm[i] * lerpf(1.0, SOAKED[2], wet), 0.5)
+	var spring: float = float(hd["SPRING"]) * lerpf(1.0, SPLASHED["SPRING"], slides)
+	var damp := maxf(hd["DAMP"], 2.0 * float(hands["still"]) * sqrt(spring)) * lerpf(1.0, g_calm[i] * lerpf(1.0, SOAKED[2], wet), 0.5) * lerpf(1.0, SPLASHED["DAMP"], slides)
 	var m := maxi(1, ceili(delta * 120.0))
 	var dt := delta / m
 	for q in m:
@@ -427,12 +434,12 @@ func step(delta: float) -> void:
 	heading = vdir + b
 	slip = absf(b)
 	# its speed: up to what it wants here, or down to it by sliding
-	var to := 0.0 if stopping else minf(_now(top_at, top_wet, k + 1) * ease, held_to)
+	var to := 0.0 if stopping else minf(_now(top_at, top_wet, k + 1) * ease * lerpf(1.0, SPLASHED_TOP, slides), held_to)
 	to = minf(to, lerpf(hd["SPEED"], 170.0, astray))
 	if speed < to:
 		speed = minf(speed + _pull(speed) * delta, to)
 	else:
-		speed = maxf(to, speed - BRAKE * g_slow[i] * lerpf(1.0, SOAKED[3], wet) * delta)
+		speed = maxf(to, speed - BRAKE * g_slow[i] * lerpf(1.0, SOAKED[3], wet) * lerpf(1.0, SPLASHED["SCRUB"], slides) * delta)
 	pos += (Vector2.from_angle(vdir) * speed + shove) * delta
 	if shove != Vector2.ZERO:
 		shove *= exp(-delta * 7.0)

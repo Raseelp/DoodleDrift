@@ -78,7 +78,7 @@ func draw(n: Node2D) -> void:
 			fx = RaceFx.thrown(n, rv.t, top, g.view, "duel" if rv.kind == "duel" else "six", String(rv.cars[0].car.id), String(rv.cars[0].car.title), ids, pr)
 		g.fx_zoom = fx[0]
 		g.fx_shake = fx[1]
-	_dial(n, low, beat)
+	_dial(n, low, beat, smoothstep(0.0, 1.0, g.cops.show_k) if g.cops != null else 0.0)
 	var sy := top + 24.0
 	if racing:
 		var paint: bool = RaceFx.ON and g.rival.t < RaceFx.THROWN_END.get("duel" if g.rival.kind == "duel" else "six", 3.7) + 0.6
@@ -96,12 +96,18 @@ func draw(n: Node2D) -> void:
 		_race_card(n)  # (after the stations block, so the card lies over it and "vs" is not covered)
 	_tag(n, low, beat)
 	_result(n)
+	_police(n)
 	Lino.night = false
 
 
 ## The round dial at the foot of the screen: E to F, the red under a quarter (the whole face dark red once the needle is in it),
 ## the pump in the middle, and round its paper rim the sun or the moon and what the sky is doing.
-func _dial(n: Node2D, low: bool, beat: float) -> void:
+## With the police behind you (k 0 .. 1) it steps up and opens, and their ring stands in it: petrol is always a needle that points, the
+## police always a ring that fills.
+func _dial(n: Node2D, low: bool, beat: float, k := 0.0) -> void:
+	if k > 0.0:
+		_dial_open(n, low, beat, k)
+		return
 	var c := Vector2(g.view.x * 0.5, g.view.y - _low() - 6.0)
 	var face := Lino.DEEP_RED.lerp(Lino.RED, 0.25 * beat) if low else Lino.INK
 	var rim := PackedVector2Array()
@@ -130,6 +136,175 @@ func _dial(n: Node2D, low: bool, beat: float) -> void:
 	n.draw_circle(c, 6.0, Lino.INK)
 	if g.night != null and g.WITH["sky_picture"]:
 		_sky(n, c)
+
+
+const STEPS_UP := 104.0  # px the dial steps up with the police behind you
+
+
+## The top of the dial with the ring in it.
+func dial_top() -> float:
+	return g.view.y - _low() - 6.0 - STEPS_UP - 184.0
+
+
+func _half(n: Node2D, c: Vector2, r: float, foot: float, col: Color, line := 0.0) -> void:
+	var p := PackedVector2Array([c + Vector2(-r, foot)])
+	for i in 33:
+		p.append(c + Vector2.from_angle(PI + i * PI / 32.0) * r)
+	p.append(c + Vector2(r, foot))
+	n.draw_colored_polygon(p, col)
+	if line > 0.0:
+		p.append(p[0])
+		n.draw_polyline(p, Lino.INK, line, true)
+
+
+func _dial_open(n: Node2D, low: bool, beat: float, k: float) -> void:
+	var c := Vector2(g.view.x * 0.5, g.view.y - _low() - 6.0 - STEPS_UP * k)
+	var foot := lerpf(1.0, 130.0 + _low(), k)
+	_half(n, c, lerpf(212.0, 184.0, k), foot, Lino.PAPER, 5.0)
+	_half(n, c, lerpf(168.0, 147.0, k), foot, Lino.DEEP_RED.lerp(Lino.RED, 0.25 * beat) if low else Lino.INK)
+	var a0 := PI * 1.1
+	var a1 := PI * 1.9
+	n.draw_arc(c, lerpf(128.0, 127.0, k), a0, lerpf(a0, a1, g.LOW), 12, Lino.RED, lerpf(30.0, 24.0, k), true)
+	for i in 21:
+		var d := Vector2.from_angle(lerpf(a0, a1, i / 20.0))
+		n.draw_line(c + d * (lerpf(148.0, 126.0, k) if i % 2 else lerpf(138.0, 117.0, k)), c + d * lerpf(160.0, 140.0, k), Lino.PAPER, 6.0 if i % 2 == 0 else 4.0)
+	var e0 := Vector2.from_angle(a0 + 0.22) * 98.0 + Vector2(0, 14)
+	var f0 := Vector2.from_angle(a1 - 0.22) * 98.0 + Vector2(0, 14)
+	Lino.text(n, "E", c + e0.lerp(Vector2(-121, 46), k), lerpf(40.0, 34.0, k), Lino.PAPER, 0)
+	Lino.text(n, "F", c + f0.lerp(Vector2(121, 46), k), lerpf(40.0, 34.0, k), Lino.PAPER, 0)
+	Lino.icon(n, "pump", c + Vector2(0, -78).lerp(Vector2(-116, 80), k), lerpf(1.3, 0.95, k), Lino.PAPER)
+	var shake := sin(g.clock * 61.0) * 0.012 * (1.0 if g.state == "play" and g.fuel > 0.0 else 0.0)
+	var d := Vector2.from_angle(lerpf(a0, a1, needle) + shake)
+	var wide := d.orthogonal() * lerpf(7.0, 13.0, k)
+	var tri := PackedVector2Array([c + d * 99.0 * k + wide, c + d * lerpf(150.0, 146.0, k), c + d * 99.0 * k - wide])
+	n.draw_colored_polygon(tri, Lino.RED.lerp(Color("ff5a3c"), k))
+	tri.append(tri[0])
+	n.draw_polyline(tri, Color(Lino.PAPER, k), 4.0, true)
+	n.draw_circle(c, 13.0 * (1.0 - k), Lino.PAPER)
+	n.draw_circle(c, 6.0 * (1.0 - k), Lino.INK)
+	if g.night != null and g.WITH["sky_picture"]:
+		_sky(n, c, lerpf(190.0, 165.5, k))
+	_ring_in(n, c + Vector2(0, 240.0 * (1.0 - k)), lerpf(0.8, 1.0, k))
+
+
+func _ring_in(n: Node2D, c: Vector2, k: float) -> void:
+	var u: float = g.cops.caught
+	var hot := u >= 0.75
+	var face := Lino.RED if hot else Lino.INK
+	if hot and g.state == "play":
+		k *= 1.0 + 0.035 * sin(g.clock * 9.0)
+	n.draw_set_transform(c, 0.0, Vector2(k, k))
+	n.draw_circle(Vector2.ZERO, 99.0, Lino.PAPER, true, -1.0, true)
+	n.draw_circle(Vector2.ZERO, 93.0, face, true, -1.0, true)
+	n.draw_arc(Vector2.ZERO, 68.0, 0.0, TAU, 48, Color("8f2010") if hot else Color("4a4754"), 26.0, true)
+	if u > 0.005:
+		n.draw_arc(Vector2.ZERO, 68.0, -PI * 0.5, -PI * 0.5 + TAU * u, maxi(3, int(48.0 * u)), Lino.PAPER if hot else Lino.RED, 26.0, true)
+	for i in 4:
+		var d := Vector2.from_angle(i * PI * 0.5)
+		n.draw_line(d * 53.0, d * 83.0, face, 5.0)
+	var pic := Lino.top_pic(g.cops.POLICE)
+	if pic != null:
+		n.draw_set_transform(c + Vector2(0, -22) * k, PI * 0.5, Vector2(k, k) * 62.0 / maxf(pic.get_width(), pic.get_height()))
+		n.draw_texture(pic, -pic.get_size() * 0.5)
+		n.draw_set_transform(c, 0.0, Vector2(k, k))
+	var m := maxi(0, roundi(g.cops.gap / 17.0))
+	Lino.text(n, "%d m" % m, Vector2(0, 28), 28 if m > 99 else 34, Lino.PAPER, 0)
+	n.draw_set_transform(Vector2.ZERO)
+
+
+## A cut block, red on its left and blue on its right: whatever says "police".
+static func two(n: CanvasItem, r: Rect2, s: int, a := 1.0) -> void:
+	Lino.block(n, r, Color(Lino.RED, a), s, {"n": 2})
+	var x0 := r.position.x + r.size.x * 0.54
+	var x1 := r.position.x + r.size.x * 0.48
+	n.draw_colored_polygon(PackedVector2Array([Vector2(x0, r.position.y + 1.0), r.position + Vector2(r.size.x - 1.0, 2.0), r.end - Vector2(3.0, 2.0), Vector2(x1, r.end.y - 1.0)]), Color(BLUE, a))
+
+
+const BLUE := Color("2c5bb8")
+
+
+## A small siren: its light and the strokes round it, standing on c.
+static func lamp(n: CanvasItem, c: Vector2, k: float, a := 1.0) -> void:
+	for half: Array in [[PI, PI * 1.5, Color("ff5a3c")], [PI * 1.5, TAU, Color("7fa6f5")]]:
+		var p := PackedVector2Array([c + Vector2(0, -4) * k])
+		for i in 9:
+			p.append(c + (Vector2.from_angle(lerpf(half[0], half[1], i / 8.0)) * 19.0 + Vector2(0, -4)) * k)
+		n.draw_colored_polygon(p, Color(half[2], a))
+	n.draw_rect(Rect2(c + Vector2(-25, -4) * k, Vector2(50, 7) * k), Color(Lino.PAPER, a))
+	for i in 5:
+		var d := Vector2.from_angle(PI * (1.1 + 0.2 * i))
+		n.draw_line(c + (d * 27.0 + Vector2(0, -4)) * k, c + (d * 39.0 + Vector2(0, -4)) * k, Color(Lino.PAPER, a), 4.0 * k, true)
+
+
+var side_a := 0.0  # the siren at the screen's edge, when they can't be seen
+var side_at := Vector2.ZERO
+var card_a := 0.0
+var card_t := -9.0
+var card := {}
+
+
+## While they are after you and off the screen: a siren at the edge where they are. (Behind you, below the picture, the metres are enough.)
+## At the stations before and after: what is coming, and what you got.
+func _police(n: Node2D) -> void:
+	if g.cops == null:
+		return
+	var dt: float = g.get_process_delta_time()
+	var on := false
+	if g.cops.phase == "hunt" and g.state == "play" and not g.cops.seen():
+		var p: Vector2 = g._on_screen(g.cops.at())
+		if p.y < g.view.y - 330.0 or p.x < 0.0 or p.x > g.view.x:
+			if p.x < 0.0 or p.x > g.view.x:  # (where the way to it leaves the screen)
+				var me: Vector2 = g._on_screen(g.pos)
+				var edge: float = 0.0 if p.x < 0.0 else g.view.x
+				p = me.lerp(p, clampf((edge - me.x) / (p.x - me.x), 0.0, 1.0)) if absf(p.x - me.x) > 1.0 else p
+			on = p.y < dial_top() + 120.0
+			var box := Rect2(Vector2(62, g._top() + 220.0), Vector2(g.view.x - 124.0, dial_top() - 60.0 - g._top() - 220.0))
+			if on:
+				side_at = p.clamp(box.position, box.end)
+	side_a = move_toward(side_a, 1.0 if on else 0.0, dt * 5.0)
+	if side_a > 0.0:
+		var to: Vector2 = Vector2.LEFT if side_at.x <= 63.0 else Vector2.RIGHT if side_at.x >= g.view.x - 63.0 else Vector2.UP
+		var tip := side_at + to * 52.0
+		var q := to.orthogonal() * 34.0
+		var tri := PackedVector2Array([tip, side_at + to * 14.0 + q, side_at + to * 14.0 - q])
+		n.draw_colored_polygon(tri, Color(Lino.INK, side_a))
+		tri.append(tri[0])
+		n.draw_polyline(tri, Color(Lino.PAPER, side_a), 5.0, true)
+		var c := side_at - to * 34.0
+		two(n, Rect2(c - Vector2(46, 40), Vector2(92, 80)), 4, side_a)
+		lamp(n, c + Vector2(0, 16), 0.85, side_a)
+	if g.legs.is_empty():
+		return
+	var now: Dictionary = g.legs[g.legs.size() - 1]["police"]
+	var want: bool = not now.is_empty() and g.state == "rest" and (g.stop.phase == "out" or g.stop.phase == "stand" and g.stop.t > (1.1 if now["kind"] == "police" else 0.4))
+	if want and card != now:
+		card = now
+		card_t = g.clock
+	card_a = move_toward(card_a, 1.0 if want else 0.0, dt * (4.0 if want else 2.0))
+	if card_a <= 0.0 or card.is_empty():
+		return
+	var pol: bool = card["kind"] == "police"
+	var wide := minf(g.view.x - 80.0, 720.0)
+	var r := Rect2((g.view.x - wide) * 0.5, g.view.y - _low() - ROOM - RESULT_H, wide, RESULT_H - 14.0)
+	var k := Lino.pop(g.clock - card_t, 0.2, 0.3)
+	n.draw_set_transform(r.get_center() * (1.0 - k), 0.0, Vector2(k, k))
+	if pol:
+		two(n, r, 5, card_a)
+		lamp(n, r.position + Vector2(64, 92), 1.35, card_a)
+	else:
+		Lino.block(n, r, Color(Lino.RED, card_a), 5, {"n": 2})
+	var x := 128.0 if pol else 26.0
+	var half := r.size.x * 0.54
+	var head := "police" if pol else "got away"
+	var line := "reach the next station" if pol else "the police drove past"
+	Lino.text(n, head, r.position + Vector2(x, 80), Lino.fit(head, 84, half - x - 40.0), Color(Lino.PAPER, card_a))
+	Lino.cap(n, line, r.position + Vector2(x + 2.0, 114), Lino.fit(line, 26, half + 26.0 - x - 10.0, true), Color(Lino.PAPER, card_a))
+	var x2 := r.position.x + half + 26.0
+	Lino.icon(n, "pump", Vector2(x2 + 24, r.position.y + 54), 1.3, Color(Lino.PAPER, card_a))
+	var big := "+%d%%" % roundi(g.cops.MORE * 100.0)
+	Lino.text(n, big, Vector2(x2 + 58, r.position.y + 78), Lino.fit(big, 70, r.end.x - x2 - 76.0), Color(Lino.PAPER, card_a))
+	Lino.cap(n, "petrol, over full", Vector2(x2 + 6, r.position.y + 114), Lino.fit("petrol, over full", 26, r.end.x - x2 - 24.0, true), Color(Lino.PAPER, card_a))
+	n.draw_set_transform(Vector2.ZERO)
 
 
 ## How far it still is: at the top, in the middle, with an arrow that turns to where it lies; gold once it is near. Under it,
@@ -162,7 +337,11 @@ func _tag(n: Node2D, low: bool, beat: float) -> void:
 	n.draw_colored_polygon(PackedVector2Array([Vector2(0, -18), Vector2(15, 14), Vector2(0, 6), Vector2(-15, 14)]), Color(k, a))
 	n.draw_set_transform(Vector2.ZERO)
 	var next: String = g.rival.event_at(g.passed + 1) if g.rival != null else ""
-	if next != "":
+	if next == "police":
+		two(n, Rect2(g.view.x * 0.5 - 112.0, y + 94, 224, 66), 5, a)
+		lamp(n, Vector2(g.view.x * 0.5 - 70.0, y + 142), 0.75, a)
+		Lino.text(n, next, Vector2(g.view.x * 0.5 - 32.0, y + 142), 46, Color(Lino.PAPER, a))
+	elif next != "":
 		var ew := 150.0 if next == "duel" else 140.0
 		Lino.block(n, Rect2(g.view.x * 0.5 - ew * 0.5, y + 94, ew, 62), Color(Lino.RED, a), 5, {"n": 2})
 		Lino.text(n, next, Vector2(g.view.x * 0.5, y + 140), 46, Color(Lino.PAPER, a), 0)
@@ -285,7 +464,7 @@ func _race_card(n: Node2D) -> void:
 # ---------------------------------------------------------------- the sky
 
 ## The sun's way round the dial's rim from morning to evening and the moon's through the night, with what comes out of the clouds.
-func _sky(n: Node2D, c: Vector2) -> void:
+func _sky(n: Node2D, c: Vector2, rim := 190.0) -> void:
 	var night: Node = g.night
 	var h := fposmod(night.hour, night.ROUND)
 	const RISE := 5.6  # (night.gd HOURS: the sun is up from here to dusk)
@@ -293,7 +472,7 @@ func _sky(n: Node2D, c: Vector2) -> void:
 	var day: float = fposmod(h - RISE, night.ROUND) / fposmod(SET - RISE, night.ROUND)
 	var sun := day <= 1.0
 	var u: float = day if sun else (h - SET) / (RISE - SET)
-	var p := c + Vector2.from_angle(lerpf(PI * 1.06, PI * 1.94, u)) * 190.0
+	var p := c + Vector2.from_angle(lerpf(PI * 1.06, PI * 1.94, u)) * rim
 	var edge := smoothstep(0.0, 0.07, u) * (1.0 - smoothstep(0.93, 1.0, u))
 	if sun:
 		n.draw_circle(p, 16.0, Color(Lino.GOLD, edge))
@@ -307,7 +486,7 @@ func _sky(n: Node2D, c: Vector2) -> void:
 		n.draw_colored_polygon(m, Color(Lino.INK, edge))
 	var rain := smoothstep(0.05, 0.3, night.rain)
 	var mist := smoothstep(0.05, 0.4, night.mist)
-	var q := c + Vector2(0, -190) + Vector2((70.0 if u < 0.5 else -70.0), 0)  # the weather keeps clear of the sun
+	var q := c + Vector2(0, -rim) + Vector2((70.0 if u < 0.5 else -70.0), 0)  # the weather keeps clear of the sun
 	if rain > 0.0 or mist > 0.0:
 		var storm: bool = g.sky != null and g.sky.storm
 		var body := PackedVector2Array()

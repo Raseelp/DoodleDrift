@@ -1,7 +1,7 @@
 # A reason to play the chase and the rush (2026-12-24; the five getaways are built, the rush is not)
 
 ## Raseel's answers, 2026-12-24 (these win over the rest)
-- The chase with five getaways and the Okami: **yes** ("that is good"). The endless chase stays.
+- The chase with five getaways and the Okami: **yes** ("that is good"). The endless chase stays. Later the same day: it is locked until all five are done (front.gd `_open`; the test switch "open everything" opens it too).
 - The rush's trip to the sea: **not now, planned later.** Don't build or draw it yet.
 - Okami for the chase, Nishiki for the rush: **yes**, and the game must tell the player about the prize where they choose the mode.
 - Failing the trip: start again from station 6 once it has been reached: **okay** (for when the rush is planned).

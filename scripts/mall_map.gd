@@ -353,6 +353,9 @@ func _drive_traffic(delta: float) -> void:
 		node.position = (t["at"] as Vector2) + (t["off"] as Vector2)
 		node.rotation = float(t["ang"]) + float(t["spin"])
 		node.visible = node.position.distance_to(cam.position) < 1250.0
+		var goes: Vector2 = Vector2.from_angle(t["ang"]) * float(t["v"]) + (t["offv"] as Vector2)
+		if goes.length_squared() > 25.0:
+			hydrants.comes(node.position, node.rotation, goes.angle(), goes.length(), float(Cars.LONG[t["kind"]]), float(Cars.WIDE[t["kind"]]))
 
 
 ## A ring with its corners rounded off, as wide as a wheel can be turned.

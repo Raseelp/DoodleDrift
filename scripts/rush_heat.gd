@@ -31,7 +31,7 @@ func setup(game: Node) -> void:
 
 
 func step(delta: float) -> void:
-	var on: bool = g.rival != null and g.rival.racing() and g.state in ["play", "rest"]
+	var on: bool = (g.rival != null and g.rival.racing() or g.cops != null and g.cops.racing()) and g.state in ["play", "rest"]
 	k = move_toward(k, 1.0 if on else 0.0, delta / (1.2 if on else 0.9))
 	if on != tuned and g.WITH["race_music"]:
 		tuned = on

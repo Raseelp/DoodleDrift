@@ -65,3 +65,7 @@ Freesound (freesound.org/s/<id>), CC0, over the petrol of 0524:
 - rush/can_1 839843 ("Metal Canister", TommyListens); rush/can_2 650573 ("Metal Canister Impact Hard", h2p34)
 
 Added 2026-12-23 for the police chase. Freesound (freesound.org/s/<id>), CC0: rush/siren 800708 ("SS2000 wail seamless", ThePeasantJoe)
+
+Added 2026-12-25 for the fire hydrants, mixed by tools/pack_sounds.py. Freesound (freesound.org/s/<id>), CC0, and Kenney's impactBell_heavy:
+- hit/burst 442773 ("Big Water Splash", qubodup), 316744 ("Big Splash", Bird_man), 637123 ("Fire Hydrant Flushing to street", jdr3productions)
+- car/wade 563021 ("Water Puddle Splash", cookies+policy), 442773, 316744

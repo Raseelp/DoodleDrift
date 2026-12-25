@@ -269,6 +269,9 @@ func setup(game: Node, p_under: Node2D, p_over: Node2D) -> void:
 func save_seen() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(SAVE)
+	var now := {"decks": decks, "placed": placed, "last_at": last_at, "rally_left": rally_left}
+	if not cfg.has_section_key("notes", "seen") and now.keys().all(func(k: String) -> bool: return cfg.has_section_key("notes", k) and cfg.get_value("notes", k) == now[k]):
+		return  # (nothing new: writing it anyway took 5 ms, in the frame of a crash)
 	cfg.set_value("notes", "decks", decks)
 	cfg.set_value("notes", "placed", placed)
 	cfg.set_value("notes", "last_at", last_at)

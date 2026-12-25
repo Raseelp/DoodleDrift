@@ -698,3 +698,105 @@ The main chat took pictures of the screen from 12:41 to 13:13, so some of the "b
   0.37 ms here (on the phone about 1 ms more in such a frame, a guess). Kept, as two did come late on the phone in 9 of 1188 frames.
   To be timed there: if it shows, back to two in `show_at`.
 - **Still to do on the phone:** `LEAN`, all three maps on lap 1 and the last lap, the chase, the fifth getaway in the storm, the rush.
+
+### The city's match-day fair (2026-12-24)
+
+The railway station beside the road before the stadium is gone; `scripts/city_fair.gd` stands there (Raseel: its tracks ended on blank paper, and the row of taxis looked copied).
+What turns is not joined with the buildings: the big wheel (a material of its own, turned in the shader), the flying chairs and the dodgems (three nodes that rotate). `turn` does nothing further than 1500 px from it.
+Beside it, on the PC, against the station: 194-202 draw calls became 202-210, triangles +6 %, time per picture within the noise. Not measured on the phone. The rest of the city is as it was (the random numbers are set back after it).
+
+### 2026-12-24: the match-day fair, speed check (PC only)
+The same drive past it (way points 1600 to 1740, 540x1204, no frame limit) with the fair and with the railway station, twice by day, once in
+the dark and rain.
+
+- The middle frame: 5.43 and 5.34 ms against 5.34 and 5.29 by day, 6.25 against 6.17 at night. Draw calls +4 to +5, triangles +4 to +5 %.
+- No jerk stands out as the big wheel (its own shader) comes on the screen: the worst frames of the first pass were 13 to 18 ms with the fair, 10 without.
+- Nothing changed for speed. **On the phone:** that first look at the wheel, straight after an install.
+- Seen, not of the fair: the first frame of full night takes the drawing 44 to 46 ms here, with both. Most likely the night's shader being made
+  ready; in a race it would come once, as it gets dark. To be looked at on the phone.
+
+### 2026-12-24, evening: the chase's longer boost, speed check (PC only)
+One drive, the kinds in turn, two times 5 s each by day and in the dark and rain (540x1204, no frame limit; each kind had its own stretch of road).
+
+- The middle frame by day: 2.36 ms at the car's own speed, 2.95 with the flames only, 2.77 with the whole boost. At night 3.83, 4.24 and 3.83.
+  So 0.6 ms at the most, part of it the road being another. Twice as long costs no more in any one frame.
+- Quicker, the road is laid sooner: frames over 14 ms by day 12 in 10 s of boost, 1 at its own speed, 0 and 1 at night. In a second run the parts
+  named most in slow frames were `street.gd`'s laying steps, 3 to 7 ms each: an old cost, now more often. Too coarse for the phone, perhaps.
+- A whole boost of 8.75 s at 45 and at 30 frames a second: the road at least 2300 px ahead all the time, never more than one piece waiting.
+- Nothing changed. **On the phone:** a boost by day. If it stutters, cut the laying steps smaller (`street.gd _dress_tasks`).
+
+### 2026-12-24, night: the breaking car and the rush's police, speed check (PC only)
+Silvia, Skyline, Datsun and Evo; 1080x2400 asked for (the PC's window is lower), no frame limit, one crash also at 30 frames a second.
+
+- **Changed, three stops that came on the road:**
+  - `crash_view.gd _warm`: the shaders of the breaking are built in the first frame, under the cover. Before, 78 to 97 ms just as the cover had gone
+    (once for each start of the game), and the 14 to 23 ms step before it is now 0.3 ms. The first frame under the cover takes that much longer.
+  - `crash_break.gd bit`: the glass's mesh and material are kept, and drawn once in `_warm`. Before, 24 to 27 ms at the first blow; now no frame over 14.
+  - `rush_police.gd kept`: the siren's light (4 pictures, 2 shaders) and its sound are read as the run begins. Before, 27 ms each time the police car was made,
+    300 m before a station, and about 110 ms the first time its light was drawn; now under 2 ms, and no frame over 14.
+- **Looked at and left:** the slow motion and the end page cost no more than driving in the rush (Silvia: 2.4 and 2.2 ms against 2.4); in the chase the slow motion was
+  3.5 against 3.1. At 30 frames a second the breaking's own sums are 0.6 ms a frame. The biggest part ("body") takes 3 to 4 ms to build, in one frame.
+- The police stretch: 3.6 ms against 2.7, two passes, most of it the second car; the open dial is 0.08 ms of it.
+- Memory over six crashes, rush and chase: level (static 241 to 242 MB, no orphans, video memory up and down with the road). Getaways not run here.
+- **On the phone:** the start of a first run, the first crash, the slow motion (the 3D picture is up to 1100 px wide there), the police stretch.
+
+## 2026-12-25: driving at 720p, everything else at 1080p (replaces fix 17)
+
+Raseel: "make the gameplay in 720p and the rest, the UI and everything outside the gameplay should be 1080p", and the HUD at 1080p too. The 720p/1080p choice is gone from all settings pages; the old value in a save is ignored.
+
+- `scripts/graphics.gd` (a child of main.gd) draws the driven world into a picture 720 wide and shows it under everything else. Gauges, buttons and pages are drawn over it at the screen's own sharpness. Home, map pages and garage are not in it at all. `ON := false` turns it off (all at 1080p).
+- The world as a layer over the map (night.gd's glass, rain, thunder) is put in the 720 picture as it is made (`Graphics.over_world()`). A new layer that belongs to the world and not to the HUD must do the same.
+- Any new shader that goes by screen pixels in the world must use `Graphics.to_px()`, as the hole under the bridge towers does.
+- Visibility layer bit 10 is taken by this. Screens that are 720 wide or less draw as before.
+- The breaking car's street picture is made at the 720 size too (`crash_view.gd _across`).
+- The "garage and pit at 720" idea is dropped: they are 1080p by this decision.
+- PC check, picture against picture: the world is the same as the old 720p (mean difference 0.3 of 255). Costs one more draw a frame and about 0.05 ms of script side. PC graphics time was no higher than before. FPS on the phone: not measured.
+
+### Same day: the rewritten crash, the chase boost button
+- `scribbles.gd save_seen()`: no save written if nothing changed (it took about 5.5 ms in the crash frame).
+- `crash_view.gd _size()`: the street picture gets its size a frame later (about 3 ms out of the crash frame).
+- `crash_kit.gd shaders()`: a paint's shader is kept when the paint changes.
+- `crash_break.gd`: the step is about 22 % cheaper; 40 runs old against new, none different.
+- Leaving the road: 10.7 to 21.5 ms before, 8.2 and 11.5 ms after (PC, two crashes each kind). Sparks at most about 0.5 ms, the burn at most about 0.3 ms: left alone.
+- `crash_view.gd setup()`: the end page showed no wrecked car (its camera looked into an empty 3D world). `find_world_3d()` instead of `world_3d`. Seen frame by frame at 1080 x 2400: same shape in the street and on the page.
+
+### 2026-12-25: what covers what (the drawing-order fix), speed check on the PC
+- `spectators.gd _sort_some`: 67 to 78 us a call before, 40 to 44 after, every other frame. `_behind_house` looks through the ground squares itself and tests a building's box before its corners; 7,662 answers old against new, none different (rush, city).
+- `_again`: 12 to 19 us before, 5 to 7 after (`made_ahead.gd has_low`).
+- A planned bridge (`under_spans`): 0.26 to 0.5 ms, once per bridge, with 48 to 99 things standing. Left alone. So are `_new` (about 0.03 ms a thing while driving) and `covers` (2 to 5 us).
+- Frames at 60 on the PC in rush, chase and city, 99 % under 17.3 ms; no slow frame from this. Not measured on the phone.
+
+### 2026-12-25: the fire hydrants, speed check on the PC
+- The hit frame, before: `_break` 1.5 to 3.8 ms. Of it: the two hit sounds about 0.9 to 1.2, the puddle's net 0.4 to 0.9, all else about 0.3.
+- **Changed:** `hydrants.gd _net`: the net is made as the car comes within 600 px and kept, not in the frame of the hit (12 hydrants on the open road: the same net to the last number). A hit with its net ready: 1.05 ms in one timed case.
+- **Changed:** the water's shader leaves early where nothing is to be seen, and leaves out sums that come to nothing. 30 more puddles cost the PC's graphics about 0.9 ms before, 0.3 to 0.4 after (1080x1000; the readings jump, the lowest are compared). City, airport, parking lot and winter, picture against picture: the water is the same.
+- **Changed:** `depth.gd update`: a material new in the list gets everything, the others only what changed. One more in the list: 182 us before, 78 after; one less: 105 and 44.
+- **Looked at and left:** `shapes.res` 7 ms to read, once; `step` 0.04 to 0.1 ms; `wet_at` 6 us; the jet (2,900 triangles, up to 4). `_by_stone` (parking lot) about 20 ms in all, once, as the lap is laid.
+- **Open:** every hit sound in the game opens its ogg as it is played, about 0.45 ms each here. Short ones as WAV would likely cost less: not tried.
+- **On the phone:** the first hit of a run, and four jets with their puddles on the screen.
+
+### 2026-12-25, later: hydrants that every car can break, speed check on the PC
+- The worst made by hand (all 8 broken, four rivals and you at the water of two): about 0.19 ms a frame in all, `step` 0.11, the others' grip 0.05, `comes` under 0.01. An elimination on the parking lot as it is, with nothing broken in it: `step` 0.07 to 0.1 ms, 60 frames a second.
+- **Changed:** `hydrants.gd _hose`: the two hiss sounds are made in `_warm`, at the start of the map. Before, one each in the frame of the first two hits: 1.6 to 2.3 ms on top of the hit. Heard as before.
+- Looked at and left: a rival's hit 0.6 to 1.2 ms; one more spray 0.1 to 0.2 ms the first time; the flying hydrant's clang about 1.1 ms (two sounds, the ogg opening named above).
+- **On the phone:** a rival's hit and the first hit of a run.
+
+## The loading page at once (2026-12-25, asked by Raseel)
+
+- Seen: after a tap on "drive" the old page stood still until the new scene was read and made, as its loading page is part of it.
+  On the PC, several runs at once: city 1.2 s, checkpoint rush 1.8 s, just drive 0.5 s, home and start over 0.25 s.
+- Now `main.gd` `_with_page` puts `ui/go_page.gd` up first and does the work behind it, reading `start_pieces.gd` MAPS a few files a
+  frame. On the lap maps `ui/map_load.gd` goes on from it (`on_from`). Start over keeps its rubbing out; the page goes darker with
+  three dots until it begins. Switch: `main.gd` AT_ONCE.
+- Left: making the scene itself is still one long frame (`_ready`), so the dots stand still for a moment.
+- After adding a script or a preload to a map: make start_pieces.gd again (tools/make_start_pieces.gd).
+
+### 2026-12-25: the new splash and the loading page, speed check on the PC
+
+- **Changed:** `hydrants.gd _warm`: the village's stump picture is read as the map starts. Before, in the frame of the first hit there: 2.5 to 5.5 ms; now 0.7 to 0.8.
+- The splash, left as it is: 30 more on the screen cost the graphics about 0.1 ms (720x1604), the same as 30 more jets. `_throw` about 0.06 ms, `_fall` with 14 in the air 0.02
+  (0.09 at most), the camera's list with one more material 0.1. Five cars throwing all the time: no frame over 17.5 ms, the first splash included.
+- Five hydrants broken and driven through, city and winter: `step` 0.14 to 0.18 ms (0.4 for the slowest twentieth), no frame over 17.6 ms.
+- The loading page (1080x2400, files already in the PC's memory): the longest frame 0.4 to 0.5 s instead of 1.2 to 1.4. Until the map is ready it takes about as long as
+  before on the lap maps, in the rush 0.1 to 0.4 s more. Hiding the old page behind it made no difference: not done.
+- **On the phone:** the first splash and the first hit of a run, and how long the rush takes to load.

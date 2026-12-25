@@ -264,6 +264,7 @@ func _follow(delta: float) -> void:
 	_look_ahead(delta, z)
 	_aim((eye + lead).lerp(safe.p(0.0, 10.0), smoothstep(0.0, 1.0, cam_k)), z * lerpf(1.0, 1.08, smoothstep(0.0, 1.0, cam_k)), 1.0)
 	cam.offset = Vector2.ZERO
+	_make_room(1.0 - smoothstep(0.0, 1.0, cam_k))
 
 
 func _engine(delta: float) -> void:

@@ -1,7 +1,6 @@
 extends Control
-const Graphics = preload("res://scripts/graphics.gd")
 ## Settings from the pause and the end of a run (pause_note.gd): the menu's settings page (front.gd _settings), with
-## only what can change mid-run: sound, music, vibration, the track, the camera height and the graphics. Each is
+## only what can change mid-run: sound, music, vibration, the track and the camera height. Each is
 ## saved as the menu saves it and put in at once (Game.set_setting, the game's apply_dev). "done" goes back.
 ## Switch: pause_note.gd RUN_SETTINGS (false: no settings button on those pages).
 
@@ -56,7 +55,7 @@ func _draw() -> void:
 	var cfg := _cfg()
 	var y := top + 150.0
 	var rh := 84.0
-	var rows := [["sound", "sound"], ["music", "music"], ["vibration", "vibration"], ["track", "music_pick"], ["camera height", "depth"], ["graphics", "graphics"]]
+	var rows := [["sound", "sound"], ["music", "music"], ["vibration", "vibration"], ["track", "music_pick"], ["camera height", "depth"]]
 	for e: Array in rows:
 		var r := Rect2(24, y, v.x - 48, rh)
 		Lino.text(self, e[0], Vector2(28, y + 54), 40, Lino.INK)
@@ -87,17 +86,6 @@ func _draw() -> void:
 				for i in ids.size():
 					draw_rect(Rect2(v.x - 32 - (ids.size() - i) * 34 + 6, y + 26, 24, 34), Lino.INK if i <= at and at > 0 else Lino.PALE)
 				hits.append([r, func(): _tap(); _put("depth", ids[(at + 1) % ids.size()])])
-			"graphics":
-				var cur := Graphics.pick(cfg)  # (how sharp it is drawn: graphics.gd)
-				var x := v.x - 32.0
-				for k in range(Graphics.CHOICES.size() - 1, -1, -1):
-					var id: String = Graphics.CHOICES[k]
-					var bw := maxf(92.0, Lino.width(Graphics.LABELS[id], 32) + 28.0)
-					var br := Rect2(x - bw, y + 18, bw, 52)
-					x -= bw
-					Lino.block(self, br, Lino.INK if cur == id else Lino.PAPER, 191 + k, {"line": Lino.INK, "n": 0})
-					Lino.text(self, Graphics.LABELS[id], br.get_center() + Vector2(0, 12), 32, Lino.PAPER if cur == id else Lino.INK, 0)
-					hits.append([br, func(): _tap(); _put("graphics", id)])
 		y += rh
 	var done := Rect2(24, bottom - 24 - 120, v.x - 48, 120)
 	Lino.button(self, done, "done", {"c": Lino.INK, "z": 80, "s": 199})

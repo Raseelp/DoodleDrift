@@ -154,7 +154,9 @@ func start(p: Vector2, way: float, behind := 17) -> void:
 
 
 func step(delta: float) -> void:
+	at.slides = g.hydrants.other_now(at, _wheels(), delta)
 	at.step(delta)
+	g.hydrants.comes(at.pos, at.heading, at.vdir, at.speed, float(at.hd["CAR_LEN"]) * 0.46, float(at.hd["CAR_R"]) * 0.82, self)
 	driven += at.speed * delta
 	var seen: bool = at.pos.distance_squared_to(g.pos) < SEEN * SEEN
 	body.visible = seen  # (not drawn again out there: its last picture mustn't stay standing on the road)
@@ -254,9 +256,12 @@ func _pipes() -> Array:
 
 func _trail(delta: float) -> void:
 	var w := _wheels()
-	haze.emit(delta, [w[0], w[1]], at.vdir, at.speed, at.slip, at.hd["SPEED"], skid_on[0], at.slip > 0.75 and at.speed > 110.0)
+	var who: Dictionary = g.hydrants.others.get(at, g.hydrants.DRY)
+	var wets: bool = who["in"] or g.hydrants.track(who).a > 0.0  # (as the player's, drift.gd _marks)
+	var slip: float = 0.0 if wets else at.slip
+	haze.emit(delta, [w[0], w[1]], at.vdir, at.speed, slip, at.hd["SPEED"], skid_on[0] and not wets, slip > 0.75 and at.speed > 110.0)
 	if trail != null:
-		trail.emit(delta, at.vdir, at.speed, at.slip, at.hd["SPEED"], [w[0], w[1]] if fx_name in ["mud", "slick"] else _pipes())
+		trail.emit(delta, at.vdir, at.speed, slip, at.hd["SPEED"], [w[0], w[1]] if fx_name in ["mud", "slick"] else _pipes())
 
 
 ## Its picture as the camera sees it, and its shadow (drift.gd _draw_top).
@@ -293,11 +298,27 @@ func _marks(delta: float, seen: bool) -> void:
 	var stop: bool = quiet > g.SKID_GRACE
 	skid_on[0] = not stop if skid_on[0] else at.slip > 0.18 and at.speed > 40.0
 	skid_on[1] = not stop if skid_on[1] else at.slip > 0.30 and at.speed > 40.0
-	var ripping: bool = at.slip > 0.75 and at.speed > 110.0
+	var who: Dictionary = g.hydrants.others.get(at, g.hydrants.DRY)
+	var swims: bool = who["in"]  # (as the player's, drift.gd _marks)
+	var wet_: Color = g.hydrants.track(who)
+	var ripping: bool = at.slip > 0.75 and at.speed > 110.0 and not swims and wet_.a <= 0.0
 	for k in 4:
 		var front := k >= 2
 		tips[k] = w[k]
-		if skid_on[1 if front else 0]:
+		if skid[k] != null and (skid[k] as Dictionary).has("wet") != (wet_.a > 0.0):
+			_finish(k, false)
+		if wet_.a > 0.0 and not swims and not front and at.speed > 20.0:
+			if skid[k] == null:
+				skid[k] = {"pts": PackedVector2Array([w[k]]), "a": 1.0, "col": wet_, "w": 4.8, "wet": true, "v": PackedVector2Array()}
+			var wp: PackedVector2Array = skid[k]["pts"]
+			if wp[-1].distance_to(w[k]) > 5.0:
+				wp.append(w[k])
+				skid[k]["pts"] = wp
+				_settle(skid[k], wp)
+				if wp.size() >= 12:
+					_finish(k, false)
+					skid[k] = {"pts": PackedVector2Array([w[k]]), "a": 1.0, "col": wet_, "w": 4.8, "wet": true, "v": PackedVector2Array()}
+		elif skid_on[1 if front else 0] and not swims and wet_.a <= 0.0:
 			if skid[k] == null:
 				skid[k] = {"pts": PackedVector2Array([w[k]]), "a": 0.6 if front else 0.35 if fx_name in ["mud", "slick"] else 1.0, "col": g.inks.skid_col(), "w": 4.5 if front else 6.0, "v": PackedVector2Array()}
 			var pts: PackedVector2Array = skid[k]["pts"]

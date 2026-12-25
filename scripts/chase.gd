@@ -8,13 +8,12 @@ const ChaseGauge = preload("res://scripts/chase_gauge.gd")
 const ChaseNote = preload("res://scripts/chase_note.gd")
 const Escape = preload("res://scripts/escape.gd")
 const ESCAPE := true  # the burst earned by drifting (escape.gd)
-const OFF := ["stations", "fuel", "stop", "notes", "signs", "mileage", "cans", "rival", "rails", "continue"]
+const OFF := ["stations", "fuel", "stop", "notes", "signs", "mileage", "cans", "rival", "police", "rails", "continue"]
 const BOLD := 1.0  # how much more a drift right in front of the police is worth (1: twice as much)
 const FREE_FOR := 120.0  # s to stay free,
 const FREE_PAYS := 3000  # and what that is worth, once a run (as much as winning a duel)
 
 var police: Police
-var escape: Escape  # (null: switched off)
 var free_t := -9.0  # when that came
 var free_pays := true  # (not in a getaway: getaway.gd)
 var plain_worth := 1.0
@@ -22,6 +21,7 @@ var bounds: Array = []  # where the road's next places begin
 
 
 func _init() -> void:
+	uses = [0.96, 1.0, 1.04] + USES.slice(3)  # (only the rush starts easier: here it is how soon the places change and the road gets harder)
 	event = "chase"
 	first_straight = Police.START + 140.0
 	for k: String in OFF:
@@ -100,8 +100,17 @@ var lift := Vector2.ZERO  # px the picture is moved by, so that both cars stand 
 var lift_u := 0.0
 
 
+## On a short screen the ring stands higher, for its pointer: the picture goes up by as much, k of the way, so that the police close behind
+## you are no more under it than on a taller one.
+func _make_room(k: float) -> void:
+	var up := remap(clampf(view.y, 1280.0, 1600.0), 1280.0, 1600.0, 14.0, 0.0) * k
+	cam.offset += (Vector2(0.0, up) / (cam.zoom * depth.spread * Vector2(1.0, depth.pitch.y))).rotated(cam_rot)
+
+
 func _follow(delta: float) -> void:
 	super._follow(delta)
+	if wreck == null or not wreck.on:  # (that one starts from where the view is: crash_view.gd)
+		_make_room(1.0)
 	if state != "crashed" or why_over != "caught":
 		return
 	if lift_u == 0.0:

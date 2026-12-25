@@ -15,6 +15,7 @@ var page: Control  # the letters
 var fill := 0.0
 var held := false  # all drawn: the rest fills
 var pct: Node2D
+static var on_from := [0.0, 0.0]  # where go_page.gd leaves off: how full, and its dots
 
 
 func _ready() -> void:
@@ -28,6 +29,11 @@ func _ready() -> void:
 	add_child(page)
 	page.setup(null, load("res://art/ui/home/s_%s.webp" % id), load("res://art/ui/home/p_%s.webp" % id), size)
 	_no_touch(page)
+	fill = on_from[0]
+	page.fill = fill
+	page._lay()
+	page.dots_t = on_from[1]
+	on_from = [0.0, 0.0]
 	pct = Node2D.new()
 	pct.draw.connect(_pct)
 	add_child(pct)
@@ -73,6 +79,10 @@ func _process(delta: float) -> void:
 
 ## The percentage, under the dots.
 func _pct() -> void:
-	var k := size.x / 720.0
-	var y: float = page.at.y + page.z2 * 0.9 + page.z2 * 0.42 + 52.0 * k
-	Lino.cap(pct, "%d%%" % floori(fill * 100.0), Vector2(size.x * 0.5, y), 26.0 * k, Lino.PALE, 0)
+	percent(pct, page, fill)
+
+
+static func percent(n: Node2D, letters: Control, full: float) -> void:
+	var k: float = letters.size.x / 720.0
+	var y: float = letters.at.y + letters.z2 * 0.9 + letters.z2 * 0.42 + 52.0 * k
+	Lino.cap(n, "%d%%" % floori(full * 100.0), Vector2(letters.size.x * 0.5, y), 26.0 * k, Lino.PALE, 0)

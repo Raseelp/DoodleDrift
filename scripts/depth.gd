@@ -31,6 +31,7 @@ var abs_mat: ShaderMaterial  # big structures: their height in UV.x is absolute 
 var hole_mat: ShaderMaterial  # on the layer over the car: a soft see-through patch round the car while under something
 var holes: Array = []  # [centre, radius, end_len]: places (a big bridge's towers) where the patch opens round the car
 var rivers: Array = []  # {c, v, rn, depth, hb, road_half, half_len, end_len}: gorges cut across the road
+var spans: Array = []  # {line, half, reach, box, end_len}: the raised roads as known from the moment they are planned (covers)
 var decks: Array = []  # {node, end_len, under: Callable(car pos) -> bool}: raised things drawn over the car
 var cam_d := 1100.0  # the camera's height above the car (lower: stronger effect); dev setting
 var hills := 1.0  # 0 while the menu lies over the road: its paper is level, whatever the road under it does
@@ -485,15 +486,24 @@ func update(delta: float, focus: Vector2, car_ground: float) -> void:
 		"hump_r": HUMP_R, "riv_a": ra, "riv_b": rb, "riv_c": rc, "riv_road": rl, "riv_path": rp, "riv_box": rbox,
 		"seams": sv, "riv_n": mini(2, rv.size())}
 	# only what changed is sent (all 21 went to every material every frame, the long lists included: a few ms a
-	# frame on the phone), and everything again when the list of materials changes
-	var every := mats != _sent_mats
-	if every:
+	# frame on the phone), and everything to a material that is new in the list
+	var fresh: Array[ShaderMaterial] = []
+	if mats != _sent_mats:
+		var had := {}
+		for m in _sent_mats:
+			had[m] = true
+		for m in mats:
+			if not had.has(m):
+				fresh.append(m)
 		_sent_mats = mats.duplicate()
 	for key: String in vals:
 		var v = vals[key]
-		if every or not _sent.has(key) or typeof(_sent[key]) != typeof(v) or _sent[key] != v:
+		if not _sent.has(key) or typeof(_sent[key]) != typeof(v) or _sent[key] != v:
 			_sent[key] = v
 			for m in mats:
+				m.set_shader_parameter(key, v)
+		else:
+			for m in fresh:
 				m.set_shader_parameter(key, v)
 
 
@@ -551,6 +561,7 @@ func _carve(p: Vector2) -> float:
 func tidy(behind: float) -> void:
 	rivers = rivers.filter(func(r): return float(r["end_len"]) >= behind)
 	flats = flats.filter(func(fz): return float(fz[2]) >= behind)
+	spans = spans.filter(func(sp): return float(sp["end_len"]) >= behind)
 	holes = holes.filter(func(hz): return float(hz[2]) >= behind)
 	var keep: Array = []
 	for dk in decks:
@@ -567,6 +578,33 @@ func hole_at(car: Vector2) -> bool:
 	for hz in holes:
 		if car.distance_to(hz[0]) < float(hz[1]):
 			return true
+	return false
+
+
+const PAGE := 1400.0  # (about as far as one sees up the page)
+
+
+## A raised road along `line`, `half` to each side of it and `rise` up.
+func add_span(line: PackedVector2Array, half: float, rise: float, end_len: float) -> void:
+	var box := Rect2(line[0], Vector2.ZERO)
+	for p in line:
+		box = box.expand(p)
+	var reach := rise * 1.6 + 20.0  # (as far up the page as it can hide the ground, at the page's far edge)
+	spans.append({"line": line, "half": half + 4.0, "reach": reach, "box": box.grow(half + PAGE + 10.0), "end_len": end_len})
+
+
+## Whether a raised road is over p, or between p and the camera: what stands there is drawn before it.
+## `far`: anywhere behind it on the page (buildings and trees: all of those go before it, so that they stay in order among themselves).
+func covers(p: Vector2, far := false) -> bool:
+	for sp: Dictionary in spans:
+		if not (sp["box"] as Rect2).has_point(p):
+			continue
+		var line: PackedVector2Array = sp["line"]
+		var to := p + Vector2.DOWN.rotated(g.YAW) * (PAGE if far else float(sp["reach"]))
+		for k in line.size() - 1:
+			var near := Geometry2D.get_closest_points_between_segments(p, to, line[k], line[k + 1])
+			if near[0].distance_to(near[1]) < float(sp["half"]):
+				return true
 	return false
 
 
@@ -691,6 +729,8 @@ const RED_INK := Color(0.82, 0.16, 0.14, 0.95)
 ## the car, fading while the car is under it. Returns the shade on the ground (a "shade" job: the caller bakes it).
 func overpass(c: Vector2, u: Vector2, half_len: float, half_w: float, rise: float, road_half: float, end_len: float, r: RandomNumberGenerator, later := Callable()) -> Array:
 	half_w = 78.0
+	add_span(PackedVector2Array([c - u * half_len, c + u * half_len]), half_w, rise, end_len)
+	g.towers.under_spans()
 	var n := u.orthogonal()
 	var top := height_at(c) + rise
 	var flat := half_len - 460.0

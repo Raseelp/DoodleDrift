@@ -240,6 +240,32 @@ for k, (i, q0, q1) in enumerate([('3113', 0.6, 5.1), ('3114', 0.4, 10.5), ('3115
     save('rush/thunder_%d' % (k + 1), level(part(load(B % i), q0, q1, fin=0.05, fout=1.5), -15))
 ambience('rush/wind', [[B % '0152', 5, 18, 1.0]], -20)  # past the car when it is chased
 save('rush/siren', level(loop(load(F % 800708), 0.0, 5.19, cross=0.04), -17))  # the police car's: tuned by its recorder to go round
+
+# ---------------------------------------------------------------- the fire hydrants
+def mixed(length, *layers):  # [sound, at which second, how loud], over each other
+    y = np.zeros(int(length * SR))
+    for x, at, gain in layers:
+        n = int(at * SR)
+        x = x[:len(y) - n] / max(np.abs(x).max(), 1e-9)
+        y[n:n + len(x)] += x * gain
+    return y
+
+
+def slower(x, k):  # played slower, and so lower
+    return np.interp(np.arange(0, len(x) - 1, k), np.arange(len(x)), x)
+
+
+for k, (src, a, b, low, bell) in enumerate([(442773, 0.0, 1.5, 0.9, '000'), (316744, 0.0, 1.5, 0.82, '003')]):
+    # one breaks off: the iron rings, a heavy splash with it, and the water rushing up behind it, dying down to the hiss (amb/hose)
+    save('hit/burst_%d' % (k + 1), level(mixed(2.0,
+        [part(slower(load(K % ('impactBell_heavy_' + bell)), 0.8), 0, 0.6, fout=0.45), 0.0, 0.5],
+        [part(slower(load(F % src), low), a, b, fout=0.7), 0.02, 1.0],
+        [part(load(F % 637123), 0.4 + k, 2.35 + k, fin=0.12, fout=1.5), 0.05, 0.55]), -13))
+x = load(F % 563021)  # a real car through a puddle: through it slowly, faster, and with a slap as it goes in
+slap = load(F % 442773)
+save('car/wade_1', level(part(x, 0.45, 1.75, fin=0.05, fout=0.8), -15))
+save('car/wade_2', level(mixed(1.2, [part(slower(x, 1.15), 0.42, 1.5, fin=0.03, fout=0.7), 0.0, 1.0], [part(slap, 0.0, 0.5, fout=0.4), 0.02, 0.5]), -15))
+save('car/wade_3', level(mixed(1.3, [part(slower(x, 0.9), 0.55, 1.8, fin=0.04, fout=0.8), 0.0, 1.0], [part(load(F % 316744), 0.0, 0.45, fout=0.35), 0.03, 0.45]), -15))
 with open(os.path.join(OUT, '.gitignore'), 'w', newline='\n') as f:
     f.write('# Made by tools/pack_sounds.py: sounds cut from Mixkit recordings. Their licence lets the game use them but not\n'
             '# pass the files on by themselves, so they stay on this PC and in the built game, never in the repo.\n')

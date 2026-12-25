@@ -10,8 +10,8 @@ func step(delta: float) -> void:
 	super.step(delta)
 	if not g.got_in:
 		return
-	for k in parts.size():  # (the ring has nothing more to say; the points stay until the door is down)
-		(parts[k][0] as Node2D).visible = k in [2, 3] and g.shut_t <= 0.0
+	for k: String in parts:  # (the ring has nothing more to say; the points stay until the door is down)
+		(parts[k][0] as Node2D).visible = k in ["head", "points"] and g.shut_t <= 0.0
 
 
 func _under() -> Array:

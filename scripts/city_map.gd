@@ -266,6 +266,7 @@ func _reset() -> void:
 	_found()
 	if crowd.ahead != null:
 		crowd.ahead.join()  # (nobody is changed while they are being drawn on another core)
+	hydrants.again()
 	for p: Dictionary in roadside.put_back():  # (whatever was knocked over stands again)
 		p.erase("down")
 		if not crowd.people.any(func(o: Dictionary) -> bool: return is_same(o, p)):  # (hit a moment ago: not taken out yet)
@@ -356,6 +357,8 @@ func _process(delta: float) -> void:
 	super._process(delta)
 	if state == "play" and Front.TESTS:  # (never in a shop version without the test switches, whatever the save says)
 		PerfDrive.step(self, delta)  # (a test tool: off unless switched on)
+	if city != null and city.fair != null:
+		city.fair.turn(clock, pos)
 	if race != null and state == "play":
 		fade_rect.color.a = race.cover()
 		_under_cover()

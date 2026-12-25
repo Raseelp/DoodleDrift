@@ -12,7 +12,7 @@ const LIST := [
 	["sounds", [
 		"BigSoundBank, recorded by Joseph Sardin, CC0",
 		"Kenney, Impact Sounds, CC0",
-		"Freesound users bandooga, HappyYoLucky303, DontCallMeTwinky, melisandepope, noah0189, I.fekry, eddies2000, KalhanRaina, facemusic, AxelTheCocker02, ThePeasantJoe, Urkki69, ckater, blaukreuz, Rimmer, JoneagleX, todorrobot, altfuture, craigsmith, nicotep, Aegersum, florianreichelt, contramundum, TommyListens, h2p34, CC0",
+		"Freesound users bandooga, HappyYoLucky303, DontCallMeTwinky, melisandepope, noah0189, I.fekry, eddies2000, KalhanRaina, facemusic, AxelTheCocker02, ThePeasantJoe, Urkki69, ckater, blaukreuz, Rimmer, JoneagleX, todorrobot, altfuture, craigsmith, nicotep, Aegersum, florianreichelt, contramundum, TommyListens, h2p34, qubodup, Bird_man, jdr3productions, cookies+policy, CC0",
 		"Mixkit sound effects",
 		"domasx2 on OpenGameArt, CC0",
 	]],

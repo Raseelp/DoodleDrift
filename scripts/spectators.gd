@@ -40,12 +40,18 @@ var near_from := Vector2.INF
 var near_count := -1
 var near_src: Array = []  # (the list it was made from: the city swaps in a filtered one at times)
 var near_dirty := false
+var behind_: Node2D  # those behind a building or under a raised road: drawn before what stands, the rest over it
+var had_behind := false
+var turn_ := 0  # whose turn it is to be looked at (_sort_some)
 
 
 func setup(game: Node) -> void:
 	g = game
 	rng.randomize()
 	z_index = 1
+	behind_ = Node2D.new()
+	g.world.add_child(behind_)
+	behind_.draw.connect(_draw_behind)
 	if AHEAD:
 		ahead = MadeAhead.new()
 		add_child(ahead)
@@ -118,7 +124,7 @@ func update(delta: float) -> void:
 		if _skip:
 			if AHEAD and ahead.task_ != -1:
 				ahead.join()
-				queue_redraw()
+				_again()
 			return
 		delta = _waited
 		_waited = 0.0
@@ -129,6 +135,7 @@ func update(delta: float) -> void:
 	var behind: float = g.lens[0]
 	if not NEAR_LIST or near_dirty or people.size() != near_count or not is_same(people, near_src) or near_from.distance_squared_to(car) > REFRESH * REFRESH:
 		_refresh_near(car, behind)
+	_sort_some()
 	var gone := false
 	for p: Dictionary in (near if NEAR_LIST else people):
 		if float(p["len"]) < behind:
@@ -192,7 +199,7 @@ func update(delta: float) -> void:
 			if gone:
 				ahead.join()  # (one is hit: a doll from this frame on)
 		if not AHEAD or ahead.task_ == -1:
-			queue_redraw()  # (once more after the last one leaves, to clear them)
+			_again()  # (once more after the last one leaves, to clear them)
 	drew = close
 
 
@@ -206,6 +213,57 @@ func _refresh_near(car: Vector2, behind: float) -> void:
 	near_count = people.size()
 	near_src = people
 	near_dirty = false
+
+
+func _again() -> void:
+	queue_redraw()
+	var any: bool = ahead.has_low() if AHEAD else near.any(func(p: Dictionary) -> bool: return p.get("low", false))
+	if any or had_behind:
+		behind_.queue_redraw()
+	had_behind = any
+
+
+## One of those on the page each time, in turn: who is behind a building or under a raised road? (They walk, the houses
+## may come after them, and the camera sees past the houses' sides differently as it goes by.)
+func _sort_some() -> void:
+	if near.is_empty():
+		return
+	var depth: Node = g.depth
+	var eye: Vector2 = depth.focus_now + Vector2(0.0, depth.eye_d * depth.pitch.x).rotated(g.cam_rot)
+	for k in mini(20, near.size()):
+		turn_ = (turn_ + 1) % near.size()
+		var p: Dictionary = near[turn_]
+		if not g.on_page(p["p"]):
+			continue
+		p["low"] = depth.covers(p["p"]) or _behind_house(p["p"], eye, depth.eye_d * depth.pitch.y)
+		return
+
+
+## Whether a building stands between p on the ground and the camera, `up` above the ground at `eye`.
+func _behind_house(p: Vector2, eye: Vector2, up: float) -> bool:
+	var far := maxf(1.0, eye.distance_to(p))
+	var way := (eye - p) / far
+	var mid := p + way * 200.0
+	var side: Node = g.roadside
+	var a := Vector2i(((mid - Vector2(220.0, 220.0)) / side.SQUARE).floor())
+	var b := Vector2i(((mid + Vector2(220.0, 220.0)) / side.SQUARE).floor())
+	var squares: Dictionary = side.squares
+	for x in range(a.x, b.x + 1):  # (as roadside.gd _around, without a list of all that stands there)
+		for y in range(a.y, b.y + 1):
+			for it: Dictionary in squares.get(Vector2i(x, y), []):
+				var h: float = it["h"]
+				if h < 30.0:
+					continue
+				var to := p + way * minf(far, far * h / up)  # (as far as it is tall enough to be in the way)
+				if not (it["box"] as Rect2).grow(1.0).intersects(Rect2(p, to - p).abs(), true) or it.has("tree") or it.has("gone"):
+					continue
+				var foot: PackedVector2Array = it["foot"]
+				if Geometry2D.is_point_in_polygon(p, foot):
+					return true
+				for k in foot.size():
+					if Geometry2D.segment_intersects_segment(p, to, foot[k], foot[(k + 1) % foot.size()]) != null:
+						return true
+	return false
 
 
 ## Whether anyone is watching within r of at (for the crowd's "ooh!").
@@ -225,7 +283,14 @@ func _draw() -> void:
 	FpsMeter.end("draw:crowd")
 
 
-func _draw_people() -> void:
+func _draw_behind() -> void:
+	if AHEAD:
+		ahead.hand_low(behind_)
+	else:
+		_draw_people(behind_, true)
+
+
+func _draw_people(on: Node2D = self, low := false) -> void:
 	var car: Vector2 = g.pos
 	var list: Array = []
 	var mid: Vector2 = g.cam.get_screen_center_position()  # (as drift.gd on_page, worked out once for all of them)
@@ -233,7 +298,7 @@ func _draw_people() -> void:
 	var turn := Transform2D(-float(g.cam_rot), Vector2.ZERO)
 	var up := Vector2(0, -5.0).rotated(g.cam_rot)
 	for p: Dictionary in (near if NEAR_LIST else people):
-		if p.get("down", false):
+		if p.get("down", false) or p.get("low", false) != low:
 			continue
 		var at: Vector2 = p["p"]
 		if at.distance_squared_to(car) > DRAW * DRAW or p.get("hid", false):
@@ -248,7 +313,7 @@ func _draw_people() -> void:
 			at += up * absf(sin(float(p["jump"]))) * hype  # a little bounce
 		var cheer: bool = hype > 0.5 and (p["cheer"] as PackedVector2Array).size() > 0
 		list.append([at, fx, p["cheer"] if cheer else p["segs"], int(float(p["rate"]) * 100.0)])
-	Brush.people(self, list, g.cam_rot)  # (upright, however the place is turned)
+	Brush.people(on, list, g.cam_rot)  # (upright, however the place is turned)
 
 
 ## The same on another core: the colours first, then all the strokes.
@@ -260,6 +325,7 @@ func _people_ahead(to: MadeAhead) -> void:
 	var down := Vector2.DOWN.rotated(see_[3])
 	var up := down * -5.0
 	var lines := PackedVector2Array()
+	var lines_low := PackedVector2Array()
 	var shirt := Brush.dab()
 	for p: Dictionary in (near if NEAR_LIST else people):
 		if p.get("down", false):
@@ -281,6 +347,11 @@ func _people_ahead(to: MadeAhead) -> void:
 		if not cuts.has(step):
 			cuts[step] = Brush.line_quads(Transform2D(Vector2(step / 64.0, 0.0), Vector2.DOWN, Vector2.ZERO) * segs)
 		var stand := Transform2D(right, down, at)
-		to.add(stand * shirt, Brush.SHIRTS[int(float(p["rate"]) * 100.0) % Brush.SHIRTS.size()])
-		lines.append_array(stand * (cuts[step] as PackedVector2Array))
+		var low: bool = p.get("low", false)
+		to.add(stand * shirt, Brush.SHIRTS[int(float(p["rate"]) * 100.0) % Brush.SHIRTS.size()], low)
+		if low:
+			lines_low.append_array(stand * (cuts[step] as PackedVector2Array))
+		else:
+			lines.append_array(stand * (cuts[step] as PackedVector2Array))
 	to.add(lines, Color(Brush.INK, 0.95))
+	to.add(lines_low, Color(Brush.INK, 0.95), true)

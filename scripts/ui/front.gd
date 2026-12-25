@@ -1,6 +1,5 @@
 class_name Front
 extends Control
-const Graphics = preload("res://scripts/graphics.gd")
 const DriftPoints = preload("res://scripts/drift_points.gd")
 ## The pages in front of the game (the redesign's home, maps, settings, credits, test switches, quit), drawn flat on the
 ## screen over the pit. The pit is still the garage: "garage" lets it show through (page "pit"), and its hold still starts a
@@ -584,6 +583,8 @@ func _car() -> String:
 
 
 func _open(id: String) -> bool:
+	if id == "chase" and Ways.ON:  # (the endless one: once all five getaways are done)
+		return bool(cfg.get_value("dev", "unlock_all", false)) or Ways.done(cfg) >= Ways.WAYS.size()
 	if id in ["open_road", "endless", "rush", "soon", "free", "rush_run", "chase", "getaway", "chase_run"]:
 		return true
 	return Ladder.is_open(cfg, id)
@@ -1953,6 +1954,8 @@ func _getaway_w(id: String) -> float:
 
 ## The two ways to play it (drawings: phase5-getaways): the getaway to drive now with what the five win under it, and the endless chase.
 func _chase_rows(id: String, x: float, dy: float, here: bool) -> void:
+	if not _open("chase"):  # (shut again by the test switches while it was the chosen one)
+		mode_of[id] = 0
 	var chosen := int(mode_of.get(id, 0))
 	var left := _prize_left()
 	var w := _getaway_w(id)
@@ -2323,7 +2326,9 @@ func _row(map: String, mode: String, i: int, r: Rect2, w: float, u: float, chose
 			Pages.window(self, ["sun", "dusk", "moon"][q], Rect2(x0 + 548 + q * 46, cy - 50, 42, 100), false, Lino.PAPER if on else Lino.INK)
 	elif kind == "chase" and Ways.ON:
 		for q in 3:
-			Pages.window(self, ["sun", "dusk", "moon"][q], Rect2(x0 + 546 + q * 42, y + 14, 42, h - 28.0), false, Lino.PAPER if on else Lino.INK)
+			Pages.window(self, ["sun", "dusk", "moon"][q], Rect2(x0 + 546 + q * 42, y + 14, 42, h - 28.0), not open_, Lino.PAPER if on else (Lino.INK if open_ else Color("8a857b")))
+		if not open_:
+			Lino.icon(self, "lock", Vector2(x0 + 506, cy - 4), 1.35, Color("8a857b"))
 	elif kind == "getaway" and not _prize_left():
 		Ways.door(self, Vector2(x0 + 598, cy - 30), 64, 2)
 	elif kind == "getaway":
@@ -2474,6 +2479,8 @@ func _sub(map: String, kind: String, open_: bool) -> String:
 			var s := _free_best()
 			return "your best is " + Lino.thousands(s) if s > 0 else "one road, no end"
 		"chase":
+			if not open_:
+				return "do all five getaways to open it"
 			var most := _chase_best() if Ways.ON else 0
 			return "your best " + Lino.thousands(most) if most > 0 else "stay in front of the police"
 		"getaway":
@@ -2710,7 +2717,7 @@ func _settings(v: Vector2) -> void:
 	var y := _top() + 130.0
 	var rh := 84.0
 	var rows := [["sound", "sound"], ["music", "music"], ["vibration", "vibration"], ["track", "music_pick"], ["paper", "paper"],
-		["camera height", "depth"], ["graphics", "graphics"], ["credits", "credits"], ["how to steer", "steer"]]
+		["camera height", "depth"], ["credits", "credits"], ["how to steer", "steer"]]
 	if TESTS:
 		rows.append(["test switches", "tests"])
 	for e: Array in rows:
@@ -2750,17 +2757,6 @@ func _settings(v: Vector2) -> void:
 					var br := Rect2(v.x - 32 - (ids.size() - i) * 34 + 6, y + 26, 24, 34)
 					draw_rect(br, Lino.INK if i <= at and at > 0 else Lino.PALE)
 				hits.append([r, func(): _tap(); _put("depth", ids[(at + 1) % ids.size()])])
-			"graphics":
-				var cur := Graphics.pick(cfg)  # (how sharp it is drawn: graphics.gd)
-				var x := v.x - 32.0
-				for k in range(Graphics.CHOICES.size() - 1, -1, -1):
-					var id: String = Graphics.CHOICES[k]
-					var bw := maxf(92.0, Lino.width(Graphics.LABELS[id], 32) + 28.0)
-					var br := Rect2(x - bw, y + 18, bw, 52)
-					x -= bw
-					Lino.block(self, br, Lino.INK if cur == id else Lino.PAPER, 191 + k, {"line": Lino.INK, "n": 0})
-					Lino.text(self, Graphics.LABELS[id], br.get_center() + Vector2(0, 12), 32, Lino.PAPER if cur == id else Lino.INK, 0)
-					hits.append([br, func(): _tap(); _put("graphics", id)])
 			"steer":  # (the hint of the first lap, once more)
 				if hint_again:
 					Lino.text(self, "on the next lap", Vector2(v.x - 32, y + 54), 34, Lino.MUT, 1)

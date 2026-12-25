@@ -228,8 +228,8 @@ func _since() -> float:
 
 
 func _due() -> float:
-	var u: Array = g.USES
-	return g.TANK * float(u[mini(stretch, u.size() - 1)])
+	var u: Array = g.uses
+	return g.TANK * float(u[mini(stretch, u.size() - 1)]) * (g.cops.LESS_ROAD if g.cops != null and g.rival.event_at(stretch) == "police" else 1.0)
 
 
 func station_due() -> bool:

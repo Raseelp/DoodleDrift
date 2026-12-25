@@ -98,6 +98,15 @@ func _process(_delta: float) -> void:
 	t += dt
 	match phase:
 		"slowing":  # time, sound and colour all ease down together, and the camera leans in
+			var w: Node = _wreck()
+			if w != null:  # (the car breaks: it says how fast time runs and for how long: crash_view.gd)
+				Engine.time_scale = w.time_now()
+				AudioServer.playback_speed_scale = lerpf(1.0, 0.6, smoothstep(0.0, 0.5, w.since))
+				_set_grey(w.grey())
+				if w.over():
+					_freeze()
+				ink.queue_redraw()
+				return
 			var slow := CRASH_SLOW if kind != "pause" else SLOW
 			var u := smoothstep(0.0, slow, t)
 			var low := 0.3 if kind != "pause" else 0.1
@@ -138,6 +147,10 @@ func _from() -> float:
 	return float(info["win"].get("from", info["win"]["a"]))
 
 
+func _wreck() -> Node:
+	return g.wreck if kind != "pause" and g.wreck != null and g.wreck.on else null
+
+
 func _freeze() -> void:
 	if info.has("win"):
 		if not told:
@@ -164,7 +177,8 @@ func _freeze() -> void:
 	Engine.time_scale = 1.0
 	AudioServer.playback_speed_scale = 1.0
 	get_tree().paused = true
-	g.cam.zoom = base_zoom * 1.08
+	if _wreck() == null:
+		g.cam.zoom = base_zoom * 1.08
 	_set_grey(1.0)
 	grey.visible = not info.has("win")
 	_show_hud(false)
@@ -236,7 +250,7 @@ func _opened() -> void:
 	if page.get("prize", false):
 		owes = true
 	else:
-		points = Pages.points_page(g._load(), bar["map"], page["tag"])
+		points = Pages.points_page(g._load(), bar["map"], page.get("from", page["tag"]))
 
 
 ## The full bar's row turns gold and grows into the page of the map it opened, which is this page from then on.
@@ -354,6 +368,9 @@ func _exit_tree() -> void:
 
 
 func _gui_input(e: InputEvent) -> void:
+	if phase == "slowing" and _wreck() != null and e is InputEventScreenTouch and e.pressed:
+		_wreck().skip()
+		return
 	if phase != "frozen" or settings != null:
 		return
 	var f := tap.event(e, words)

@@ -6,12 +6,22 @@ extends SceneTree
 ## (Scripts that need each other, a loop, can only load together: the longest wait left.)
 
 
+const MAPS := {"city": "city_map", "mall": "mall_map", "airport": "air_map", "winter": "winter_map", "rush": "rush", "chase": "chase", "getaway": "getaway"}  # (main.gd _make_map)
+
+
 func _initialize() -> void:
 	var list := order(["res://scripts/drift.gd", "res://scripts/garage.gd"])
 	var out := "extends RefCounted\n## Made by tools/make_start_pieces.gd: do not edit by hand.\n\nconst LIST := [\n"
 	for p in list:
 		out += "\t\"%s\",\n" % p
-	out += "]\n"
+	out += "]\n\n## What each map needs over that (read behind its loading page: ui/go_page.gd).\nconst MAPS := {\n"
+	for kind: String in MAPS:
+		var more := order(["res://scripts/%s.gd" % MAPS[kind]]).filter(func(p: String) -> bool: return not list.has(p))
+		out += "\t\"%s\": [\n" % kind
+		for p: String in more:
+			out += "\t\t\"%s\",\n" % p
+		out += "\t],\n"
+	out += "}\n"
 	var f := FileAccess.open("res://scripts/start_pieces.gd", FileAccess.WRITE)
 	f.store_string(out)
 	f.close()

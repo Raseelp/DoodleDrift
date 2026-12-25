@@ -1,6 +1,6 @@
 extends "res://scripts/rush_note.gd"
 ## The end of a police chase (drawings: phase5-chase, approved 2026-12-23). Caught: the picture goes grey, only the police keep their
-## colour. Wrecked: the road driven, from its start to a red cross with pieces of the car round it, the police on the road behind.
+## colour. Wrecked: the road driven, from its start to a red cross, the police on the road behind, and the car as it lies.
 
 const Paint = preload("res://scripts/chase_paint.gd")
 const PIECES := [[-64, -34, 20], [52, -46, 70], [70, 18, 120], [-46, 48, 10], [14, -78, 40], [86, -14, 0]]
@@ -90,10 +90,20 @@ func _draw_page(n: Node2D, tt: float, taps: Array) -> void:
 	Pages.done(n)
 
 
+func _draw_tag(_n: Node2D, _frame: Rect2, _tt: float) -> void:  # (its page has the usual one)
+	pass
+
+
 func _draw_way(n: Node2D, box: Rect2, tt: float) -> void:
 	if caught or line.size() < 2 or box.size.y < 80.0:
 		return
-	box = box.grow_individual(-30.0, -60.0, -60.0, -70.0)  # (room for the pieces, and for the tag at the bottom)
+	var broke: bool = g.wreck != null and g.wreck.broken
+	if broke:  # (the car as it lies has its own place)
+		var at := _places(n, box)
+		_draw_car(n, at[1], tt)
+		box = (at[0] as Rect2).grow(-20.0)
+	else:
+		box = box.grow_individual(-30.0, -60.0, -60.0, -70.0)  # (room for the pieces, and for the tag at the bottom)
 	var lb := Rect2(line[0], Vector2.ZERO)
 	for q in line:
 		lb = lb.expand(q)
@@ -133,7 +143,7 @@ func _draw_way(n: Node2D, box: Rect2, tt: float) -> void:
 				n.draw_texture(pic, -pic.get_size() * 0.5, Color(1, 1, 1, a))
 				n.draw_set_transform(Vector2.ZERO)
 			break
-	for i in PIECES.size():
+	for i in (0 if broke else PIECES.size()):
 		var e: Array = PIECES[i]
 		n.draw_set_transform(end + Vector2(e[0], e[1]) * lerpf(0.3, 1.0, Lino.out3(a)), deg_to_rad(float(e[2])), Vector2(1.15, 1.15))
 		if i % 3 == 0:

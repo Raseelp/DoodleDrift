@@ -12,6 +12,12 @@ Raseel took all three picks: the burst, started by a tap on the ring, and only t
 - If the police come into the rush (part 2): police.gd asks `g.escape`, so rush.gd needs that variable too (null).
 - Sounds are ones the game had (the turbo's hiss, the swoosh, lower).
 
+## Changed 2026-12-24, asked by Raseel (this wins over everything else here)
+- Quicker to earn: 2,000 drift points for the first, 1,200 more for each after it (it was 3,000 and 2,000). Robots: the first after 9 to 25 s (it was 11 to 28).
+- Drifting during the burst fills it again and it goes on. At most 0.6 s for each second that burns (`REFILLS`), so that it always ends: robots that drift through it get 5 to 7.5 s instead of 3.5, never more than 8.75. These points don't count for the next rim.
+- The police aren't put back nearer (`LOSES`) while it burns: that took 15 to 20 m of the lead away in the middle of it.
+- 6 getaways by robots: the garage is reached about as often as before; the fifth is still not a given.
+
 ## Recommended
 - **Earn:** drift points also fill a thin gold rim round the police ring. Full: the ring shows a flame. The big score is never taken away, only the rim empties.
 - **Cost:** 3,000 drift points for the first, 2,000 more for each one after (5,000, 7,000 ...). The test drivers make 100 to 600 a second: about 30 s for a beginner's first, 10 to 15 s for a good driver's. To be measured.

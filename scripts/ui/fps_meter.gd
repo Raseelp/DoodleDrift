@@ -60,11 +60,21 @@ const _TAIL := preload("res://scripts/ui/fps_tail.gd")
 var _measuring := false
 
 
+## The screen, and the driven world's own picture under it (graphics.gd).
+func _views() -> Array[RID]:
+	var all: Array[RID] = [get_viewport().get_viewport_rid()]
+	var sharp = preload("res://scripts/graphics.gd").it
+	if sharp != null and (sharp.low or not on):
+		all.append(sharp.sub.get_viewport_rid())
+	return all
+
+
 func _process(_delta: float) -> void:
 	visible = on
 	if _measuring != on:  # (the engine times its drawing only while the meter shows: it costs a little each frame)
 		_measuring = on
-		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), on)
+		for v in _views():
+			RenderingServer.viewport_set_measure_render_time(v, on)
 	first_us = Time.get_ticks_usec()
 	var now := first_us  # (real time: the game's delta is scaled in slow motion and the pause)
 	var dt := (now - last_us) / 1000000.0 if last_us > 0 else 0.0
@@ -85,8 +95,9 @@ func _process(_delta: float) -> void:
 	if not THREADED:  # (with the drawing on its own thread, asking it makes the game wait for it: not asked then)
 		calls += Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
 		items += Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)
-		rcpu += RenderingServer.viewport_get_measured_render_time_cpu(get_viewport().get_viewport_rid())
-		rgpu += RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+		for v in _views():
+			rcpu += RenderingServer.viewport_get_measured_render_time_cpu(v)
+			rgpu += RenderingServer.viewport_get_measured_render_time_gpu(v)
 		setup += RenderingServer.get_frame_setup_time_cpu()
 	if acc >= 0.5:
 		shown = roundi(frames / acc)

@@ -12,6 +12,7 @@ const Kit3 = preload("res://scripts/street_kit3.gd")
 const Kit4 = preload("res://scripts/street_kit4.gd")
 const Ink = preload("res://scripts/ink.gd")
 const Arena = preload("res://scripts/arena.gd")
+const Fair = preload("res://scripts/city_fair.gd")
 const ROAD := 90.0  # half the lap's road
 const SIDE := 74.0  # half a side street
 const LANE := 52.0  # half a lane in the old town
@@ -61,10 +62,11 @@ const STREETS := [
 ## What belongs where: the block this point is in is of this kind; any other is what its nearest point says.
 const PLACES := [["dock", 450, 1050], ["dock", 1900, 900], ["dock", 700, 1000], ["old", 1100, 1780], ["old", 350, 2300], ["old", 800, 2780], ["old", 1320, 2250], ["old", -60, 1900], ["old", -60, 3000], ["market", 2100, 1600], ["market", 2000, 2250], ["square", 3000, 3250],
 	["down", 2900, 1000], ["down", 2850, 1550], ["down", 4050, 1080], ["down", 4150, 1650], ["down", 4250, 2400], ["down", 3400, 2350], ["down", 4250, 3250], ["homes", 5100, 1300], ["homes", 5800, 1300], ["flats", 4980, 2500], ["lot", 5800, 2500],
-	["stadium", 5450, 3570], ["station", 5400, 4600], ["flats", 2150, 2850], ["flats", 1400, 3250], ["flats", 800, 3500], ["flats", 1900, 3900], ["flats", 3600, 3950], ["park", 3150, 4400], ["park", 3590, 4600], ["park", 1680, 4300], ["flats", 4350, 4400], ["homes", 950, 4200], ["homes", 1000, 4850],
+	["stadium", 5450, 3570], ["fairground", 5400, 4600], ["flats", 2150, 2850], ["flats", 1400, 3250], ["flats", 800, 3500], ["flats", 1900, 3900], ["flats", 3600, 3950], ["park", 3150, 4400], ["park", 3590, 4600], ["park", 1680, 4300], ["flats", 4350, 4400], ["homes", 950, 4200], ["homes", 1000, 4850],
 	["homes", 100, 4300], ["homes", 150, 4850], ["homes", 1900, 4950], ["homes", 2650, 4800], ["flats", 2680, 3950], ["flats", 2150, 4000], ["flats", 3500, 4900], ["flats", 2780, 2250], ["flats", 3500, 3150]]
 
 var stadium_at := Vector2.INF  # the middle of the stadium, once there is one
+var fair: Fair  # the match-day fair, once there is one (city_map.gd turns its rides)
 var g: Node  # city_map.gd
 var st: Node  # street.gd
 var rng := RandomNumberGenerator.new()
@@ -392,7 +394,7 @@ func _kind(p: PackedVector2Array) -> String:
 	var kind := "flats"
 	for e: Array in PLACES:
 		var d := c.distance_squared_to(Vector2(e[1], e[2]))
-		if d < best and not e[0] in ["stadium", "station", "square", "market", "park", "lot"]:
+		if d < best and not e[0] in ["stadium", "fairground", "square", "market", "park", "lot"]:
 			best = d
 			kind = e[0]
 	return kind
@@ -715,11 +717,11 @@ func _stadium(jobs: Array, p: PackedVector2Array) -> void:
 		st.rng.state = 7452102275751997261)
 
 
-func _station(jobs: Array, p: PackedVector2Array) -> void:
+func _fairground(jobs: Array, p: PackedVector2Array) -> void:
 	var s := _spot(p, 1100.0, 800.0, _bounds(p).get_center(), 0.7)
 	if not s.is_empty():
 		_take(_box(s[0] - 60.0, s[1], s[2], s[3]))
-		_trains(jobs, s[0], s[1], s[2], s[3])
+		_match_day(jobs, s[2], s[1], s[3])
 	_ring(p, 130.0, 100.0, 180.0, func(f: Dictionary) -> void: Kit.building(jobs, f, rng, true))
 	_court(jobs, p)
 	_court(jobs, p)
@@ -791,23 +793,19 @@ func _fountain(jobs: Array, c: Vector2) -> void:
 		_stall(jobs, c + Vector2(-108.0 + k * 72.0, 222.0), 0.0)
 
 
-func _trains(jobs: Array, x0: float, y0: float, x1: float, y1: float) -> void:
-	var run := PackedVector2Array()
-	var y := y0 + 4.0
-	while y < y1:
-		run.append(Vector2(x0 + 470.0, y))
-		y += 14.0
-	Kit4.rail_line(jobs, run, Vector2.LEFT, rng)
-	Kit4.station(jobs, run, Vector2.LEFT, rng)
-	for k in 6:  # taxis before it
-		var q := Vector2(x0 + 14.0, y0 + 100.0 + k * 92.0)
-		jobs.append(["fill", Ink._ob(q + Kit.SUN * 5.0, Vector2.DOWN, 19.0, 9.0), Color(0.12, 0.12, 0.16, 0.1)])
-		Kit.stand(jobs, Ink._ob(q, Vector2.DOWN, 19.0, 9.0), 12.0, func(pen) -> void: pen.car(q, Vector2.DOWN, 0.0, Color(0.96, 0.78, 0.22), 38.0))
-		person(q + Vector2(20.0, 36.0))
+## The match-day fair (city_fair.gd), and where its people leave their cars.
+func _match_day(jobs: Array, x1: float, y0: float, y1: float) -> void:
+	fair = Fair.new(self)
+	fair.clear(jobs)
+	fair.build()
+	rng.state = 197469890847066456  # (what comes after it is as it was with the railway station that stood here before)
 	var gf := _frame(x1 - 330.0, y0 + 4.0, x1, y0 + 330.0)
 	Kit.shadow(jobs, Kit.rect(gf, 8, 6, float(gf["w"]) - 8, float(gf["d"]) - 6), 45.0)
 	_towers(func() -> void: g.towers.garage(gf, 0, INF, rng, st._later))
 	Kit.car_park(jobs, _frame(x1 - 330.0, y0 + 340.0, x1, y1), rng)
+	todo.push_front(func() -> void:
+		rng.state = -8555673435216656686
+		st.rng.state = -2565112899206404821)
 
 
 ## Someone standing at p, watching as the crowds of the endless road do (spectators.gd).
@@ -1044,7 +1042,7 @@ const GATES := [
 	[{"x": 44.0, "w": 56.0, "h": 40.0, "say": ["OLD", "TOWN"], "only": true, "exit": "EXIT 21"}],
 	[{"x": -48.0, "w": 54.0, "h": 44.0, "say": ["SKY", "AIRPORT"], "plane": true}, {"x": 46.0, "w": 46.0, "h": 40.0, "say": ["PARK"], "only": true, "exit": "EXIT 24"}],
 	[{"x": -40.0, "w": 50.0, "h": 40.0, "say": ["MARKET"], "road": "91"}, {"x": 16.0, "w": 48.0, "h": 34.0, "say": ["CITY"], "arrows": 1}],
-	[{"x": -50.0, "w": 56.0, "h": 40.0, "say": ["STATION"], "arrows": 2}, {"x": 12.0, "w": 46.0, "h": 42.0, "say": ["PARK"], "only": true, "exit": "EXIT 30"}],
+	[{"x": -50.0, "w": 56.0, "h": 40.0, "say": ["FAIR"], "arrows": 2}, {"x": 12.0, "w": 46.0, "h": 42.0, "say": ["PARK"], "only": true, "exit": "EXIT 30"}],
 	[{"x": 0.0, "w": 60.0, "h": 40.0, "say": ["STADIUM"], "road": "84", "arrows": 2}]]
 const SIGN := 0.62  # (the small signs are drawn in a size of their own)
 

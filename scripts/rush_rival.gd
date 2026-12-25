@@ -20,6 +20,7 @@ const EASE := 0.2  # how much it lets off, well ahead of you
 const SPRINGY := 0.25
 const SPUR := 0.3  # how much harder one drives that has dropped back
 const POLICE := "shelby"  # (kept for the pursuit: never one to race against)
+const HUNTED := 3  # the first stretch the police can be after you on: the fourth (rush_police.gd)
 const BETTER := {"SPEED": 1.12, "ACCEL": 1.25, "STRONG_PULL": 1.1, "FLOW_TURN": 1.12}  # what its car has over yours, so that it can make up ground
 const SOON := 1700.0  # px before the pumps they are put there, long before they can be seen
 const PARK_X := -125.0  # a duel you won: the other car pulls in behind you at the pumps (px along the road from yours) and stays
@@ -89,20 +90,37 @@ func settle() -> void:
 		if bag.is_empty():
 			bag = ["duel", "duel"]
 			bag.insert(1 + g.rng.randi() % 2, "race")
-		kinds[s] = bag.pop_front()
+			if g.cops != null:
+				bag.insert(1 + g.rng.randi() % 2, "police")
+		if bag[0] == "police" and (s < HUNTED or not g.keep_dry(s)):  # (too soon, or it rains then: the next time)
+			kinds[s] = bag.pop_at(1) if bag.size() > 1 else "duel"
+		else:
+			kinds[s] = bag.pop_front()
 	if kinds[s] == "race" and g.plan.stretch >= s and not g.plan.place in WIDE:
 		kinds[s] = "duel"  # (that road is there already, and narrow)
 	last = s
+	if kinds[s] == "police":  # (its picture and engine, a file at a time)
+		_want(POLICE)
+		return
 	var all: Array = Hands.HANDS.keys().filter(func(k: String) -> bool: return k != g.car_id and k != POLICE)
 	for k in all.size():  # (shuffled, those who were in the last one at the end)
 		all.append(all.pop_at(g.rng.randi() % (all.size() - k)))
 	all = all.filter(func(k: String) -> bool: return not k in field) + all.filter(func(k: String) -> bool: return k in field)
 	for k in mini(all.size(), FIELD) if kinds[s] == "race" else 1:
 		ids.append(all[k])
-		asked.append(g.CARS[ids[-1]]["sheet"])
-		for r: int in g.ENGINES[ids[-1]].get("rpm", []):
-			for w: String in ["on", "off"]:
-				asked.append("res://sounds/engines/%s/%s_%d.wav" % [ids[-1], w, r])
+		_want(ids[-1])
+
+
+func _want(id: String) -> void:
+	asked.append(g.CARS[id]["sheet"])
+	for r: int in g.ENGINES[id].get("rpm", []):
+		for w: String in ["on", "off"]:
+			asked.append("res://sounds/engines/%s/%s_%d.wav" % [id, w, r])
+
+
+## Someone to race against on that stretch.
+func meets(stretch: int) -> bool:
+	return event_at(stretch) in ["duel", "race"]
 
 
 ## One file at a time.
@@ -132,7 +150,7 @@ func leave() -> void:
 ## At a station, while the tank fills: who is waiting there?
 func at_station(_st: Dictionary) -> void:
 	kind = event_at(g.passed)
-	if kind == "":
+	if not meets(g.passed):
 		return
 	while not cars.is_empty():
 		if cars[0].park >= 2:  # (it has turned in or stands at this station: it stays there; one still on its way is taken off)
@@ -227,7 +245,7 @@ func step(delta: float) -> void:
 		_park(one, delta)
 	var next: Dictionary = g.stops.ahead()
 	if g.state == "play" and not next.is_empty() and float(next["at"]) - g._progress_len() < SOON:
-		if asked_for != g.passed + 1 and event_at(g.passed + 1) != "":
+		if asked_for != g.passed + 1 and meets(g.passed + 1):
 			_call(g.passed + 1)
 		elif not to_come.is_empty() and g.lens[g.lens.size() - 1] > float(next["at"]) + AHEAD + ROW * 3.0 + 1000.0:
 			_put(next)  # (one a frame)

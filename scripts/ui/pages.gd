@@ -943,8 +943,9 @@ static func lost(ci: CanvasItem, t: float, o: Dictionary, taps: Array, tap: Vari
 	if ink:
 		ci.draw_rect(f, Color(Lino.INK, a))
 	ci.draw_rect(f.grow(-5.0), Color(Lino.INK, a), false, 10.0)
-	Lino.block(ci, Rect2(24.0 - m, top - 64.0, Lino.width(o["tag"], 38) + 40.0, 64.0), Color(Lino.PAPER if ink else Lino.INK, a), 4, {"n": 0})
-	Lino.text(ci, o["tag"], Vector2(44.0 - m, top - 18.0), 38, Color(Lino.INK if ink else Lino.PAPER, a))
+	if o["tag"] != "":  # ("": it brings its own: rush_note.gd)
+		Lino.block(ci, Rect2(24.0 - m, top - 64.0, Lino.width(o["tag"], 38) + 40.0, 64.0), Color(Lino.PAPER if ink else Lino.INK, a), 4, {"n": 0})
+		Lino.text(ci, o["tag"], Vector2(44.0 - m, top - 18.0), 38, Color(Lino.INK if ink else Lino.PAPER, a))
 	Lino.block(ci, Rect2(628.0 + m, 24, 72, 72), Color(Lino.PAPER, a), 9, {"line": Color(Lino.INK, a), "lw": 4.0, "n": 0})
 	Lino.icon(ci, "gear", Vector2(664.0 + m, 60), 1.1, Color(Lino.INK, a))
 	taps.append([on_screen(Rect2(604.0 + m, 0, 116, 120)), "settings"])

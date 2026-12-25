@@ -30,7 +30,9 @@ func _ready() -> void:
 	cf.load("user://drift.cfg")
 	FpsMeter.on = bool(cf.get_value("dev", "fps", false))
 	preload("res://scripts/perf_drive.gd").on = bool(cf.get_value("dev", "autodrive", false))
-	preload("res://scripts/graphics.gd").apply(get_tree(), preload("res://scripts/graphics.gd").pick(cf))
+	var sharp := preload("res://scripts/graphics.gd").new()
+	sharp.main = self
+	add_child(sharp)
 	top.add_child(FpsMeter.new())
 	# the loading page first, drawn before anything heavy starts (the page and the cars behind it)
 	var cover := CanvasLayer.new()
@@ -55,7 +57,50 @@ func _ready() -> void:
 
 
 func show_home() -> void:
+	if AT_ONCE and current != null:
+		var from: String = String(current._lines()) if current.has_method("_lines") else String(current.event).get_slice("_", 0) if current.get("event") != null else ""
+		_with_page(from if from != "" else "endless", [], start_run.bind(true))
+		return
 	start_run(true)
+
+
+const AT_ONCE := true  # a button that loads shows the loading page at once (ui/go_page.gd); false: its page stands still until all is made
+var busy := false  # something is being loaded behind it: no other button counts
+
+
+## The loading page now; then, behind it, `pieces` are read and `then` makes the new scene. `lap`: a map whose own loading page goes on from it.
+func _with_page(what: String, pieces: Array, then: Callable, lap := false) -> void:
+	if busy:
+		return
+	busy = true
+	var layer := CanvasLayer.new()
+	layer.layer = 110
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	var page: Control = load("res://scripts/ui/go_page.gd").new()
+	page.what = what
+	page.whole = pieces.is_empty()
+	if lap:
+		page.most = 0.12
+	layer.add_child(page)
+	add_child(layer)
+	if current != null:
+		current.process_mode = Node.PROCESS_MODE_DISABLED  # (it goes: nothing in it runs on, or can be tapped)
+	await get_tree().process_frame
+	await get_tree().process_frame  # (it is on the screen)
+	var keep: Array = await page.read(pieces)
+	if lap:
+		(load("res://scripts/ui/map_load.gd") as GDScript).set("on_from", [page.fill, page.page.dots_t])
+	then.call()
+	for k in 3:  # (made, and drawn once)
+		await get_tree().process_frame
+	keep.clear()
+	busy = false
+	if lap:
+		layer.queue_free()
+		return
+	if current.get("plan") != null and current.get("cover") is ColorRect:  # (rush.gd: its own paper isn't needed over it)
+		current.cover.color.a = 0.0
+	page.leave()
 
 
 func start_run(home := false) -> void:
@@ -72,6 +117,14 @@ func start_run(home := false) -> void:
 
 ## A map driven against the clock: the city, the parking lot, the airport or the village in winter. Its retries start themselves; home comes back to the pit.
 func start_map(event: String, again := false) -> void:
+	var kind := event.get_slice("_", 0)
+	if AT_ONCE and not EARLY and not again and current != null:
+		_with_page(kind, load("res://scripts/start_pieces.gd").MAPS.get(kind, []), _make_map.bind(event, false), kind not in ["rush", "chase", "getaway"])
+		return
+	_make_map(event, again)
+
+
+func _make_map(event: String, again: bool) -> void:
 	if pre != null and pre_event == event and not again and String(pre.get("car_id")) == _saved_car():
 		_take_prepared()
 		return
@@ -90,7 +143,10 @@ func start_map(event: String, again := false) -> void:
 ## is laid under it straight away, and the picture is rubbed out from the top right down to the bottom in
 ## zigzag strokes, uncovering the new page.
 func _again(event := "") -> void:
-	if turning:
+	if turning or busy:
+		return
+	if AT_ONCE and event == "" and current.get("start_home") == true:  # (just drive, from the menu)
+		_with_page("endless", [], start_run.bind(false))
 		return
 	turning = true
 	var shot := ImageTexture.create_from_image(get_viewport().get_texture().get_image())
@@ -104,6 +160,14 @@ func _again(event := "") -> void:
 		layer.queue_free()
 		turning = false
 	layer.add_child(wipe)
+	if AT_ONCE:  # (the tap is answered on the next frame: the page goes darker, with the loading page's dots, until the new run is laid)
+		wipe.waits = true
+		busy = true
+		current.process_mode = Node.PROCESS_MODE_DISABLED
+		await get_tree().process_frame
+		await get_tree().process_frame
+		wipe.waits = false
+		busy = false
 	if event != "":
 		start_map(event, true)
 	else:
@@ -125,6 +189,9 @@ class EraseWipe extends Control:
 	var shot: Texture2D
 	var finished: Callable
 	var t := 0.0
+	var waits := false  # the new run isn't being laid yet
+	var dots_t := 0.0
+	var veil: Node2D
 	var last_us := 0
 	var mat: ShaderMaterial
 	static var _shader: Shader
@@ -191,11 +258,29 @@ void fragment() {
 		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pic.material = mat
 		add_child(pic)
+		if AT_ONCE:
+			veil = Node2D.new()
+			veil.draw.connect(_veil)
+			add_child(veil)
+
+	func _veil() -> void:
+		veil.draw_rect(Rect2(Vector2.ZERO, size), Color(Lino.INK, 0.45))
+		var k := size.x / 720.0
+		for i in 3:
+			var p := 0.5 + 0.5 * sin(dots_t * TAU * 0.8 - i * 0.9)
+			veil.draw_circle(size * 0.5 + Vector2((i - 1) * 44.0 * k, 0), (8.0 + 3.0 * p) * k, Color(Lino.PAPER, 0.4 + 0.6 * p), true, -1.0, true)
 
 	func _process(_d: float) -> void:
 		var now := Time.get_ticks_usec()
-		t += minf(0.05, (now - last_us) / 1000000.0)
+		var dt := minf(0.05, (now - last_us) / 1000000.0)
 		last_us = now
+		if veil != null:
+			dots_t += dt
+			veil.queue_redraw()
+			veil.modulate.a = 1.0 - smoothstep(0.0, WAIT, t)
+		if waits:
+			return
+		t += dt
 		mat.set_shader_parameter("prog", clampf((t - WAIT) / TIME, 0.0, 1.0))
 		if t >= WAIT + TIME + 0.05:
 			finished.call()

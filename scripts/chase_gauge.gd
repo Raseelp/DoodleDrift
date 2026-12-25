@@ -1,21 +1,30 @@
 extends "res://scripts/rush_gauge.gd"
 ## What is on the screen in the police chase (drawings: phase5-chase, approved 2026-12-23): the drift points with the distance and the
 ## time under them, the drift being driven and what it pays with the police close, and at the foot the ring that fills while they
-## are close behind, red (gold is the rim's, which drifting fills). Three quarters full it turns over, red with a pale filling, so it reads without its colour too. While they are off the
-## screen a pointer on its rim turns to where they are.
+## are close behind, red. Three quarters full it turns over, red with a pale filling, so it reads without its colour too. While they are off
+## the screen a pointer on it turns to where they are.
+## In its middle is the boost (escape.gd; drawings: phase5-boost, chosen 2026-12-25): a flame that drifting fills with gold;
+## full, it is a raised button that beats and says "tap".
 
 const DrawNode = preload("res://scripts/draw_node.gd")
 const RIM_OFF := Color("4a4754")
 const RIM_HOT := Color("8f2010")
 const COMBO := Color("ff8a6e")
 const FOOT := 190.0  # px at the bottom of the screen the lessons keep above
-const RIM := 108.0  # px from the ring's middle: the gold rim that drifting fills (escape.gd)
+const GREY := Color("5d5968")  # the flame's empty part
+const BEAT := 0.9  # s from one beat of the button to the next
+const POP := 0.35  # s it jumps up as it gets full
+const TIP := "drifting fills the boost"
 const STRIP := 3.8  # s the gold strip stands for the two minutes
 
 var shown := 0.0  # the points as they are shown: they count up
 var point_a := 0.0
 var strip := 0.0  # how far the drift is pushed down by the gold strip
-var parts: Array = []  # on the run's screen: the ring, the gold in its rim, the points' block, the points, what comes and goes: [node, what it shows]. Drawn again only when that changes
+var parts := {}  # on the run's screen: name -> [node, what it shows]. Each is drawn again only when that changes
+var tag_u := 0.0  # the metres: at the ring's foot (0), or at its top (1) while the pointer is there
+var tip_a := 0.0
+var drifted := false  # there has been a drift in this run
+static var flames: Array = []  # the flame and its heart, standing on (0, 2), 124 high
 
 
 func step(delta: float) -> void:
@@ -23,12 +32,19 @@ func step(delta: float) -> void:
 	var to: float = g.score
 	shown = minf(to, shown + maxf(60.0, (to - shown) * 5.0) * delta) if to > shown else to
 	point_a = move_toward(point_a, 0.0 if g.police.seen() else 1.0, delta * 4.0)
-	for p: Array in parts:
+	var esc: Variant = g.escape
+	tag_u = move_toward(tag_u, 1.0 if point_a > 0.0 and not g.police.seen() and sin(_way()) > 0.0 else 0.0, delta * 4.0)
+	drifted = drifted or g.chain_on
+	var hint: bool = esc != null and drifted and not _full() and esc.burn <= 0.0 and not esc.told and not (g.inks != null and g.inks.guide_a > 0.01)
+	tip_a = move_toward(tip_a, 1.0 if hint else 0.0, delta / 0.4)
+	if tip_a >= 1.0:
+		esc.told_for += delta
+	for p: Array in parts.values():
 		(p[0] as Node2D).visible = g.state in ["play", "rest"]  # (as the rest of the screen: rush.gd _draw_hud)
 
 
 func ring_at() -> Vector2:
-	return Vector2(g.view.x * 0.5, g.view.y - _low() - remap(clampf(g.view.y, 1280.0, 1600.0), 1280.0, 1600.0, 146.0, 162.0))
+	return Vector2(g.view.x * 0.5, g.view.y - _low() - remap(clampf(g.view.y, 1280.0, 1600.0), 1280.0, 1600.0, 160.0, 162.0))
 
 
 func draw(n: Node2D) -> void:
@@ -36,8 +52,11 @@ func draw(n: Node2D) -> void:
 	if n == g.hud:
 		_keep(n)
 	else:  # (over the page as you are caught: chase_note.gd)
-		_ring(n, ring_at(), _beat())
-		_gold(n, ring_at(), _beat())
+		n.draw_set_transform(ring_at())
+		_ring(n)
+		_core(n)
+		_behind(n)
+		n.draw_set_transform(Vector2.ZERO)
 		_head(n)
 		_points(n)
 		_top(n)
@@ -46,41 +65,57 @@ func draw(n: Node2D) -> void:
 
 func _keep(n: Node2D) -> void:
 	if parts.is_empty():
-		for how: Callable in [func(m: Node2D) -> void: _ring(m, Vector2.ZERO, 1.0), func(m: Node2D) -> void: _gold(m, Vector2.ZERO, 1.0), _head, _points, _top]:
+		var all := {"wave": _wave, "ring": _ring, "core": _core, "button": _button, "tag": _behind, "head": _head, "points": _points, "top": _top}
+		for name_: String in all:
+			var how: Callable = all[name_]
 			var one := DrawNode.new()
 			one.draw_fn = func(m: Node2D) -> void:
 				Lino.night = pale > 0.5
 				how.call(m)
 				Lino.night = false
 			n.add_child(one)
-			parts.append([one, []])
-	for k in 2:
-		var ring: Node2D = parts[k][0]
-		ring.position = ring_at()
-		ring.scale = Vector2.ONE * _beat()
-	_show(0, [roundi(g.police.caught * 1000.0), _metres(), roundi(point_a * 100.0), roundi(_way() * 200.0) if point_a > 0.0 else 0, _full()])
-	_show(1, [roundi(g.escape.rim() * 300.0) if g.escape != null else 0])
-	_show(2, [_under(), pale > 0.5, g._top()])
-	_show(3, [int(shown), g._top()])
-	var moves: bool = _full() and not g.escape.known or g.chain_on or g.free_t >= 0.0 and g.clock - g.free_t < STRIP
-	_show(4, [Engine.get_process_frames() if moves else -1])
+			parts[name_] = [one, []]
+	var c := ring_at()
+	for name_: String in ["wave", "ring", "core", "button", "tag"]:
+		(parts[name_][0] as Node2D).position = c
+	var full := _full()
+	var hot: bool = g.police.caught >= 0.75
+	(parts["ring"][0] as Node2D).scale = Vector2.ONE * (1.0 + 0.035 * sin(g.clock * 9.0) if hot and not full and g.state == "play" else 1.0)
+	# the button beats, and at each beat a circle runs outwards: neither is drawn again for it
+	var t: float = g.clock - g.escape.full_t if full else 0.0
+	var button: Node2D = parts["button"][0]
+	button.scale = Vector2.ONE * (1.0 + 0.05 * (0.5 + 0.5 * cos(t / BEAT * TAU))) * (1.0 + 0.2 * sin(t / POP * PI) if t < POP else 1.0)
+	var wave: Node2D = parts["wave"][0]
+	var u := fmod(t / BEAT, 1.0)
+	wave.scale = Vector2.ONE * lerpf(1.0, 158.0 / 120.0, u)
+	wave.modulate.a = 1.0 - u
+	button.visible = button.visible and full
+	wave.visible = wave.visible and full
+	_show("wave", [])
+	_show("ring", [roundi(g.police.caught * 1000.0), roundi(point_a * 100.0), roundi(_way() * 200.0) if point_a > 0.0 else 0])
+	var burns: bool = g.escape != null and g.escape.burn > 0.0
+	_show("core", [full, burns, Engine.get_process_frames() if burns else roundi(110.0 * _fill())])
+	_show("button", [full])
+	_show("tag", [_metres(), roundi(tag_u * 30.0)])
+	_show("head", [_under(), pale > 0.5, g._top()])
+	_show("points", [int(shown), g._top()])
+	var moves: bool = g.chain_on or g.free_t >= 0.0 and g.clock - g.free_t < STRIP
+	_show("top", [Engine.get_process_frames() if moves else -1, roundi(tip_a * 30.0), g._top()])
 
 
-func _show(k: int, what: Array) -> void:
-	if parts[k][1] != what:
-		parts[k][1] = what
-		(parts[k][0] as Node2D).queue_redraw()
+func _show(name_: String, what: Array) -> void:
+	if parts[name_][1] != what:
+		parts[name_][1] = what
+		(parts[name_][0] as Node2D).queue_redraw()
 
 
-func _beat() -> float:
-	if g.state != "play":
-		return 1.0
-	return 1.0 + 0.035 * sin(g.clock * 9.0) if g.police.caught >= 0.75 else 1.0 + 0.03 * sin(g.clock * 5.0) if _full() else 1.0
-
-
-## The escape is there to be tapped.
+## The boost is there to be tapped.
 func _full() -> bool:
 	return g.escape != null and g.state in ["play", "rest"] and g.escape.ready()
+
+
+func _fill() -> float:
+	return g.escape.rim() if g.escape != null else 0.0
 
 
 func _metres() -> int:
@@ -92,71 +127,122 @@ func _way() -> float:
 	return (g._on_screen(g.police.at()) - ring_at()).angle()
 
 
-func _ring(n: Node2D, c: Vector2, k: float) -> void:
+func _ring(n: Node2D) -> void:
 	var u: float = g.police.caught
 	var hot := u >= 0.75
 	var face := Lino.RED if hot else Lino.INK
 	if point_a > 0.0:
-		n.draw_set_transform(c, _way() + PI * 0.5, Vector2(k, k))
-		var o := -18.0 if g.escape != null else 0.0  # (clear of the rim)
-		var tri := PackedVector2Array([Vector2(-24, -106 + o), Vector2(24, -106 + o), Vector2(0, -140 + o)])
+		var tri := PackedVector2Array([Vector2(-24, -126), Vector2(24, -126), Vector2(0, -160)])
+		for i in 3:
+			tri[i] = tri[i].rotated(_way() + PI * 0.5)
 		n.draw_colored_polygon(tri, Color(face, point_a))
 		tri.append(tri[0])
 		n.draw_polyline(tri, Color(Lino.PAPER, point_a), 5.0, true)
-	n.draw_set_transform(c, 0.0, Vector2(k, k))
-	if g.escape != null:
-		n.draw_circle(Vector2.ZERO, RIM + 10.0, Lino.PAPER, true, -1.0, true)
-		n.draw_arc(Vector2.ZERO, RIM, 0.0, TAU, 64, Lino.INK, 14.0, true)
-	n.draw_circle(Vector2.ZERO, 98.0, Lino.PAPER, true, -1.0, true)
-	n.draw_circle(Vector2.ZERO, 92.0, face, true, -1.0, true)
-	n.draw_arc(Vector2.ZERO, 66.0, 0.0, TAU, 48, RIM_HOT if hot else RIM_OFF, 28.0, true)
+	n.draw_circle(Vector2.ZERO, 122.0 if hot else 118.0, Lino.PAPER, true, -1.0, true)
+	n.draw_circle(Vector2.ZERO, 118.0 if hot else 113.0, face, true, -1.0, true)
+	var wide := 13.0 if hot else 22.0
+	n.draw_arc(Vector2.ZERO, 98.0, 0.0, TAU, 64, RIM_HOT if hot else RIM_OFF, wide, true)
 	if u > 0.005:
-		n.draw_arc(Vector2.ZERO, 66.0, -PI * 0.5, -PI * 0.5 + TAU * u, maxi(3, int(48.0 * u)), Lino.PAPER if hot else Lino.RED, 28.0, true)
+		n.draw_arc(Vector2.ZERO, 98.0, -PI * 0.5, -PI * 0.5 + TAU * minf(u, 1.0), maxi(3, int(64.0 * u)), Lino.PAPER if hot else Lino.RED, wide, true)
 	for i in 4:
 		var d := Vector2.from_angle(i * PI * 0.5)
-		n.draw_line(d * 50.0, d * 82.0, face, 5.0)
+		n.draw_line(d * 83.0, d * 111.0, face, 5.0)
+	if g.escape == null:
+		n.draw_circle(Vector2.ZERO, 78.0, Lino.INK, true, -1.0, true)
+
+
+## How far behind they are.
+func _behind(n: Node2D) -> void:
 	var m := _metres()
+	var w := 122.0 if m > 99 else 104.0
+	for e: Array in [[98.0, 1.0 - tag_u], [-142.0, tag_u]]:
+		var a: float = e[1]
+		if a <= 0.01:
+			continue
+		var y: float = e[0]
+		Lino.block(n, Rect2(-w * 0.5, y, w, 44), Color(Lino.INK, a), 3, {"n": 0, "line": Color(Lino.PAPER, a), "lw": 3.0})
+		Lino.text(n, "%d m" % m, Vector2(0, y + 33), 32, Color(Lino.PAPER, a), 0)
+
+
+## The boost in the ring's middle: the flame filling, the edge the button stands on, or the boost running out.
+func _core(n: Node2D) -> void:
+	if g.escape == null:
+		return
 	if _full():
-		_flame(n, Vector2(0, 12), 1.0, Lino.PAPER, face)
-		Lino.text(n, "%d m" % m, Vector2(0, 40), 26, Lino.PAPER, 0)
-		n.draw_set_transform(Vector2.ZERO)
+		n.draw_circle(Vector2(0, 8), 76.0, Lino.INK, true, -1.0, true)
 		return
-	Lino.text(n, str(m), Vector2(0, 10), 40 if m > 99 else 50, Lino.PAPER, 0)
-	Lino.cap(n, "m", Vector2(0, 34), 24, Lino.PAPER, 0)
-	n.draw_set_transform(Vector2.ZERO)
-
-
-## What drifting has filled of the rim. By itself: in a burst it runs out a little every frame, and the whole ring was drawn again for it.
-func _gold(n: Node2D, c: Vector2, k: float) -> void:
-	var r: float = g.escape.rim() if g.escape != null else 0.0
-	if r <= 0.005:
+	n.draw_circle(Vector2.ZERO, 78.0, Lino.INK, true, -1.0, true)
+	var f := _fill()
+	var foot := Vector2(0, 54)
+	if g.escape.burn > 0.0:
+		var top := clampf((74.0 - 148.0 * f) / 75.0, -1.0, 1.0)  # (a gold disc, cut off level)
+		if top < 0.98:
+			var pts := PackedVector2Array()
+			var from := asin(top)
+			for i in 33:
+				pts.append(Vector2.from_angle(lerpf(from, PI - from, i / 32.0)) * 75.0)
+			n.draw_colored_polygon(pts, Lino.GOLD)
+		var k := 0.9 * (1.0 + 0.05 * sin(g.clock * 23.0))
+		var line := _flame(0, foot, k)
+		n.draw_colored_polygon(line, Lino.PAPER)
+		line.append(line[0])
+		n.draw_polyline(line, Lino.INK, 4.0, true)
+		_fire(n, _flame(1, foot, k), Lino.RED)
 		return
-	n.draw_set_transform(c, 0.0, Vector2(k, k))
-	n.draw_arc(Vector2.ZERO, RIM, -PI * 0.5, -PI * 0.5 + TAU * r, maxi(3, int(64.0 * r)), Lino.GOLD, 9.0, true)
-	n.draw_set_transform(Vector2.ZERO)
+	var whole := _flame(0, foot, 0.9)
+	_fire(n, whole, GREY)
+	if f > 0.0:
+		var y := 54.0 - 110.0 * f
+		for part: PackedVector2Array in Geometry2D.intersect_polygons(whole, PackedVector2Array([Vector2(-60, y), Vector2(60, y), Vector2(60, 90), Vector2(-60, 90)])):
+			_fire(n, part, Lino.GOLD)
+	_fire(n, _flame(1, foot, 0.9), Lino.INK)
 
 
-## The sign of the escape: a cut-out flame standing on c.
-func _flame(n: Node2D, c: Vector2, k: float, col: Color, heart: Color) -> void:
-	for part: Array in [[PackedVector2Array([Vector2(-10, 0), Vector2(-20, -12), Vector2(-20, -26), Vector2(-11, -38), Vector2(-9, -28), Vector2(-3, -40), Vector2(2, -58), Vector2(11, -44), Vector2(20, -28), Vector2(20, -12), Vector2(10, 0)]), col],
-			[PackedVector2Array([Vector2(-5, -3), Vector2(-9, -12), Vector2(-4, -20), Vector2(1, -28), Vector2(8, -17), Vector2(8, -9), Vector2(4, -3)]), heart]]:
-		var pts: PackedVector2Array = part[0]
-		for i in pts.size():
-			pts[i] = c + pts[i] * k
-		n.draw_colored_polygon(pts, part[1])
+## Full: what goes down when it is tapped.
+func _button(n: Node2D) -> void:
+	var c := Vector2(0, -4)
+	n.draw_circle(c, 78.5, Lino.PAPER, true, -1.0, true)
+	n.draw_circle(c, 73.5, Lino.GOLD, true, -1.0, true)
+	_fire(n, _flame(0, Vector2(0, 14), 0.62), Lino.INK)
+	_fire(n, _flame(1, Vector2(0, 14), 0.62), Lino.GOLD)
+	Lino.text(n, "tap", Vector2(0, 54), 46, Lino.INK, 0)
 
 
-## The first time it is there, and until it has been used once: what to do with it.
+func _wave(n: Node2D) -> void:
+	n.draw_arc(Vector2.ZERO, 120.0, 0.0, TAU, 64, Lino.GOLD, 10.0, true)
+
+
+## The flame (0) or its heart (1), k big, its foot at c.
+func _flame(which: int, c: Vector2, k: float) -> PackedVector2Array:
+	if flames.is_empty():
+		for path: Array in [[Vector2(0, 2), Vector2(-30, 2), Vector2(-44, -18), Vector2(-42, -42), Vector2(-41, -62), Vector2(-28, -70), Vector2(-25, -92), Vector2(-14, -86), Vector2(-9, -77), Vector2(-9, -66),
+				Vector2(2, -78), Vector2(7, -98), Vector2(0, -122), Vector2(28, -106), Vector2(46, -74), Vector2(44, -42), Vector2(43, -16), Vector2(28, 2), Vector2(0, 2)],
+				[Vector2(0, -5), Vector2(-14, -5), Vector2(-21, -14), Vector2(-20, -26), Vector2(-19, -39), Vector2(-7, -45), Vector2(-3, -61), Vector2(10, -50), Vector2(21, -39), Vector2(20, -24), Vector2(19, -12), Vector2(12, -5), Vector2(0, -5)]]:
+			var pts := PackedVector2Array()
+			for s in range(0, path.size() - 1, 3):
+				for i in 8:
+					pts.append((path[s] as Vector2).bezier_interpolate(path[s + 1], path[s + 2], path[s + 3], i / 8.0))
+			flames.append(pts)
+	return Transform2D(0.0, Vector2(k, k), 0.0, c) * (flames[which] as PackedVector2Array)
+
+
+## Filled, with a smooth edge.
+func _fire(n: Node2D, pts: PackedVector2Array, col: Color) -> void:
+	n.draw_colored_polygon(pts, col)
+	pts.append(pts[0])
+	n.draw_polyline(pts, col, 1.5, true)
+
+
+## What drifting is for here: from the first drift of a run, until the boost has been full once.
 func _hint(n: Node2D) -> void:
-	if not _full() or g.escape.known or g.inks != null and g.inks.guide_a > 0.01:
+	if tip_a <= 0.0:
 		return
-	var a := Lino.out3(clampf((g.clock - g.escape.full_t) / 0.4, 0.0, 1.0))
-	var t := "tap the ring for speed"
-	var z := Lino.fit(t, 44, g.view.x - 180.0)
-	var w := Lino.width(t, z) + 60.0
-	var y := ring_at().y - RIM - 150.0
-	Lino.block(n, Rect2(g.view.x * 0.5 - w * 0.5, y, w, 84), Color(Lino.GOLD, a), 5, {"n": 2, "line": Color(Lino.INK, a), "lw": 4.0})
-	Lino.text(n, t, Vector2(g.view.x * 0.5, y + 57), z, Color(Lino.INK, a), 0)
+	var a := Lino.out3(tip_a)
+	var z := Lino.fit(TIP, 40, g.view.x - 120.0)
+	var w := Lino.width(TIP, z) + 56.0
+	var y := ring_at().y - 248.0
+	Lino.block(n, Rect2(g.view.x * 0.5 - w * 0.5, y, w, 74), Color(Lino.INK, a), 5, {"n": 2, "line": Color(Lino.PAPER, a), "lw": 3.0})
+	Lino.text(n, TIP, Vector2(g.view.x * 0.5, y + 51), z, Color(Lino.GOLD, a), 0)
 
 
 func _head(n: Node2D) -> void:

@@ -14,6 +14,8 @@ const Night = preload("res://scripts/night.gd")
 const Weather = preload("res://scripts/rush_sky.gd")
 const Heat = preload("res://scripts/rush_heat.gd")
 const RushNote = preload("res://scripts/rush_note.gd")
+const Cops = preload("res://scripts/rush_police.gd")
+const Wreck = preload("res://scripts/crash_view.gd")
 
 ## Everything that can be taken out alone: set one to false and the rest still works.
 var WITH := {  # (a mode built on this one switches off what it has no use for: chase.gd)
@@ -25,6 +27,8 @@ var WITH := {  # (a mode built on this one switches off what it has no use for: 
 	"mileage": true,  # slow cars go further on a tank, fast ones less far
 	"cans": true,  # petrol cans on the road
 	"rival": true,  # a car to beat to the next station, or five of them, now and then
+	"police": true,  # the police after you to the next station, about one of those in four
+	"breaks": true,  # the car breaks on what it hits when it leaves the road
 	"race_music": true,  # other music then,
 	"race_view": true,  # the view further back,
 	"strokes": true,  # strokes of the pen rushing past,
@@ -46,7 +50,8 @@ const MARKS_FADE := 0.6  # (the other car's tyre marks: timed_map.gd's)
 const MARKS_GONE := 1.0
 const TANK := 52.0  # s a full tank lasts a middling car (each car's own: rush_road.gd tank)
 ## How much of a tank a clean drive to the next station uses, stretch by stretch (the last for all after it).
-const USES := [0.96, 1.0, 1.04, 1.07, 1.09, 1.105, 1.115, 1.125, 1.135, 1.14]
+const USES := [0.55, 0.74, 0.92, 1.07, 1.09, 1.105, 1.115, 1.125, 1.135, 1.14]
+var uses: Array = USES  # (the police chase has its own: chase.gd)
 const LOW := 0.22  # from here the gauge is in the red
 
 var event := "rush"
@@ -56,6 +61,8 @@ var stops: Stations
 var stop: Stop
 var gauge: Gauge
 var rival: Rival
+var cops: Cops  # the police, on some stretches
+var escape: Variant = null  # (the chase has one: chase.gd)
 var cans: Cans
 var sky: Weather  # (night: drift.gd)
 var heat: Heat
@@ -101,6 +108,10 @@ func _build(paper_tex: Texture2D) -> void:
 	if WITH["rival"]:
 		rival = Rival.new()
 		rival.setup(self)
+		if WITH["police"]:
+			cops = Cops.new()
+			cops.setup(self)
+			cops.has_you = func() -> void: _over("caught", false)
 	heat = Heat.new()
 	heat.setup(self)
 	gauge = Gauge.new()
@@ -115,6 +126,10 @@ func _ready() -> void:
 	had_m = int(cfg.get_value("rush", "metres_" + car_id, 0))
 	quiet = true
 	hud_foot = Gauge.ROOM
+	if WITH["breaks"]:
+		wreck = Wreck.new()
+		add_child(wreck)
+		wreck.setup(self)
 	earned0 = int(cfg.get_value("points", "earned", 0))
 	if cans != null:
 		cans.setup(self)
@@ -343,10 +358,15 @@ func _process(delta: float) -> void:
 		_sky(delta)
 	if rival != null and state in ["play", "rest", "crashed"]:
 		rival.step(delta)
+	if cops != null and state in ["play", "rest", "crashed"]:
+		cops.step(delta)
+		cops.light(delta)
 	heat.step(delta)
 	if cans != null:
 		cans.step(delta)
 	gauge.step(delta)
+	if wreck != null and wreck.on:
+		wreck.place()
 
 
 func _drive(delta: float) -> void:
@@ -366,6 +386,8 @@ func _drive(delta: float) -> void:
 		empty_t += delta
 	var was := speed
 	var st: Dictionary = stops.ahead()
+	if wreck != null:
+		wreck.note(delta)
 	super._drive(delta)
 	if state != "play":
 		return
@@ -384,7 +406,7 @@ func _drive(delta: float) -> void:
 func reached(st: Dictionary) -> void:
 	passed += 1
 	legs.append({"name": st["name"], "place": st["place"], "t": since, "m": (float(st["at"]) - since_len) / 17.0, "left": fuel, "seen": plan.seen_before(float(st["at"])),
-		"race": rival.result(st) if rival != null else {}})
+		"race": rival.result(st) if rival != null else {}, "police": cops.result(st) if cops != null else {}})
 	if rival != null:
 		rival.settle()
 	since = 0.0
@@ -397,7 +419,7 @@ func reached(st: Dictionary) -> void:
 
 ## The hour it should be by now.
 func _hour() -> float:
-	var due: float = plan.tank() * float(USES[mini(passed, USES.size() - 1)]) * 1.15
+	var due: float = plan.tank() * float(uses[mini(passed, uses.size() - 1)]) * 1.15
 	return morning + (passed + (minf(1.0, since / due) if state != "rest" else 0.0)) * Weather.A_STRETCH
 
 
@@ -405,7 +427,7 @@ func _hour() -> float:
 func _sky(delta: float) -> void:
 	var want := _hour()
 	night.hour += clampf(want - night.hour, 0.0, delta * 0.3)  # (never jumps, whatever the driving does)
-	night.cars = (rival.cars + rival.waiting + rival.parked).map(func(one: Rival.One) -> Array: return [one.hands.pos, one.hands.heading, one.car.id]) if rival != null else []
+	night.cars = (rival.cars + rival.waiting + rival.parked + (cops.cars.filter(func(one: Rival.One) -> bool: return one.car.visible) if cops != null else [])).map(func(one: Rival.One) -> Array: return [one.hands.pos, one.hands.heading, one.car.id]) if rival != null else []
 	if sky != null:
 		sky.step(delta)
 	var pale := smoothstep(0.35, 0.75, night.dark)
@@ -422,6 +444,11 @@ func _ambience_here() -> String:
 		if night.dark > 0.55 and plan_place() in ["highway", "pass", "industrial"]:
 			return "night"
 	return super._ambience_here()
+
+
+## Whether no rain falls on that stretch; then none will (rush_rival.gd asks before the police come on it).
+func keep_dry(stretch: int) -> bool:
+	return sky == null or sky.keep_dry(morning + stretch * Weather.A_STRETCH, morning + (stretch + 1) * Weather.A_STRETCH)
 
 
 func plan_place() -> String:
@@ -461,8 +488,14 @@ func _draw_hud(n: Node2D) -> void:
 
 
 func _follow(delta: float) -> void:
+	if wreck != null and wreck.on:
+		wreck.camera(delta)
+		return
 	if not stop.camera(delta):
 		super._follow(delta)
+	if cops != null and cops.show_k > 0.0:  # (the dial is taller then: the picture goes up, so that it never hides the car close behind you)
+		var up: float = maxf(0.0, view.y * 0.61 + 310.0 * _drive_zoom() / ZOOM - gauge.dial_top()) * smoothstep(0.0, 1.0, cops.show_k)
+		cam.offset += (Vector2(0.0, up) / (cam.zoom * depth.spread * Vector2(1.0, depth.pitch.y))).rotated(cam_rot)
 
 
 func _drive_zoom() -> float:
@@ -508,8 +541,10 @@ func _over(why: String, hard: bool) -> void:
 	fx_shake = Vector2.ZERO
 	crash_t = clock
 	why_over = why
-	if hard:
-		spin = 9.0 * (1.0 if rng.randf() < 0.5 else -1.0)
+	if hard and wreck != null and wreck.ready_now():
+		wreck.begin()
+	elif hard:
+		spin = 0.0
 		_play("crash", 0.0)
 		crowd_ooh(pos)
 		Game.vibrate(70)
@@ -582,7 +617,14 @@ func carry_on() -> void:
 	empty_t = -1.0
 	on_road = true
 	why_over = ""
+	if cops != null:
+		cops.let_go()
 	state = "play"
+	if wreck != null and wreck.on:
+		wreck.whole()
+		_follow(9.0)  # (everything stands still while it counts down: the picture goes back to the road at once)
+		depth.update(9.0, cam.get_screen_center_position(), _ground(pos))
+		top.queue_redraw()
 
 
 func _open_edge(l: float, side: float) -> bool:
@@ -615,6 +657,8 @@ func _exit_tree() -> void:
 	super._exit_tree()
 	if rival != null:
 		rival.leave()
+	if cops != null:
+		cops.leave()
 	heat.leave()
 
 

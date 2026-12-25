@@ -36,6 +36,7 @@ var flocks: Array = []  # where the pigeons sit
 var kerb_in: Array = []  # where the ground by the lap may begin: inside it,
 var kerb_out := PackedVector2Array()  # and outside this
 var paved: Array = []  # every piece of paving by its outline (_pave)
+var isles: Array = []  # and every planted island (_island)
 var full := 0  # how many cars are parked
 var wheels: Array = []  # the big wheel's own material (mall_map.gd turns it)
 var spins: Array = []  # what turns round by itself: [its node, how fast]
@@ -312,6 +313,7 @@ func _island(jobs: Array, x: float, y: float, w: float, d: float, trees := 2) ->
 	if q.size() < 3:
 		return
 	jobs.append(["fill", q, Color(0.93, 0.92, 0.88, 1.0)])
+	isles.append(q)
 	var grass := _largest(Geometry2D.offset_polygon(q, -4.0, Geometry2D.JOIN_ROUND))
 	if grass.size() > 2:
 		jobs.append(["fill", grass, Color(0.56, 0.74, 0.42, 0.6)])

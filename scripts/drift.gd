@@ -2,7 +2,6 @@ extends Node2D
 const FxLight = preload("res://scripts/fx_light.gd")
 const PerfDrive = preload("res://scripts/perf_drive.gd")
 const SafetyNet = preload("res://scripts/safety_net.gd")
-const Graphics = preload("res://scripts/graphics.gd")
 ## Doodle Drift (prototype). A toy car drifts down an endless hand-drawn road on a sheet of paper, seen from
 ## above. There is no ordinary steering: hold the left or right half of the screen and, after a short hold
 ## (dev setting), the car flicks into a drift that way; let go and the tyres grip and it straightens. Hard
@@ -36,6 +35,7 @@ const TearFx = preload("res://scripts/tear_fx.gd")
 const MudFx = preload("res://scripts/mud_fx.gd")
 const SlickFx = preload("res://scripts/slick_fx.gd")
 const Roadside = preload("res://scripts/roadside.gd")
+const Hydrants = preload("res://scripts/hydrants.gd")
 const Siren = preload("res://scripts/siren.gd")
 const StartPage = preload("res://scripts/start_page.gd")
 const PauseNote = preload("res://scripts/pause_note.gd")
@@ -66,8 +66,6 @@ const PAPERS := {
 }
 ## Dev: a rival to watch driving the city by itself (city_map.gd _watch).
 const WATCH := {"off": {"name": "Off"}, "pickup": {"name": "Doro"}}
-## Graphics: how sharp the game is drawn (graphics.gd).
-const GRAPHICS := {"1080": {"name": "1080p"}, "720": {"name": "720p"}}
 ## Dev: how high the camera sits above the car (lower: the hills, bridges and decks feel stronger). In
 ## the order of their heights: the settings show one bar more for each.
 const DEPTHS := {"off": {"name": "Off (flat)", "d": 0.0}, "strong": {"name": "Strong", "d": 750.0}, "normal": {"name": "Normal", "d": 1100.0}, "gentle": {"name": "Gentle", "d": 1600.0}}
@@ -185,7 +183,7 @@ const SETS := {
 	"tree": ["hit/tree", 5], "twig": ["hit/twig", 3], "leaves": ["hit/leaves", 4], "wood": ["hit/wood", 9], "wood_big": ["hit/wood_big", 1],
 	"soft": ["hit/soft", 6], "wall": ["hit/wall", 6], "metal": ["hit/metal", 5], "plate": ["hit/plate", 5], "pole": ["hit/pole", 5],
 	"rattle": ["hit/rattle", 5], "plastic": ["hit/plastic", 6], "snow": ["hit/snow", 5], "scrape": ["hit/scrape", 1],
-	"land": ["car/land", 2], "splash": ["car/splash", 2], "horn": ["car/horn", 4],
+	"land": ["car/land", 2], "splash": ["car/splash", 2], "burst": ["hit/burst", 2], "wade": ["car/wade", 3], "horn": ["car/horn", 4],
 	"whoa": ["voice/whoa", 12], "oof": ["voice/oof", 6], "wow": ["voice/wow", 3], "ooh_crowd": ["crowd/ooh", 7],
 	"moo": ["amb/moo", 3], "roar": ["crowd/roar", 5], "announce": ["crowd/announce", 11],
 }
@@ -339,6 +337,7 @@ var mountains: Mountains  # the pass's hand-drawn mountains either side of the r
 var car_z := 0.0  # the car's height (on the ground: the ground's)
 var over_group: CanvasGroup  # raised things drawn over the car (decks, the upper road): fades while the car is under them
 var crossings: Array = []  # where the track crosses itself: {x, h, r0, r1, up_a, up_b, low_a, low_b (lengths), mat}
+var wreck: Node  # the car breaking at the end of a run (rush.gd, crash_view.gd)
 var on_upper: Dictionary = {}  # the crossing whose upper road the car is on now (empty: none)
 var car_vz := 0.0
 var airborne := false
@@ -403,6 +402,7 @@ var smoke: SmokeFx  # the Kumo's: one drawn bank of smoke (smoke_fx.gd)
 var leaves: LeafFx  # the Inazuma's: maple leaves blown up off the road (leaf_fx.gd)
 var wake: WakeFx  # the Nishiki's: a wake on the road (wake_fx.gd)
 var roadside: Roadside  # what the car runs into beside the road (roadside.gd)
+var hydrants: Hydrants  # the fire hydrants, their water, and who slides in it
 var tear: TearFx  # the Okami's: the page ripped open (tear_fx.gd)
 var mud: MudFx  # the Doro's: thin mud with its tread in it (mud_fx.gd)
 var slick: SlickFx  # the Hayate's: wide marks of rubber, bits of it, sparks (slick_fx.gd)
@@ -485,6 +485,10 @@ var voice_p: AudioStreamPlayer2D  # and the player saying it
 var said_kind := {}  # call -> when it was last heard
 const SAME_CALL := 5.0
 const CRY_REST := {"oof": 3.0, "ooh_crowd": 6.0}  # s of quiet before it may be heard again (see _may_cry)
+const CRY_ANY := 14.0  # s by the clock on the wall between any two voices, in every mode, whoever it is and whatever happened to them,
+const CRY_SAME := 40.0  # and until the same call is heard again: people call out all along a pursuit, and it was one person screaming on and on
+const CRY_END := 5.0  # (the crowd's "ooh!" as a run ends)
+static var cried := {}  # call -> when it was heard ("" for any), ms. Kept over a new start: each run began with one
 var asked_kind := {}  # when each was last asked for, heard or not
 var ooh_t := -9.0
 var amb: AudioStreamPlayer  # the place's own background (a loop)
@@ -646,7 +650,7 @@ func _build(paper_tex: Texture2D) -> void:
 	world.add_child(live)
 	fx = TyreFx.new()
 	world.add_child(fx)
-	fx.density = 1.0  # (the graphics setting is how sharp the game is drawn now, graphics.gd; the effects are lighter for all, fx_light.gd)
+	fx.density = 1.0  # (the effects are lighter for all: fx_light.gd)
 	top = DrawNode.new()
 	top.draw_fn = _draw_top
 	top.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -694,6 +698,9 @@ func _build(paper_tex: Texture2D) -> void:
 	world.add_child(slick)
 	_wear(_my_car())
 	roadside.setup(self, top)
+	hydrants = Hydrants.new()
+	add_child(hydrants)
+	hydrants.setup(self)
 	wonders = Wonders.new()
 	add_child(wonders)
 	wonders.setup(self)
@@ -1350,6 +1357,12 @@ func _crossing(start: int) -> Dictionary:
 	mat.set_shader_parameter("lift_r1", r1)
 	cr["mat"] = mat
 	crossings.append(cr)
+	var over := PackedVector2Array()  # (what stands under it or behind it is drawn before it: depth.gd covers)
+	for k in range(ka, kb, 6):
+		over.append(road[k])
+	over.append(road[kb])
+	depth.add_span(over, widths[bj] * 0.5 + 12.0, float(cr["h"]), float(cr["up_b"]) + 900.0)
+	towers.under_spans()
 	street.skips.append([cr["up_a"], cr["up_b"]])  # the street doesn't draw that stretch at ground level
 	var ra := INF
 	var rb := -INF
@@ -1524,7 +1537,7 @@ func _levels(delta: float) -> void:
 	over_group.self_modulate.a = a + ((0.45 if under else 1.0) - a) * (1.0 - exp(-delta * 6.0))
 	# the patch round the car under a big bridge's towers: where the car is on screen, about a car and a
 	# half across, easing in and out
-	var to_screen := get_viewport().get_screen_transform() * get_viewport().get_canvas_transform()
+	var to_screen := preload("res://scripts/graphics.gd").to_px(get_viewport())
 	var px: float = to_screen.get_scale().x * depth.spread.x
 	var hm: ShaderMaterial = depth.hole_mat
 	var stv = hm.get_shader_parameter("strength")
@@ -1832,6 +1845,8 @@ func _prune_marks() -> void:
 	var keep: Array = []
 	var seen := _view_rect().grow(400.0)
 	for m in still_marks:
+		if not is_instance_valid(m["node"]):  # (gone with the bridge it was on)
+			continue
 		if seen.intersects(m["box"]):
 			keep.append(m)
 		else:
@@ -1876,6 +1891,8 @@ func _process(delta: float) -> void:
 			FpsMeter.end("marks")
 			_score(delta)
 			FpsMeter.end("score")
+		"crashed", "summary" when wreck != null and wreck.on:
+			wreck.step(delta)
 		"crashed", "summary":
 			spin *= exp(-2.0 * delta)
 			heading += spin * delta
@@ -1905,6 +1922,8 @@ func _process(delta: float) -> void:
 	FpsMeter.end("trails")
 	roadside.step(delta)
 	FpsMeter.end("roadside")
+	hydrants.step(delta)
+	FpsMeter.end("hydrants")
 	inks.update()
 	FpsMeter.end("inks")
 	_squeal(delta)
@@ -2072,6 +2091,8 @@ func _steer(delta: float) -> void:
 	steer += (side - steer) * (1.0 - exp(-delta * (8.0 if side != 0 else 4.0)))
 	held_side = side
 	var grip: float = inks.grip_mul(pos)
+	var slides := hydrants.mine_now(delta)  # (wet tyres: hydrants.gd)
+	var h := hydrants.handling(hd) if slides > 0.0 else hd
 	var pace := smoothstep(0.0, 90.0, speed)  # (no swinging the nose round standing still)
 	var b := wrapf(heading - vdir, -PI, PI)
 	var old := heading
@@ -2080,17 +2101,17 @@ func _steer(delta: float) -> void:
 	var n := maxi(1, ceili(delta * 120.0))
 	var dt := delta / n
 	for k in n:
-		Vehicles.slide_step(hd, slide, side, pace, dt)
+		Vehicles.slide_step(h, slide, side, pace, dt)
 		b = slide["b"]
 		# the drift bends the travel: the more sideways, the tighter the line (never pivoting on the spot)
-		vdir += hd["FLOW_TURN"] * sin(b) * grip * minf(1.0, speed / 150.0) * dt
+		vdir += h["FLOW_TURN"] * sin(b) * grip * minf(1.0, speed / 150.0) * dt
 	slip_v = slide["w"]
 	heading = vdir + b
 	yaw = wrapf(heading - old, -PI, PI) / maxf(delta, 0.0001)
 	slip = absf(b)
 	drift_amt = clampf(slip / 0.7, 0.0, 1.0)
 	if slip > 0.15 and speed > hd["FLOOR"]:  # a drift scrubs speed (deeper, more); let go and it pulls back up
-		speed = maxf(hd["FLOOR"], speed - hd["SCRUB"] * sin(minf(slip, 1.4)) * delta)
+		speed = maxf(hd["FLOOR"], speed - h["SCRUB"] * sin(minf(slip, 1.4)) * delta)
 
 
 ## How far a point is from the road's centre line (nearest centre point around index i).
@@ -2131,8 +2152,6 @@ func apply_dev(key: String, value: Variant) -> void:
 			_wear(cid)
 		"depth":
 			_set_depth(String(value))
-		"graphics":
-			Graphics.apply(get_tree(), String(value))
 		"music":
 			_radio()
 		"fps":
@@ -2464,12 +2483,26 @@ func _marks() -> void:
 	var stop := skid_quiet > SKID_GRACE
 	skid_on[0] = not stop if skid_on[0] else slip > 0.18 and speed > 40.0
 	skid_on[1] = not stop if skid_on[1] else slip > 0.30 and speed > 40.0
-	var ripping := slip > 0.75 and speed > 110.0  # anywhere on the sheet: off the track is the same paper
+	var swims: bool = hydrants.mine["in"]  # (in a puddle: no marks there, and wet tracks out of it)
+	var wet := hydrants.track(hydrants.mine)
+	var ripping := slip > 0.75 and speed > 110.0 and not swims and wet.a <= 0.0  # anywhere on the sheet: off the track is the same paper
 	for k in 4:
 		var w: Vector2 = wheels[k]
 		skid_tip[k] = w
 		var front := k >= 2
-		if skid_on[1 if front else 0]:
+		if live_skid[k] != null and (live_skid[k] as Dictionary).has("wet") != (wet.a > 0.0):
+			_still_skid(k)
+		if wet.a > 0.0 and not swims and not front and speed > 20.0:
+			if live_skid[k] == null:
+				live_skid[k] = {"pts": PackedVector2Array([w]), "a": 1.0, "col": wet, "w": 4.8, "wet": true}
+			var wp: PackedVector2Array = live_skid[k]["pts"]
+			if wp[wp.size() - 1].distance_to(w) > 5.0:
+				wp.append(w)
+				live_skid[k]["pts"] = wp
+				if wp.size() >= 12:  # (short pieces, each a little drier)
+					_still_skid(k)
+					live_skid[k] = {"pts": PackedVector2Array([w]), "a": 1.0, "col": wet, "w": 4.8, "wet": true}
+		elif skid_on[1 if front else 0] and not swims and wet.a <= 0.0:
 			if live_skid[k] == null:
 				live_skid[k] = {"pts": PackedVector2Array([w]), "a": 0.6 if front else 0.35 if car_fx in ["mud", "slick"] else 1.0, "col": inks.skid_col(), "w": 4.5 if front else 6.0}
 			var sk: Dictionary = live_skid[k]
@@ -2505,25 +2538,27 @@ func _marks() -> void:
 					live_tear[k] = {"pts": PackedVector2Array([tp[tp.size() - 2], w]), "w": PackedFloat32Array([ww[ww.size() - 2], ww[ww.size() - 1]]), "seed": t["seed"] + 7.0, "joined": true}
 		elif live_tear[k] != null:
 			_still_tear(k, true)
+	var wets := swims or wet.a > 0.0  # (nor smoke or anything else behind it, until its tyres are dry)
+	var smears := 0.0 if wets else slip
 	fx.haze = HAZE.get(car_fx, 1.0)
-	fx.emit(get_process_delta_time(), [wheels[0], wheels[1]], vdir, speed, slip, hd["SPEED"], skid_on[0], ripping)
+	fx.emit(get_process_delta_time(), [wheels[0], wheels[1]], vdir, speed, smears, hd["SPEED"], skid_on[0] and not wets, ripping)
 	if car_fx == "wind":
-		wind.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], _pipes())
+		wind.emit(get_process_delta_time(), vdir, speed, smears, hd["SPEED"], _pipes())
 	elif car_fx == "smoke" or car_fx == "forge":
 		smoke.forge = car_fx == "forge"
-		smoke.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], _pipes())
+		smoke.emit(get_process_delta_time(), vdir, speed, smears, hd["SPEED"], _pipes())
 	elif car_fx == "leaves":
-		leaves.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], _pipes())
+		leaves.emit(get_process_delta_time(), vdir, speed, smears, hd["SPEED"], _pipes())
 	elif car_fx == "wake":
-		wake.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], _pipes())
+		wake.emit(get_process_delta_time(), vdir, speed, smears, hd["SPEED"], _pipes())
 	elif car_fx == "tear":
-		tear.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], _pipes())
+		tear.emit(get_process_delta_time(), vdir, speed, smears, hd["SPEED"], _pipes())
 	elif car_fx == "mud":
-		mud.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], [wheels[0], wheels[1]])
+		mud.emit(get_process_delta_time(), vdir, speed, smears, hd["SPEED"], [wheels[0], wheels[1]])
 	elif car_fx == "slick":
-		slick.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], [wheels[0], wheels[1]])
+		slick.emit(get_process_delta_time(), vdir, speed, smears, hd["SPEED"], [wheels[0], wheels[1]])
 	elif car_fx == "dust":
-		dust.emit(get_process_delta_time(), vdir, speed, slip, hd["SPEED"], _pipes())
+		dust.emit(get_process_delta_time(), vdir, speed, smears, hd["SPEED"], _pipes())
 
 
 func _still_skid(k: int) -> void:
@@ -2771,7 +2806,19 @@ func hit_sound(mat: String, at: Vector2, heavy: float) -> void:
 func _may_cry(kind: String) -> bool:
 	var last: float = asked_kind.get(kind, -99.0)
 	asked_kind[kind] = clock
-	return clock < last or clock - last > float(CRY_REST.get(kind, 0.0))
+	if clock >= last and clock - last <= float(CRY_REST.get(kind, 0.0)):
+		return false
+	var now := Time.get_ticks_msec()
+	var end: bool = kind == "ooh_crowd" and state == "crashed"
+	if now - int(cried.get("", -99999)) < (CRY_END if end else CRY_ANY) * 1000.0 or not end and now - int(cried.get(kind, -99999)) < CRY_SAME * 1000.0:
+		return false
+	return true
+
+
+## A voice is heard now.
+func _cried(kind: String) -> void:
+	cried[""] = Time.get_ticks_msec()
+	cried[kind] = cried[""]
 
 
 ## Someone calling out (whoa, oof, wow): one voice at a time, and a pause between them. A hit (cut_in) doesn't wait for that
@@ -2785,6 +2832,7 @@ func say(kind: String, at: Vector2, gap := 1.6, cut_in := false) -> void:
 	if cut_in and voice_p != null and voice_p.playing:
 		voice_p.stop()
 	voice_t = clock
+	_cried(kind)
 	said_kind[kind] = clock
 	voice_p = _play_at(kind, at, -5.0, rng.randf_range(0.96, 1.08), false)
 
@@ -2794,6 +2842,7 @@ func crowd_ooh(at: Vector2) -> void:
 	if crowd == null or not crowd.watching(at, 600.0) or not _may_cry("ooh_crowd"):  # (asked last: it starts the wait until the next one)
 		return
 	ooh_t = clock
+	_cried("ooh_crowd")
 	_play_at("ooh_crowd", at, -6.0, 1.0)
 
 

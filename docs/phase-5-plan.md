@@ -75,14 +75,40 @@ Each part ends with our bug pass and then the performance chat. Each has its own
 - **Crash page:** checked after a very short run.
 - Done means: the car changes from picture to 3D with no visible jump, in every paint; whole again after "again"; five crashes in a row leave nothing behind.
 
+**As built (2026-12-24, drawings: phase5-rush, "Build it, your picks"):**
+- Easier start: `USES` in rush.gd (first station 336 to 445 m off, today's distances from the fourth on). The police chase and getaways keep the old table (chase.gd `_init`).
+- Police: rush_police.gd, switch `WITH["police"]`. One event in four, never before the fourth stretch, not in rain (rain that was to come then waits, rush_sky.gd `keep_dry`), not with a rival. The ring is inside the petrol dial. Away: +20 % petrol. Caught: the run is over.
+- The breaking car: crash_view.gd (when, camera, picture), crash_kit.gd (cuts the 3D model into parts), crash_break.gd (the physics), switch `WITH["breaks"]`. Also in the chase and the getaways. By a gorge or on a bridge it stops at the edge.
+- End pages: rush_note.gd; the chase's wrecked page shows the broken car too.
+- Checked: picture against 3D for 9 cars in 3 paints (under 1 % of the pixels differ); six crashes in a row and leaving halfway in rush, chase and getaway: nothing left behind; 5 screen sizes.
+- Not seen: anything on a phone; a crash at a gorge's edge; a crash at night.
+
 ### Part 3. Fire hydrants (plan C 9a)
 - Every map has its own version. Six to eight a lap, about one a kilometre on the open road. Fixed places on the maps, **on the good line too**: getting round them, and round the puddle, is the challenge.
 - The puddle flows and fills realistically: with the slope, along the kerb, slower as it grows.
 - The jet, the puddle and three seconds without grip exactly as Raseel described them (docs/TODO.md 9a).
-- Only you break them. Everybody slides in the puddle, the rivals too.
+- Every car that moves breaks them: you, rivals, police, and the cars that drive about on the parking lot and the airport (Raseel, 2026-12-25; "only you" had been my own pick). The water goes down under each of them, with spray. You, the rivals and the police slide in the puddle.
 - A slide in a puddle pays no drift points, or it would be the best place to collect them.
 - Just drive: the puddle dries and is removed after a while (you never come back to it, and it would fill the memory). The car keeps its grip there (my reading of the answer).
+- Decided by Raseel, 2026-12-25: **three seconds without grip in every mode**, the police chase, the getaways and the rush too (not shorter there). **Police cars slide in the puddle as well**, so a hydrant can be broken on purpose to slow them down. Winter village: plain water, no slush. Drawings first (UI chat); nothing is built before Raseel approves them.
+- Raseel on the first drawings, 2026-12-25: the road is lower, so the puddle is on the road; the pavement above the kerb is wet too, but realistically: damp, darker ground, not a second puddle. Later the same day Raseel told the UI chat to keep the small blue puddle round the stump as well, lying on the wet mark. Drawings: notes folder phase5-hydrants/, 01, 02 and the files ending in c. At the airport, which has no kerb, the puddle spreads over the painted line. Approved by Raseel for building the same day.
 - Done means: grip is lost only where the water already is, and comes back with no jump; the puddle stops at the kerb; at most four jets at once.
+
+**Built 2026-12-25** (scripts/hydrants.gd; `ON` at its top switches all of it off; shapes from tools/bake_hydrants.gd in art/hydrant/):
+- Laps: 8 in the city, 7 each at the airport, the parking lot and the winter village, at fixed places (`SPOTS`). Open road, chase and getaways: one about every 0.8 to 1.2 km, on a pavement clear of people, posts, side streets and hairpins (`APART`, `FIRST`). If something is built on the place before it is seen, it moves further on.
+- Checkpoint rush: only in its town stretches, the first one nearer to the start, because that town is short. So a rush meets about one a town.
+- Grip: `NO_GRIP` in driver.gd (turning, nose, steadying, braking left on wet tyres), `DRY_IN` 3 s, `GRIP_BACK` 1 s. The same for you, rivals and police. No points while sliding, so the chase's boost doesn't fill there either.
+- Stopped or wrecked in the water, the car drives on with dry tyres.
+- The hiss is sounds/amb/hose.ogg, which the game had already (CC0, credited).
+- Wet tyres leave wet tracks that fade out. In the water and until the tyres are dry there are no black marks, no smoke and none of the cars' own trails (compared with the drawings by the UI chat the same day; the rivals and police too).
+- Also from that comparison: fewer pale streaks on the puddle and no two puddles alike; the parking lot's yellow strip follows the kerb as drawn (`_by_stone`); two places moved (parking lot 297 to 306, winter village 2214 to 2202).
+- **Bug pass, 2026-12-25 (asked by Raseel).** Fixed: a puddle left behind before it was full stayed small to the eye but slippery at full size (`Spot.drawn`); on the open road a hydrant could be placed before the street there was built, and end up under a pole (it waits for `street.queue`), or appear in sight (`on_page`); a car a hair above the ground went through a hydrant (`TALL`); the time tyres take to dry stood still while a car was carried back or parked; cones and boxes still paid while sliding on water (drift.gd `_clips`); the water's clock jumped every 16 minutes; a police car or rival that left the road while wet was kept in a list.
+- **Later on 2026-12-25.** `comes` (told by rival.gd and mall_map.gd) does the breaking by others; a fifth jet stops the oldest one out of sight. The bug pass had made hydrants nearly vanish from the chase: `on_page` reaches far past the screen, so `_in_sight` is used now.
+- **Wet tyres are a gift, not a punishment (Raseel, 2026-12-25, after playing it).** Just as long as before (3 s, then back over 1 s), but your car steers: the tail swings out more easily and a little deeper, and a drift costs about half the speed it does dry. It pays points and clips like any other drift; the old "sliding on water pays nothing" is gone. All of it is `WET` in hydrants.gd. Measured with made-up drivers on the city's laps, same places: about 22% faster than on dry tyres, wall hits 0.30 a second both ways (the old slide: 0.48). The numbers are `SPLASHED` in driver.gd. The hit takes 3% of your speed (was 7%) and gives no more random kick.
+- **The hit and the water, done over the same day.** Before, the water was held down for a second after the hit, so the car was gone before anything was to be seen. Now it bursts out all round at once (`_throw`, shapes "crown" and "wing" of tools/bake_hydrants.gd, MOVE_BURST: each thread and drop flies and falls by itself), and the jet shoots up as soon as the car is off the stump, nearly half higher at first (`SURGE`). Wheels throw water to both sides all the way through a puddle (`_wade`). At most 14 of these in the air (`THROWN`). Sounds: hit/burst (iron, splash, a real hydrant's rush) and car/wade (a real car through a puddle), all CC0.
+- **The same for everybody, and the water stops (Raseel, 2026-12-25).** Rivals and police get the same easy, fast drift on wet tyres (`SPLASHED`, and 12% quicker through a bend, `SPLASHED_TOP`), so a hydrant no longer slows the police down; this replaces "police cars slide in the puddle". Once you have driven 0.8 of a lap from the hit on, the jet sinks, and at 1.1 it has stopped (`LASTS`; jet, drops, hiss and rings all follow `Spot.flow`): as you come round again it is about a quarter as high. The puddle stays and still works. In just drive it dies down over the last 6 s before the puddle dries. On an open road nothing changes: you never come by again.
+- Measured on the PC only: about 0.05 to 0.07 ms a frame with four jets, 2 to 3 ms in the one frame of the hit. The phone is still to be measured.
+- Robots that slide in the rush or the chase often end over the red line: three seconds is long there. To be felt on the phone.
 
 ### Part 4. A fuller open road (plan B, section 5)
 - The whole list of plan B, one thing at a time: first trains, boats, birds, the big wheel and new hills, then planes, tractors, wind turbines, market stalls and the suburb.
@@ -120,3 +146,17 @@ Breaking cars and a police chase may also raise the store's age rating; the stor
 - **Need for Speed Hot Pursuit:** drifting and near misses fill the boost.
 - **Pako Forever, Drifty Chase:** one solid hit and it's over, quick restart, more police or more speed with time.
 - **Common complaint:** police that catch up unfairly however well you drive (Reckless Getaway, Kotaku).
+
+## After Raseel's first play of the crash (2026-12-25)
+
+- **The crash is a real body now** (crash_break.gd). It was only pushed along the ground, so it slid. Now it has a weight, four springs, tyres that hold sideways, metal that gives way, and everything that stands within 26 m of it. It trips and rolls on soft ground, comes back off a wall, turns about a post, and can hit several things one after another. Checked with 150 random crashes: none thrown away, none that never comes to rest. It is watched for 2.2 s, or up to 3.8 s while it still moves.
+- **The car pulled thin as the page came:** the page and the street shared one picture of the car, and the page changed its size. The page has a picture of its own now (crash_view.gd `page_vp`).
+- **Voices:** one limit for all human voices in every mode, in drift.gd `_may_cry`: 14 s between any two, 40 s before the same call again (`CRY_ANY`, `CRY_SAME`), kept over a new start. Before, somebody called out about every 5 s all along a pursuit.
+- **The boost** is the flame in the police ring (chase_gauge.gd; drawings and numbers: phase5-boost, chosen by Raseel). Drifting fills it (the gold sparks from the car to it are out again: Raseel did not want them); full, it is a gold button that beats and says "tap".
+
+## What covers what (2026-12-25)
+
+People were drawn over every house and bridge, and trees and lamps under or behind a bridge were drawn after it. Now:
+- People behind a house or under a raised road are drawn before it (`spectators.gd` `_sort_some`: one person on the page at a time, by the real line from the camera; about 0.1 ms on the PC every other frame). The others stay over everything, as before.
+- Houses, trees and lamps under or behind a raised road go into `towers.under`, drawn before the bridge (`depth.gd` `add_span`, `covers`). The bridge still turns see-through only while the car is under it.
+- Left as it is: a low hedge laid before a self-crossing road was planned, or a bench right at a house's corner, can still be in the wrong order. Nothing of it was seen in the pictures.

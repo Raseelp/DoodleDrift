@@ -20,6 +20,7 @@ const ROOF_TINT := Color(0.88, 0.86, 0.8)
 
 var g: Node  # drift.gd
 var layer: Node2D
+var under: Node2D  # what stands under a raised road or behind it: drawn before the road, not over it
 var near: Array = []  # of a place to roam: those about the car
 var tick := 0
 var cap := INF  # no higher than this, whatever the road allows (the city)
@@ -51,6 +52,10 @@ func setup(game: Node) -> void:
 	layer = Node2D.new()
 	layer.set_meta("flat", true)  # (its meshes bring their own material)
 	g.world.add_child(layer)
+	under = Node2D.new()
+	under.set_meta("flat", true)
+	g.world.add_child(under)
+	g.world.move_child(under, g.over_group.get_index())
 
 
 ## How tall something on `foot` may be before it hides a piece of the road from the camera.
@@ -80,24 +85,52 @@ func room(foot: PackedVector2Array, road_from: int, road_to: int) -> float:
 
 ## A new standing thing on the ground `foot` (four corners), up to `h` high, put in its place among the others:
 ## further up the screen is further away, and those are drawn first.
-func _new(foot: PackedVector2Array, h: float, end_len: float, solid := true) -> Dictionary:
+## `low`: 1 under a raised road or behind one, 0 not, -1 to be seen by its corners.
+func _new(foot: PackedVector2Array, h: float, end_len: float, solid := true, low := -1) -> Dictionary:
 	if solid:
 		g.roadside.add(foot, h, end_len)  # (the car can't drive through it)
 	var node := Node2D.new()
 	var mid: Vector2 = (foot[0] + foot[2]) * 0.5
-	var tw := {"node": node, "foot": foot, "at": mid, "r": mid.distance_to(foot[0]), "end_len": end_len, "a": 1.0, "h": h}
+	var tw := {"node": node, "foot": foot, "at": mid, "r": mid.distance_to(foot[0]), "end_len": end_len, "a": 1.0, "h": h,
+		"low": _covered(foot) if low < 0 else low == 1}
 	var down := _down()
 	var n := 0
 	while n < all.size() and (all[n]["at"] as Vector2).dot(down) < mid.dot(down):
 		n += 1
+	var to := under if tw["low"] else layer
+	var at := n
+	if under.get_child_count() > 0 or tw["low"]:  # (two layers: its place among those of its own)
+		at = 0
+		for k in n:
+			if all[k]["low"] == tw["low"]:
+				at += 1
 	all.insert(n, tw)
-	layer.add_child(node)
+	to.add_child(node)
 	if merge_state == 0:  # (once joining starts, the layer's children are no longer one a building)
-		layer.move_child(node, n)
+		to.move_child(node, mini(at, to.get_child_count() - 1))
 	if merge_state == 2:
 		singles.append(tw)  # (made after the joining: looked at on its own)
 	node.visible = false
 	return tw
+
+
+func _covered(foot: PackedVector2Array) -> bool:
+	for p in foot:
+		if g.depth.covers(p, true):
+			return true
+	return false
+
+
+## A raised road has been planned: what is already there that it stands in front of goes under it.
+func under_spans() -> void:
+	for tw: Dictionary in all:  # (in order: each goes after those before it)
+		if not is_instance_valid(tw["node"]):
+			continue
+		if not tw["low"] and (_covered(tw["foot"]) if float(tw["h"]) > 0.0 else g.depth.covers(tw["at"], true)):
+			tw["low"] = true
+			(tw["node"] as Node).reparent(under, false)
+		if tw["low"]:
+			under.move_child(tw["node"], -1)
 
 
 func _finish(tw: Dictionary, pen: Ink) -> void:

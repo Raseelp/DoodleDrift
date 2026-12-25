@@ -147,17 +147,30 @@ func _hunt(h: Hands, right: float, half: float) -> void:
 	var room := minf(h.ROOM, half - 26.0)
 	h.lane_to = clampf(lerpf(right, out, maxf(bend * 0.7, smoothstep(160.0, 420.0, gap))), -room, room)
 	if by:
-		var left: float = g.safe.at - h.at_length()
-		var go := clampf((left + 40.0) / maxf(0.05, g.door_in() + 0.25), 90.0, PASSES_LATE) if left > 0.0 else PASSES
+		var left := _past_at() - h.at_length()
+		var go := clampf((left + 40.0) / maxf(0.05, _past_in() + 0.25), 90.0, PASSES_LATE) if left > 0.0 else PASSES
 		h.ease = maxf(h.ease, go / maxf(60.0, h.top_at[mini(h.k + 1, h.n - 1)]))
 		h.held_to = go
-		h.lane_to = -float(g.safe.side) * minf(room, half * 0.45)
+		h.lane_to = -_past_side() * minf(room, half * 0.45)
 	elif g.state != "play":  # (it is over: it pulls up behind you)
 		h.held_to = 0.0 if gap < 190.0 else maxf(120.0, g.speed)
 	elif gap < 0.0:  # (it has shot past: it lets you come up to it)
 		h.held_to = maxf(0.0, g.speed - 45.0)
 	elif gap < NEAR:  # (at your bumper, never through you)
 		h.held_to = maxf(0.0, g.speed + CLOSING * smoothstep(75.0, NEAR, gap) - 60.0 * (1.0 - smoothstep(55.0, 80.0, gap)))
+
+
+## What it goes past (the garage: getaway.gd), in how many s, and on which side of the road that is.
+func _past_at() -> float:
+	return g.safe.at
+
+
+func _past_in() -> float:
+	return g.door_in()
+
+
+func _past_side() -> float:
+	return float(g.safe.side)
 
 
 ## You are turning into the garage: from now on it only goes past, and it is near enough for that to be seen.
@@ -233,7 +246,7 @@ func bold() -> float:
 func _astray(one: One, my: float, delta: float) -> void:
 	var h := one.hands
 	one.lost = one.lost + delta if absf(h.wide()) > 130.0 else 0.0
-	away = away + delta if gap > LOSES else 0.0
+	away = away + delta if gap > LOSES and (g.escape == null or g.escape.burn <= 0.0) else 0.0  # (not while you burst away from it)
 	if (one.lost < 1.6 and away < 1.0) or _in_view(h.pos):
 		return
 	var to := clampi(int((my - BACK_AT - h.from_l) / Hands.STEP), h.k, h.n - 30)

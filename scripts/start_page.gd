@@ -2100,7 +2100,6 @@ func _panel(n: Node2D) -> void:
 		["cycle", "paper", "paper", "PAPERS", "white"],
 		["cycle", "music track", "music", "MUSIC_CHOICES", "shuffle"],
 		["cycle", "depth (camera height)", "depth", "DEPTHS", "normal"],
-		["cycle", "graphics", "graphics", "GRAPHICS", "1080"],
 		["cycle", "watch a rival drive the city", "watch", "WATCH", "off"],
 		["cycle", "jump to (applies when you close)", "jump", "JUMPS", "off"],
 	]
